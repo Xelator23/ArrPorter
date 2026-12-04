@@ -118,6 +118,10 @@ docker exec --user UID:GID Sonarr bash /scripts/arrporter/upload_cleanup/run-loc
 
 Bei `CHECK OK` sind die geprüften Zielinhalte mit dem Transit abgeglichen. `PENDING` bedeutet, dass der Abschluss noch nicht eindeutig bestätigt ist. Ein Auftrag kann beliebig viele Intervalle offen bleiben. Sobald upPollo-Abschluss und Zieldateien verifiziert sind, bereinigt der nächste erfolgreiche Lauf den Transit. Abgelehnte Duplikate werden durch die vorhandene Dupe-Prüfung behandelt.
 
+Neuere upPollo-Versionen können nach `Upload processed successfully` noch Screenshots aus dem Transit erstellen. Kündigt upPollo dies mit `Screenshots for torrent … on … follow in the background` an, wartet ArrPorter zusätzlich auf `Screenshots added to torrent … on …` für jede angekündigte Torrent-ID und jeden Tracker. Eine allgemeine Meldung `Screenshots uploaded successfully!` reicht nicht zur Zuordnung. Fehlende, fehlerhafte oder mehrdeutige Bestätigungen lassen den Auftrag offen. Ohne angekündigte Hintergrund-Screenshots gilt weiterhin der normale Upload-Abschluss. Diese Prüfung gilt auch für den bisherigen Cleanup über Unraid User Scripts.
+
+CrowdNFO ist davon getrennt: Die aktuelle upPollo-Implementierung übergibt dafür den bereits angelegten Client-Zielpfad und schreibt nach erfolgreichem Aufruf keine zusätzliche Erfolgsmeldung. Ein abschließendes `Release: Uploading` beweist daher keinen Fehler; ArrPorter wartet nicht auf eine CrowdNFO-Erfolgsmeldung. [Quellcode: upPollo v1.22.0-nightly.20261203](https://codeberg.org/upPollo/upPollo/src/tag/v1.22.0-nightly.20261203/internal/upload/process.go#L1065).
+
 Die Automatik startet beim nächsten Liveimport, auch wenn bereits ein Jobstatus existiert. Für sofortigen Start mit vorhandenen Aufträgen verwenden:
 
 ```bash

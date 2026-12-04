@@ -34,4 +34,6 @@ Beide Dienste starten in der Vorlage im Probelauf. ArrPorter prüft Radarr-Extra
 
 Mit `RADARR_AUTO_CLEANUP=true` bzw. `SONARR_AUTO_CLEANUP=true` startet der Import-Hook einen eigenen Hintergrundprozess. `CLEANUP_INTERVAL=600` prüft alle zehn Minuten. `UPPOLLO_LOG_DIR` muss aus Sicht des Dienstes auf die lesbaren upPollo-Tageslogs zeigen. Die Aktivierung und der Wechsel vom bisherigen Unraid-Zeitplan sind beschrieben. [Cleanup einrichten](docs/ANLEITUNG.md#5-cleanup-integriert-aktivieren)
 
+Bei angekündigten Hintergrund-Screenshots wartet der Cleanup zusätzlich auf deren Bestätigung für die jeweilige Torrent-ID und den Tracker. Erst danach folgen die bestehenden Ziel- und Dateiprüfungen.
+
 ArrPorter ist eigenständig. Die Installation von upPollo, Tracker, Indexer und Download-Clients gehört nicht zum Paket.

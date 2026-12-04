@@ -73,7 +73,7 @@ while IFS= read -r state; do
         fi
     done < "$TMP/events"
     if ((matches != 1)); then
-        log "PENDING: $job — kein eindeutiger Upload-Abschluss; Dupe-Prüfung folgt."
+        log "PENDING: $job — Upload-Abschluss oder angekündigte Hintergrund-Screenshots noch nicht eindeutig bestätigt; Dupe-Prüfung folgt."
         continue
     fi
     ((FOUND+=1))
