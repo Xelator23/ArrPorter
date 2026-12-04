@@ -1,12 +1,12 @@
-# ArrPorter auf Unraid einrichten
+# ArrPorter unter Linux und in Containern einrichten
 
 Radarr und Sonarr starten die Importskripte direkt als **Custom Script**. Bei einer nativen Linux-Installation trägst du dafür den absoluten Pfad zum jeweiligen Skript ein. Die Werkzeuge und Dateirechte müssen für den Benutzer verfügbar sein, unter dem Radarr bzw. Sonarr läuft. Zum manuellen Test führst du das Skript als dieser Benutzer aus, zum Beispiel im Projektordner mit `radarr_eventtype=Test bash radarr/radarr-import-chain.sh` oder `sonarr_eventtype=Test bash sonarr/sonarr-uppollo.sh`.
 
-Die folgenden Mounts und Containerbefehle beschreiben die Einrichtung auf **Unraid mit containerisierten Diensten**. Docker wird vom mitgelieferten **automatischen Unraid-Cleanup** benötigt; für die Übergabe an upPollo kannst du diesen optionalen Schritt auslassen.
+Die folgenden Mounts und Containerbefehle zeigen die Einrichtung auf **Unraid mit containerisierten Diensten**. Bei einer nativen Linux-Installation wählst du einen lokalen Installationspfad und führst die Skripte direkt als Dienstbenutzer aus. Der integrierte Cleanup läuft in derselben Umgebung wie der Import-Hook.
 
 ## 1. Voraussetzungen und Pfade
 
-Benötigt werden ein bereits funktionierender Radarr- bzw. Sonarr-Import, ein upPollo-Server mit aktivierter API und für den automatischen Cleanup qBittorrent mit Web-API. Radarr/Sonarr brauchen Lesezugriff auf den ursprünglichen Download und die importierte Datei; upPollo und qBittorrent müssen Transit und endgültiges Seeding-Ziel unter den erwarteten Pfaden sehen. Der Cleanup liest die datierten upPollo-Textlogs auf dem Host. Das mitgelieferte Setup für den kombinierten Cleanup setzt beide Arr-Container voraus.
+Benötigt werden ein bereits funktionierender Radarr- bzw. Sonarr-Import, ein upPollo-Server mit aktivierter API und für den Cleanup qBittorrent mit Web-API. Radarr/Sonarr brauchen Lesezugriff auf den ursprünglichen Download und die importierte Datei. upPollo und qBittorrent müssen Transit und endgültiges Seeding-Ziel unter den erwarteten Pfaden sehen. Für den integrierten Cleanup braucht der jeweilige Dienst zusätzlich Zugriff auf die datierten upPollo-Logs und das Seeding-Ziel. Die Skripte verwenden Bash, Python 3, curl, jq, awk, flock und GNU coreutils unter Linux.
 
 Beispiel für Docker-Pfadzuordnungen. Container-Namen und Hostordner sind Beispiele; die Containerpfade in der mittleren Spalte werden von den Befehlen unten verwendet.
 
@@ -14,7 +14,7 @@ Beispiel für Docker-Pfadzuordnungen. Container-Namen und Hostordner sind Beispi
 |---|---|---|
 | `/mnt/user/appdata/scripts` | `/scripts` | Radarr und Sonarr; Skripte les-/ausführbar. Zum Einrichten ggf. schreibbar. |
 | Ein gemeinsamer Datenordner, z. B. `/mnt/user/data` | `/data` | Download-Client, Arr, upPollo und qBittorrent. Rechte passend zur jeweiligen Aufgabe. |
-| upPollo-Logverzeichnis | im Cleanup als **Hostpfad** eintragen | Tagesdateien `upPollo_api_YYYY-MM-DD.log`. |
+| upPollo-Logverzeichnis, z. B. `/mnt/user/appdata/uppollo/logs` | `/uppollo-logs` | Radarr und Sonarr, nur lesbar. Tagesdateien `upPollo_api_YYYY-MM-DD.log`. |
 
 Lege Bibliothek, Transit und Seeding-Ziel als **getrennte** Verzeichnisse an. Bibliothek und Transit müssen Hardlinks erlauben: am besten ein gemeinsames `/data`-Mount statt separater Docker-Mounts für Unterordner. Verschiedene Dateisysteme oder Mounts können `Invalid cross-device link` verursachen. Dieselben Containerpfade allein reichen nicht. Verzeichnisse vorab anlegen; die Arr-Dienstbenutzer brauchen passende Rechte. Keine Dateien aus einem produktiven Transit löschen, um einen Test zu wiederholen.
 
@@ -96,7 +96,42 @@ Im Radarr-Livebetrieb landet die geprüfte NFO im Filmordner und im Transit. Son
 
 Bei „Kein Eintrag“ laufen die lokalen Prüfungen wie bisher weiter. Bei einem Timeout während des Verbindungsaufbaus oder Lesens wiederholt ArrPorter den betroffenen srrDB-Abruf nach zwei Sekunden einmal. Das Socket-Timeout beträgt beim ersten Versuch 15 Sekunden, beim zweiten 30 Sekunden. Scheitert auch dieser Versuch, nennt die Fehlermeldung die betroffene URL. Netzwerkfehler, unlesbare Metadaten und angekündigte Subs ohne auswertbare Dateiliste brechen die Übergabe ab. Prüfe das Joblog, behebe die Ursache und stoße den Import-Hook erneut an. Bereits vorhandene Jobstatus werden weiterhin gegen doppelte Übergaben geschützt.
 
-## 5. Cleanup separat aktivieren
+## 5. Cleanup integriert aktivieren
+
+Trage in die gemeinsame `arrporter.conf` ein, für welche Dienste der automatische Cleanup laufen soll. Der Logpfad gilt aus Sicht dieser Dienste.
+
+```bash
+RADARR_AUTO_CLEANUP=true
+SONARR_AUTO_CLEANUP=true
+CLEANUP_INTERVAL=600
+UPPOLLO_LOG_DIR='/uppollo-logs'
+```
+
+In Containern das upPollo-Logverzeichnis nach `/uppollo-logs` einbinden, vorzugsweise nur lesbar. Bei nativer Installation den tatsächlichen lokalen Pfad angeben. Der Dienstbenutzer braucht außerdem Lesezugriff auf das qBittorrent-Ziel, Zugriff auf die qBittorrent-Web-API und Schreibrechte im Transit. Die Automatik verwendet die Zugangsdaten und dienstbezogenen Transitpfade aus `arrporter.conf`.
+
+Prüfe einmal aus dem jeweiligen Dienst heraus, ob Logs und Dateien erreichbar sind. Die folgenden Beispiele gelten für die dokumentierten Container. In einer nativen Installation im Projektordner `bash upload_cleanup/run-local.sh radarr --check` bzw. `sonarr --check` ausführen.
+
+```bash
+docker exec Radarr bash /scripts/arrporter/upload_cleanup/run-local.sh radarr --check
+docker exec Sonarr bash /scripts/arrporter/upload_cleanup/run-local.sh sonarr --check
+```
+
+Bei `CHECK OK` sind die geprüften Zielinhalte mit dem Transit abgeglichen. `PENDING` bedeutet, dass der Abschluss noch nicht eindeutig bestätigt ist. Ein Auftrag kann beliebig viele Intervalle offen bleiben. Sobald upPollo-Abschluss und Zieldateien verifiziert sind, bereinigt der nächste erfolgreiche Lauf den Transit. Abgelehnte Duplikate werden durch die vorhandene Dupe-Prüfung behandelt.
+
+Die Automatik startet beim nächsten Liveimport, auch wenn bereits ein Jobstatus existiert. Für sofortigen Start mit vorhandenen Aufträgen verwenden:
+
+```bash
+docker exec Radarr bash /scripts/arrporter/upload_cleanup/automatic.sh radarr start
+docker exec Sonarr bash /scripts/arrporter/upload_cleanup/automatic.sh sonarr start
+```
+
+Nativ im Projektordner lautet der Aufruf `bash upload_cleanup/automatic.sh radarr start`. Jeder Dienst hat einen eigenen Worker mit exklusiver Sperre. Weitere Importe verwenden den laufenden Worker. Das Statuskommando ist `automatic.sh radarr status` bzw. `sonarr status`. Das rotierende Log liegt unter dem jeweiligen `TRANSIT_BASE/_logs/cleanup.log`.
+
+Bei `RADARR_DRY_RUN=true` bzw. `SONARR_DRY_RUN=true` startet die Automatik für diesen Dienst nicht. Ein laufender Worker liest die Konfiguration vor jedem Durchlauf erneut. Zum Abschalten die entsprechende `*_AUTO_CLEANUP`-Option auf `false` setzen. Ein bereits laufender Prüfvorgang kann noch abschließen. Nach einem Neustart von Container oder Betriebssystem startet der Worker beim nächsten Liveimport oder über den obigen Startaufruf. Für einen unabhängig von Imports gestarteten Linux-Dienst kann ein vorhandener Prozessmanager `bash upload_cleanup/automatic.sh radarr run` im Vordergrund betreiben.
+
+Beim Wechsel vom bisherigen Unraid User Script zuerst den lokalen Check durchführen und anschließend dessen Zeitplan deaktivieren. Danach die integrierte Automatik starten.
+
+### Vorhandenen Unraid-Host-Cleanup weiterverwenden
 
 Lokal `upload_cleanup/settings.conf.example` nach `upload_cleanup/settings.conf` kopieren; Container-Namen und **Hostpfad** der upPollo-Logs setzen. Dann:
 

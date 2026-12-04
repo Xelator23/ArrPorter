@@ -21,6 +21,8 @@ sonarr_eventtype=Test bash sonarr/sonarr-uppollo.sh
 
 [Gemeinsame Konfiguration, Cleanup und Fehlerdiagnose](ANLEITUNG.md)
 
+Mit `SONARR_AUTO_CLEANUP=true` startet ArrPorter beim Liveimport den integrierten Cleanup. Er prüft standardmäßig alle zehn Minuten die bisherigen Aufträge. Dafür muss `UPPOLLO_LOG_DIR` aus Sicht von Sonarr lesbar sein. [Automatischen Cleanup aktivieren](ANLEITUNG.md#5-cleanup-integriert-aktivieren)
+
 ### srrDB im Probelauf prüfen
 
 Lass `SONARR_DRY_RUN=true` gesetzt und importiere eine Folge oder ein Staffelpack. Die srrDB-Abfrage läuft bei **On Import Complete**. Für ein Pack prüft ArrPorter die geplanten Folgen und Extras gemeinsam anhand des Release-Eintrags. Führt srrDB etwa eine NFO für das gesamte Pack auf, wird genau diese an ihrem ursprünglichen Pfad erwartet. Im Joblog bestätigt `srrDB OK` die Namen, Pfade und CRC32-Prüfsummen. [Alle Prüfergebnisse und ihre Bedeutung](../README.md#srrdb-prüfung-vor-dem-upload)

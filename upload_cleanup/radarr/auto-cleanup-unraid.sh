@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run on the Unraid HOST. Default is check-only; no background daemon.
+# Run on the Unraid host, or locally through run-local.sh.
 set -Eeuo pipefail
 umask 077
 HERE=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
@@ -10,10 +10,23 @@ RADARR_CONTAINER=${RADARR_CONTAINER:-Radarr}
 RADARR_SCRIPT_DIR=${RADARR_SCRIPT_DIR:-/scripts/arrporter/upload_cleanup/radarr}
 UPPOLLO_LOG_DIR=${UPPOLLO_LOG_DIR:-/mnt/user/appdata/uppollo/logs}
 log() { printf '%s %s\n' "$(date -u +%FT%TZ)" "$*"; }
-for cmd in docker jq awk date flock mktemp; do
+COMMANDS=(jq awk date flock mktemp)
+if [[ ${ARRPORTER_CLEANUP_LOCAL:-false} == true ]]; then
+    RADARR_SCRIPT_DIR=$HERE
+else
+    COMMANDS+=(docker)
+fi
+run_bash() {
+    if [[ ${ARRPORTER_CLEANUP_LOCAL:-false} == true ]]; then
+        CLEANUP_CONFIRMATION=uppollo_log bash "$@"
+    else
+        docker exec -i -e CLEANUP_CONFIRMATION=uppollo_log "$RADARR_CONTAINER" bash "$@"
+    fi
+}
+for cmd in "${COMMANDS[@]}"; do
     command -v "$cmd" >/dev/null || { log "ERROR: Programm fehlt auf dem Host: $cmd"; exit 1; }
 done
-exec 9>"$HERE/.auto-cleanup.lock"
+exec 9>"${ARRPORTER_CLEANUP_LOCK:-$HERE/.auto-cleanup.lock}"
 flock -n 9 || exit 0
 TMP=$(mktemp -d)
 trap 'rm -f -- "$TMP/events" "$TMP/states" "$TMP/marker"; rmdir -- "$TMP" 2>/dev/null || true' EXIT
@@ -25,7 +38,7 @@ LOGS=("$UPPOLLO_LOG_DIR"/upPollo_api_[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].
 [[ ${#LOGS[@]} -gt 0 ]] || { log 'ERROR: Keine datierten upPollo-Logs gefunden.'; exit 1; }
 # Shell expansion sorts ISO dates; parse files together to preserve midnight jobs.
 awk -f "$HERE/uppollo-completions.awk" "${LOGS[@]}" > "$TMP/events"
-docker exec -i "$RADARR_CONTAINER" bash -s -- "$RADARR_SCRIPT_DIR" > "$TMP/states" <<'CONTAINER'
+run_bash -s -- "$RADARR_SCRIPT_DIR" > "$TMP/states" <<'CONTAINER'
 set -Eeuo pipefail
 source "$1/../../scripts/load-config.sh" "$1" cleanup
 shopt -s nullglob
@@ -67,14 +80,12 @@ while IFS= read -r state; do
     cleanup_mode=--check
     [[ "$MODE" != --apply ]] || cleanup_mode=--apply-confirmed
     # No shell interpolation of job IDs, file paths or container names.
-    if ! docker exec -e CLEANUP_CONFIRMATION=uppollo_log "$RADARR_CONTAINER" bash \
-        "$RADARR_SCRIPT_DIR/cleanup-confirmed.sh" "$cleanup_mode" "$job"; then
+    if ! run_bash "$RADARR_SCRIPT_DIR/cleanup-confirmed.sh" "$cleanup_mode" "$job" </dev/null; then
         log "ERROR: Cleanup-Prüfung fehlgeschlagen für $job; siehe Ausgabe."
         ((ERRORS+=1))
     fi
 done < "$TMP/states"
-if ! cat -- "${LOGS[@]}" | docker exec -i "$RADARR_CONTAINER" bash \
-    "$RADARR_SCRIPT_DIR/cleanup-duplicates.sh" "$MODE" "$NOW"; then
+if ! cat -- "${LOGS[@]}" | run_bash "$RADARR_SCRIPT_DIR/cleanup-duplicates.sh" "$MODE" "$NOW"; then
     ((ERRORS+=1))
 fi
 log "Fertig: $FOUND eindeutig bestätigte Aufträge; $ERRORS Fehler; Modus=$MODE"

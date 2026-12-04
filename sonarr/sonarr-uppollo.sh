@@ -8,6 +8,7 @@ for cmd in python3 jq; do command -v "$cmd" >/dev/null || { echo "ERROR: $cmd fe
 export SONARR_URL SONARR_API_KEY UPPOLLO_URL API_KEY QBIT_URL QBIT_USER QBIT_PASS TRANSIT_BASE DRY_RUN
 export BLACKHOLE_BASE SPECIAL_GROUP
 export CLIENT_UPLOAD_BASE CLIENT_SPECIAL_BASE
+export AUTO_CLEANUP=${SONARR_AUTO_CLEANUP:-false}
 export FILTERS_JSON=$(
   {
     for tag in "${!ALLOWED_TAGS[@]}"; do printf 'tag\t%s\t%s\n' "$tag" "${ALLOWED_TAGS[$tag]}"; done

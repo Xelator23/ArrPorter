@@ -21,6 +21,8 @@ radarr_eventtype=Test bash radarr/radarr-import-chain.sh
 
 [Gemeinsame Konfiguration, Cleanup und Fehlerdiagnose](ANLEITUNG.md)
 
+Mit `RADARR_AUTO_CLEANUP=true` startet ArrPorter beim Liveimport den integrierten Cleanup. Er prüft standardmäßig alle zehn Minuten die bisherigen Aufträge. Dafür muss `UPPOLLO_LOG_DIR` aus Sicht von Radarr lesbar sein. [Automatischen Cleanup aktivieren](ANLEITUNG.md#5-cleanup-integriert-aktivieren)
+
 ### srrDB im Probelauf prüfen
 
 Lass `RADARR_DRY_RUN=true` gesetzt und importiere einen Film. Der Verbindungstest prüft die upPollo-API. Erst der Filmimport liefert den Release-Namen für die srrDB-Abfrage. Bei einem bekannten Release bestätigt `srrDB OK` im Joblog, dass Videodatei und Extras unter den erwarteten Namen und Pfaden vorliegen und ihre CRC32 übereinstimmt. Bei `CRC32 weicht ab` findest du den Dateinamen sowie den srrDB-Wert und deinen lokalen Wert in derselben Zeile. [Alle Prüfergebnisse und ihre Bedeutung](../README.md#srrdb-prüfung-vor-dem-upload)

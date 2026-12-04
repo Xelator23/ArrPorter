@@ -75,6 +75,10 @@ cleanup() { rm -f -- "$TMP/cookie" "$TMP/login" "$TMP/request.json" "$TMP/respon
 trap cleanup EXIT
 trap 'log "ERROR: Abbruch in Zeile $LINENO."; if [[ -f "$STATE" ]]; then log "Status: $STATE"; fi' ERR
 log "START: Modus=$DRY_RUN (true=Test), Job=$JOB"
+if [[ "$DRY_RUN" == false && ${RADARR_AUTO_CLEANUP:-false} == true ]]; then
+    python3 -B "$SCRIPT_DIR/../scripts/auto_cleanup.py" radarr start --expected-transit "$TRANSIT_BASE" ||
+        log 'WARNING: Automatischer Cleanup konnte nicht gestartet werden; Konfiguration und Logzugriff prüfen.'
+fi
 if [[ -f "$STATE" ]]; then
     log "Vorhandener Status: $(jq -r .status "$STATE")"
     skip "Vorgang bereits angelegt. Vor erneutem Upload Status prüfen: $STATE"

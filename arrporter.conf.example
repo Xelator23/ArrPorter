@@ -15,4 +15,11 @@ SPECIAL_GROUP=''
 CLIENT_SPECIAL_BASE='/data/torrents/special'
 RADARR_DRY_RUN=true
 SONARR_DRY_RUN=true
+# Automatischer Cleanup startet bei Liveimports im jeweiligen Dienst.
+RADARR_AUTO_CLEANUP=false
+SONARR_AUTO_CLEANUP=false
+CLEANUP_INTERVAL=600
+# Absoluter Pfad zu upPollo_api_YYYY-MM-DD.log aus Sicht von Radarr/Sonarr.
+# In Containern das upPollo-Logverzeichnis hierhin lesbar einbinden.
+UPPOLLO_LOG_DIR='/uppollo-logs'
 BLACKHOLE_BASE='/data/downloads/complete/tv'

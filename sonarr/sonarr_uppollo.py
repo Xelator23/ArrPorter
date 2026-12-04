@@ -447,6 +447,13 @@ def run(config, event, args):
         (base / name).mkdir(exist_ok=True)
     job = hashlib.sha256(('sonarr\n' + series_id + '\n' + download).encode()).hexdigest()
     LOG_PATH = base / '_logs' / (job + '.log')
+    if (event['sonarr_eventtype'] == 'Download' and config.get('AUTO_CLEANUP') == 'true'
+            and config.get('DRY_RUN', 'true') == 'false' and not args.dry_run):
+        try:
+            from auto_cleanup import start
+            log(start('sonarr', base))
+        except (OSError, ValueError) as error:
+            log('WARNING: Automatischer Cleanup konnte nicht gestartet werden: ' + str(error))
     spool = base / '_events' / job
     spool.mkdir(exist_ok=True)
     extras_spool = spool / 'extras'
