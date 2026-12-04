@@ -109,11 +109,11 @@ UPPOLLO_LOG_DIR='/uppollo-logs'
 
 In Containern das upPollo-Logverzeichnis nach `/uppollo-logs` einbinden, vorzugsweise nur lesbar. Bei nativer Installation den tatsächlichen lokalen Pfad angeben. Der Dienstbenutzer braucht außerdem Lesezugriff auf das qBittorrent-Ziel, Zugriff auf die qBittorrent-Web-API und Schreibrechte im Transit. Die Automatik verwendet die Zugangsdaten und dienstbezogenen Transitpfade aus `arrporter.conf`.
 
-Prüfe einmal aus dem jeweiligen Dienst heraus, ob Logs und Dateien erreichbar sind. Die folgenden Beispiele gelten für die dokumentierten Container. In einer nativen Installation im Projektordner `bash upload_cleanup/run-local.sh radarr --check` bzw. `sonarr --check` ausführen.
+Prüfe einmal als Benutzer des jeweiligen Dienstes, ob Logs und Dateien erreichbar sind. In den folgenden Containerbefehlen `UID:GID` durch die Benutzer- und Gruppen-ID des jeweiligen Radarr-/Sonarr-Prozesses ersetzen, damit auch die Lock- und Logdateien diesem Benutzer gehören. In einer nativen Installation als Dienstbenutzer im Projektordner `bash upload_cleanup/run-local.sh radarr --check` bzw. `sonarr --check` ausführen.
 
 ```bash
-docker exec Radarr bash /scripts/arrporter/upload_cleanup/run-local.sh radarr --check
-docker exec Sonarr bash /scripts/arrporter/upload_cleanup/run-local.sh sonarr --check
+docker exec --user UID:GID Radarr bash /scripts/arrporter/upload_cleanup/run-local.sh radarr --check
+docker exec --user UID:GID Sonarr bash /scripts/arrporter/upload_cleanup/run-local.sh sonarr --check
 ```
 
 Bei `CHECK OK` sind die geprüften Zielinhalte mit dem Transit abgeglichen. `PENDING` bedeutet, dass der Abschluss noch nicht eindeutig bestätigt ist. Ein Auftrag kann beliebig viele Intervalle offen bleiben. Sobald upPollo-Abschluss und Zieldateien verifiziert sind, bereinigt der nächste erfolgreiche Lauf den Transit. Abgelehnte Duplikate werden durch die vorhandene Dupe-Prüfung behandelt.
@@ -121,8 +121,8 @@ Bei `CHECK OK` sind die geprüften Zielinhalte mit dem Transit abgeglichen. `PEN
 Die Automatik startet beim nächsten Liveimport, auch wenn bereits ein Jobstatus existiert. Für sofortigen Start mit vorhandenen Aufträgen verwenden:
 
 ```bash
-docker exec Radarr bash /scripts/arrporter/upload_cleanup/automatic.sh radarr start
-docker exec Sonarr bash /scripts/arrporter/upload_cleanup/automatic.sh sonarr start
+docker exec --user UID:GID Radarr bash /scripts/arrporter/upload_cleanup/automatic.sh radarr start
+docker exec --user UID:GID Sonarr bash /scripts/arrporter/upload_cleanup/automatic.sh sonarr start
 ```
 
 Nativ im Projektordner lautet der Aufruf `bash upload_cleanup/automatic.sh radarr start`. Jeder Dienst hat einen eigenen Worker mit exklusiver Sperre. Weitere Importe verwenden den laufenden Worker. Das Statuskommando ist `automatic.sh radarr status` bzw. `sonarr status`. Das rotierende Log liegt unter dem jeweiligen `TRANSIT_BASE/_logs/cleanup.log`.
