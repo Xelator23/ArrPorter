@@ -33,6 +33,8 @@ class AutomaticTests(unittest.TestCase):
     def test_shared_settings_use_service_flags_without_exposing_credentials(self):
         repo = Path(__file__).resolve().parents[1]
         (self.root / 'scripts').mkdir()
+        for app in ('radarr', 'sonarr'):
+            (self.root / 'upload_cleanup' / app).mkdir(parents=True)
         for name in ('load-config.sh', 'select-service.sh'):
             shutil.copyfile(repo / 'scripts' / name, self.root / 'scripts' / name)
         (self.root / 'arrporter.conf').write_text(
