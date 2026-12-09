@@ -352,5 +352,169 @@ class LogTests(unittest.TestCase):
         self.assertEqual(r.dupe_events(self.lines(messages))[0], [])
 
 
+class StructuredLogTests(unittest.TestCase):
+    """Anonymized fixtures from v1.22.0 events.go/process.go, not user logs."""
+    path = '/transit/Example.S01-GROUP'
+    release = 'Example.S01-GROUP'
+    upload_id = '1234abcd'
+
+    def record(self, message, second, **fields):
+        return dict(time=f'2026-12-09T10:00:{second:02d}Z', level='INFO', msg=message,
+                    upload_id=self.upload_id, endpoint='/api/upload', **fields)
+
+    def records(self):
+        return [self.record('New Upload: ' + self.path, 0),
+                self.record('upload started', 1, release=self.release, path=self.path,
+                            version='v1.22.0', trackers='[RocketHD]'),
+                self.record('tracker result', 2, release=self.release, tracker='RocketHD',
+                            outcome='skipped', dupe='true', added_to_client='false', reason='dupe found'),
+                self.record('upload finished', 3, release=self.release, duration_ms='3000', outcome='skipped')]
+
+    def lines(self, records):
+        # slog quotes values containing whitespace, brackets or quotation marks.
+        return [' '.join(key + '=' + json.dumps(value, ensure_ascii=False)
+                         for key, value in record.items()) + '\n' for record in records]
+
+    def check_records(self, records):
+        return self.confirmed(self.lines(records))
+
+    def test_v122_pure_dupe_and_background_messages(self):
+        records = self.records()
+        records.extend([self.record('Screenshot upload complete', 4),
+                        dict(self.record('CrowdNFO background task', 5), upload_id='deadbeef')])
+        self.assertTrue(self.check_records(records))
+        # Attribute order cannot downgrade structured records to legacy proof.
+        ordered = [dict(sorted(record.items(), key=lambda item: item[0] == 'msg')) for record in records]
+        self.assertTrue(self.check_records(ordered))
+        bare = self.lines(self.records())
+        for value in ('time', 'level', 'upload_id', 'endpoint', 'outcome', 'dupe', 'added_to_client'):
+            import re
+            bare = [re.sub(r'\b' + value + r'="([^"\s]+)"', value + r'=\1', line) for line in bare]
+        self.assertTrue(self.confirmed(bare))
+
+    def test_all_declared_trackers_must_report_exactly_once(self):
+        records = self.records()
+        records[1]['trackers'] = '[RocketHD OtherTracker]'
+        self.assertFalse(self.check_records(records))
+        other = dict(records[2], tracker='OtherTracker')
+        records.insert(3, other)
+        self.assertTrue(self.check_records(records))
+        self.assertFalse(self.check_records(records[:3] + [records[2]] + records[3:]))
+        self.assertFalse(self.check_records(self.records()[:2] + [other] + self.records()[3:]))
+
+    def test_filters_errors_mixed_success_and_seeding_dupe_are_not_dupe_cleanup(self):
+        for change in ({'outcome': 'uploaded'}, {'outcome': 'seeding_dupe'}, {'outcome': 'pending'},
+                       {'outcome': 'failed'}, {'dupe': 'false'}, {'added_to_client': 'true'},
+                       {'reason': 'filter blocked'}, {'error': 'tracker failed'}):
+            with self.subTest(change=change):
+                records = self.records()
+                records[2].update(change)
+                self.assertFalse(self.check_records(records))
+        for outcome in ('success', 'failed', 'canceled', 'pending'):
+            records = self.records()
+            records[3]['outcome'] = outcome
+            self.assertFalse(self.check_records(records))
+        records = self.records()
+        records[3]['error'] = 'all tracker uploads failed'
+        self.assertFalse(self.check_records(records))
+        records = self.records()
+        records[1]['trackers'] = '[RocketHD OtherTracker]'
+        records.insert(3, dict(records[2], tracker='OtherTracker', outcome='failed', reason='timeout'))
+        self.assertFalse(self.check_records(records))
+
+    def test_missing_lifecycle_and_inconsistent_metadata(self):
+        for missing in range(4):
+            records = self.records()
+            del records[missing]
+            self.assertFalse(self.check_records(records))
+        for step, key, value in ((1, 'path', '/wrong'), (1, 'trackers', '[]'),
+                                 (1, 'trackers', '[RocketHD RocketHD]'),
+                                 (1, 'trackers', '[RocketHD  OtherTracker]'),
+                                 (1, 'trackers', 'RocketHD'), (1, 'release', ''),
+                                 (2, 'release', 'Other'), (3, 'release', 'Other')):
+            records = self.records()
+            records[step][key] = value
+            self.assertFalse(self.check_records(records), (step, key, value))
+        records = self.records()
+        self.assertFalse(self.check_records(records[:2] + [records[1]] + records[2:]))
+
+    def test_identity_required_and_unknown_ids_cannot_finish_another_upload(self):
+        for step in range(4):
+            for key, value in (('upload_id', 'deadbeef'), ('upload_id', '1234abcd0'),
+                               ('upload_id', 'zzzzzzzz'), ('endpoint', '/api/other')):
+                records = self.records()
+                records[step][key] = value
+                self.assertFalse(self.check_records(records), (step, key, value))
+            for key in ('upload_id', 'endpoint'):
+                records = self.records()
+                del records[step][key]
+                self.assertFalse(self.check_records(records), (step, key))
+        # Unknown unrelated terminal arriving inside an attempt cannot certify it.
+        records = self.records()
+        records.insert(3, dict(records[3], upload_id='deadbeef'))
+        self.assertFalse(self.check_records(records))
+
+    def test_duplicate_fields_invalid_quotes_and_truncated_records(self):
+        for broken in (' upload_id=1234abcd', ' outcome=skipped', ' reason="bad\\q"',
+                       ' broken="unterminated', ' detail="value"junk'):
+            lines = self.lines(self.records())
+            lines[2] = lines[2].rstrip('\n') + broken + '\n'
+            self.assertFalse(self.confirmed(lines), broken)
+        lines = self.lines(self.records())
+        lines.insert(2, 'truncated\n')
+        self.assertFalse(self.confirmed(lines))
+        # Do not accept duplicate fields hidden before the final msg attribute.
+        records = self.records()
+        lines = self.lines([dict(sorted(record.items(), key=lambda item: item[0] == 'msg')) for record in records])
+        lines[2] = 'upload_id=1234abcd ' + lines[2]
+        self.assertFalse(self.confirmed(lines))
+
+    def test_reused_id_repeated_terminal_and_reused_path_block_cleanup(self):
+        records = self.records()
+        self.assertFalse(self.check_records(records + [records[-1]]))
+        self.assertFalse(self.check_records([records[-1]] + records))
+        self.assertFalse(self.check_records(records + [self.record('New Upload: /another', 4)]))
+        again = dict(self.record('New Upload: ' + self.path, 4), upload_id='deadbeef')
+        self.assertFalse(self.check_records(records + [again]))
+        records = self.records()
+        records.insert(2, dict(self.record('New Upload: /another', 1), upload_id='deadbeef'))
+        self.assertFalse(self.check_records(records))
+
+    def test_unordered_timestamps_and_late_starts_fail_closed(self):
+        records = self.records()
+        records[2]['time'] = '2026-12-09T09:59:59Z'
+        self.assertFalse(self.check_records(records))
+        records = self.records()
+        for record in records:
+            record['time'] = record['time'].replace('10:00:0', '10:00:1')
+        self.assertFalse(self.check_records(records))
+        records = self.records()
+        records[1]['time'] = '2026-12-09T10:00:01'
+        self.assertFalse(self.check_records(records))
+
+    def test_corrupt_later_start_revokes_completed_legacy_proof(self):
+        legacy = [dict(time=f'2026-12-09T10:00:{second:02d}Z', level='INFO', msg=message)
+                  for second, message in enumerate(('New Upload: ' + self.path, 'found dupe: Example',
+                      'RocketHD: skipped · dupe found', 'Error during upload processing: all tracker uploads failed'))]
+        # Legacy requires bare time/level with quoted msg.
+        lines = [f'time={row["time"]} level=INFO msg={json.dumps(row["msg"], ensure_ascii=False)}\n' for row in legacy]
+        self.assertTrue(self.confirmed(lines))
+        broken = self.lines([self.record('New Upload: ' + self.path, 4)])[0].rstrip('\n')
+        self.assertFalse(self.confirmed(lines + [broken + ' upload_id=deadbeef\n']))
+        self.assertFalse(self.confirmed(lines + [broken.replace('2026-12-09T10:00:04Z', 'invalid-time') + '\n']))
+
+    def test_legacy_evidence_cannot_complete_structured_attempt(self):
+        records = self.records()[:2]
+        for message in ('found dupe: Example', 'RocketHD: skipped · dupe found',
+                        'Error during upload processing: all tracker uploads failed'):
+            records.append(dict(time='2026-12-09T10:00:03Z', level='INFO', msg=message))
+        self.assertFalse(self.check_records(records))
+
+    def confirmed(self, lines):
+        events, starts = r.dupe_events(lines)
+        state = dict(path=self.path, submittedAt='2026-12-09T10:00:00Z', updatedAt='2026-12-09T10:00:00Z')
+        return r.dupe_matches(state, events, starts, r.epoch('2026-12-09T10:01:00Z'))
+
+
 if __name__ == '__main__':
     unittest.main()

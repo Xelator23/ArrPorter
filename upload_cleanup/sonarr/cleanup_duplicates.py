@@ -27,13 +27,181 @@ def seconds(value):
     return parsed.timestamp()
 
 
-def parse_attempts(lines):
+def _logfmt_record(raw):
+    """Read slog's quoted/bare values without accepting duplicate keys or junk."""
+    line = raw.rstrip('\r\n')
+    if not line or any(ord(char) < 32 and char != '\t' for char in line):
+        raise ValueError('Malformed log record')
+    fields, position = {}, 0
+    decoder = json.JSONDecoder()
+    while position < len(line):
+        match = re.match(r'([A-Za-z_][A-Za-z0-9_]*)=', line[position:])
+        if not match or match[1] in fields:
+            raise ValueError('Malformed or duplicate log field')
+        key = match[1]
+        position += match.end()
+        if position == len(line):
+            raise ValueError('Missing log value')
+        if line[position] == '"':
+            value, consumed = decoder.raw_decode(line[position:])
+            if not isinstance(value, str):
+                raise ValueError('Invalid quoted log value')
+            position += consumed
+        else:
+            match = re.match(r'[^\s"\\]+', line[position:])
+            if not match:
+                raise ValueError('Invalid bare log value')
+            value = match[0]
+            position += match.end()
+        fields[key] = value
+        if position < len(line):
+            if line[position] not in ' \t':
+                raise ValueError('Missing log field separator')
+            position += len(line[position:]) - len(line[position:].lstrip(' \t'))
+    if not {'time', 'level', 'msg'} <= fields.keys() or not re.fullmatch(r'\w+', fields['level']):
+        raise ValueError('Incomplete log record')
+    return fields
+
+
+def _legacy_log_lines(lines, parse_time):
+    # Structured records must never fall back to the uncorrelated old parser,
+    # including when attributes precede msg instead of following it.
+    for raw in lines:
+        try:
+            fields = _logfmt_record(raw)
+            if not re.search(r'(?:Z|[+-]\d{2}:\d{2})$', fields['time']):
+                raise ValueError('Timestamp without timezone')
+            parse_time(fields['time'])
+        except (ValueError, TypeError):
+            if any(marker in raw for marker in ('New Upload:', 'upload started', 'tracker result', 'upload finished')):
+                yield 'msg=<corrupt lifecycle record>\n'
+            else:
+                yield 'msg=<unrecognized log record>\n' if 'msg=' in raw else raw
+            continue
+        if fields.keys() - {'time', 'level', 'msg'}:
+            yield 'msg=<structured log record>\n'
+        else:
+            yield raw
+
+
+def _structured_dupe_attempts(lines, parse_time):
+    """v1.22 proof: all declared trackers skipped this ID solely as a dupe.
+
+    Source: upPollo v1.22.0 internal/upload/events.go and process.go.
+    A generic outcome=skipped can also mean filtering or failed validation.
+    Keep incomplete starts for the existing path-reuse/time-window checks.
+    """
+    attempts, active, seen = [], {}, {}
+    orphaned_ids = set()
+    lifecycle = {'upload started', 'tracker result', 'upload finished'}
+
+    def invalidate(items):
+        for attempt in items:
+            attempt['unsafe'] = True
+
+    for raw in lines:
+        try:
+            fields = _logfmt_record(raw)
+            if not re.search(r'(?:Z|[+-]\d{2}:\d{2})$', fields['time']):
+                raise ValueError('Timestamp without timezone')
+            moment = parse_time(fields['time'])
+        except (ValueError, TypeError):
+            invalidate(active.values())
+            # A damaged start/terminal may conceal ID or path reuse.
+            if any(marker in raw for marker in ('New Upload:', *lifecycle)):
+                invalidate(attempts)
+            continue
+        message = fields['msg']
+        structured = bool(fields.keys() - {'time', 'level', 'msg'}) or message in lifecycle
+        if not structured:
+            # Never borrow uncorrelated legacy terminal records as proof.
+            if message.startswith('New Upload: ') or message == TERMINAL_SUCCESS or message.startswith('Error during upload processing:'):
+                invalidate(active.values())
+            continue
+        upload_id = fields.get('upload_id', '')
+        identity_ok = bool(re.fullmatch(r'[0-9a-f]{8}', upload_id)) and fields.get('endpoint') == '/api/upload'
+        if message.startswith('New Upload: '):
+            path = message[len('New Upload: '):]
+            unsafe = (not identity_ok or bool(active) or upload_id in seen or upload_id in orphaned_ids
+                      or not path.startswith('/') or any(ord(char) < 32 for char in path))
+            invalidate(active.values())
+            invalidate(seen.get(upload_id, []))
+            attempt = dict(path=path, start=fields['time'], startTime=moment,
+                           finish=None, outcome='pending', unsafe=unsafe,
+                           lastTime=moment, release=None, trackers=None, results=set())
+            attempts.append(attempt)
+            if identity_ok:
+                seen.setdefault(upload_id, []).append(attempt)
+                active[upload_id] = attempt
+            continue
+        if not identity_ok:
+            invalidate(active.values())
+            if message in lifecycle:
+                invalidate(seen.get(upload_id, []))
+            continue
+        attempt = active.get(upload_id)
+        if attempt is None:
+            if message in lifecycle:
+                # Missing start, a second terminal or reused ID is ambiguous.
+                orphaned_ids.add(upload_id)
+                invalidate(active.values())
+                invalidate(seen.get(upload_id, []))
+            # Background screenshots/CrowdNFO may continue after completion.
+            continue
+        if moment < attempt['lastTime']:
+            attempt['unsafe'] = True
+        attempt['lastTime'] = moment
+        if message not in lifecycle:
+            continue
+        if 'error' in fields:
+            attempt['unsafe'] = True
+        if message == 'upload started':
+            encoded = fields.get('trackers', '')
+            trackers = encoded[1:-1].split(' ') if encoded.startswith('[') and encoded.endswith(']') else []
+            release = fields.get('release', '')
+            if (attempt['trackers'] is not None or not trackers
+                    or any(not re.fullmatch(r'[A-Za-z0-9_.-]+', name) for name in trackers)
+                    or len(set(trackers)) != len(trackers)
+                    or fields.get('path') != attempt['path'] or not release
+                    or any(ord(char) < 32 for char in release)):
+                attempt['unsafe'] = True
+            attempt['trackers'] = set(trackers)
+            attempt['release'] = release
+        elif message == 'tracker result':
+            tracker = fields.get('tracker')
+            if (not attempt['trackers'] or tracker not in attempt['trackers']
+                    or tracker in attempt['results'] or fields.get('release') != attempt['release']
+                    or fields.get('outcome') != 'skipped' or fields.get('dupe') != 'true'
+                    or fields.get('added_to_client') != 'false' or fields.get('reason') != 'dupe found'):
+                attempt['unsafe'] = True
+            attempt['results'].add(tracker)
+        else:
+            attempt['finish'] = fields['time']
+            attempt['finishTime'] = moment
+            attempt['outcome'] = 'other'
+            if (not attempt['unsafe'] and fields.get('release') == attempt['release']
+                    and fields.get('outcome') == 'skipped' and attempt['trackers']
+                    and attempt['results'] == attempt['trackers']):
+                attempt['outcome'] = 'duplicate'
+            active.pop(upload_id)
+    for attempt in attempts:
+        if attempt['unsafe'] and attempt['outcome'] == 'duplicate':
+            attempt['outcome'] = 'other'
+    return attempts
+
+
+def _legacy_parse_attempts(lines):
     """Keep starts, including incomplete/failed attempts, to detect path reuse."""
     attempts, active = [], []
     for raw in lines:
         line = raw.rstrip('\r\n')
         match = LOG_LINE.fullmatch(line)
         if not match:
+            if line == 'msg=<corrupt lifecycle record>':
+                # This may hide a later start for a previously completed path.
+                for attempt in attempts:
+                    attempt['unsafe'] = True
+                    attempt['outcome'] = 'other'
             if 'msg=' in line:
                 for attempt in active:
                     attempt['unsafe'] = True
@@ -80,6 +248,11 @@ def parse_attempts(lines):
             if active:
                 active.pop(0)
     return attempts
+
+
+def parse_attempts(lines):
+    lines = list(lines)
+    return _legacy_parse_attempts(_legacy_log_lines(lines, seconds)) + _structured_dupe_attempts(lines, seconds)
 
 
 def match_attempt(state, attempts, before):

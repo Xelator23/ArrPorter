@@ -115,6 +115,28 @@ class LocalCleanupTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(self.calls.exists())
 
+    def test_v122_requires_correlated_core_and_background_completion(self):
+        log = (
+            f'time=2026-01-01T10:00:01Z level=PROGRESS msg="New Upload: {self.path}" upload_id=3a79370f endpoint=/api/upload\n'
+            f'time=2026-01-01T10:00:01Z level=INFO msg="upload started" upload_id=3a79370f endpoint=/api/upload path="{self.path}" trackers=[RocketHD]\n'
+            'time=2026-01-01T10:01:00Z level=PROGRESS msg="Screenshots for torrent 123 on RocketHD follow in the background, the result goes to the log" upload_id=3a79370f endpoint=/api/upload\n'
+            'time=2026-01-01T10:02:00Z level=INFO msg="upload finished" upload_id=3a79370f endpoint=/api/upload outcome=success\n'
+        )
+        self.logfile.write_text(log)
+        for app in ('radarr', 'sonarr'):
+            result = self.run_pass(app, '--apply')
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn('PENDING:', result.stdout)
+            self.assertEqual(self.calls.read_text(), 'dupe|--apply\n')
+        self.logfile.write_text(log +
+            'time=2026-01-01T10:03:00Z level=PROGRESS msg="Screenshots added to torrent 123 on RocketHD" upload_id=3a79370f endpoint=/api/upload status=success\n')
+        for app in ('radarr', 'sonarr'):
+            for mode, expected in (('--check', '--check'), ('--apply', '--apply-confirmed')):
+                result = self.run_pass(app, mode)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn(f'{expected}|{self.job}|uppollo_log', self.calls.read_text())
+                self.assertIn('LOG CONFIRMED:', result.stdout)
+
     def test_multiple_jobs_keep_their_state_input(self):
         second = dict(self.record, path=self.path + ' second',
                       submittedAt='2026-01-01T10:02:01Z', updatedAt='2026-01-01T10:02:02Z')

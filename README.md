@@ -36,4 +36,6 @@ Mit `RADARR_AUTO_CLEANUP=true` bzw. `SONARR_AUTO_CLEANUP=true` startet der Impor
 
 Bei angekündigten Hintergrund-Screenshots wartet der Cleanup zusätzlich auf deren Bestätigung für die jeweilige Torrent-ID und den Tracker. Erst danach folgen die bestehenden Ziel- und Dateiprüfungen.
 
+Die Logauswertung unterstützt auch upPollo **v1.22.0**: Strukturierte Meldungen werden über ihre `upload_id` zugeordnet; `upload finished` mit `outcome=success` bestätigt den Hauptupload. Alte Logs bleiben unterstützt. Ein Update von ArrPorter wertet auch bereits vorhandene Tageslogs erneut aus; ein erneuter Upload ist dafür nicht nötig.
+
 ArrPorter ist eigenständig. Die Installation von upPollo, Tracker, Indexer und Download-Clients gehört nicht zum Paket.

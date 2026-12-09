@@ -1,4 +1,5 @@
 from pathlib import Path
+import json
 import shutil
 import subprocess
 import unittest
@@ -36,6 +37,17 @@ def success(second):
 
 def completion(begin, finish, path=PATH_A):
     return f'{timestamp(begin)}\t{timestamp(finish)}\t{path}'
+
+
+def structured(second, message, ident='3a79370f', extra='', before=''):
+    fields = f' upload_id={ident}' if ident is not None else ''
+    return (f'time={timestamp(second)} level=PROGRESS {before}'
+            f'msg={json.dumps(message)}{fields} endpoint=/api/upload{extra}')
+
+
+def finished(second, ident='3a79370f', outcome='success'):
+    return structured(second, 'upload finished', ident,
+                      f' release=Example.Release duration_ms=4272 outcome={outcome}')
 
 
 @unittest.skipUnless(AWK, 'The cleanup log parser requires awk')
@@ -143,6 +155,114 @@ class LogCompletionTests(unittest.TestCase):
         self.assert_completions([
             start(0), queued(1), success(2), added(3), added(4),
         ], [completion(0, 3)])
+
+    def test_v122_structured_lifecycle_and_background_screenshots(self):
+        # Sanitized format observed in upPollo v1.22.0: no legacy terminal line.
+        lines = [structured(0, 'New Upload: ' + PATH_A),
+                 structured(0, 'upload started', extra=f' path={PATH_A} version=v1.22.0 trackers=[RocketHD]'),
+                 structured(0, 'Identified').replace('msg="Identified"', 'msg=Identified'),
+                 structured(1, 'Screenshots for torrent 89419 on RocketHD follow in the background, the result goes to the log'),
+                 structured(2, 'upPollo executed successfully!', extra=' status=success'),
+                 finished(2),
+                 structured(3, 'Screenshots uploaded successfully!', extra=' status=success')]
+        self.assert_completions(lines, [])
+        self.assert_completions(lines + [structured(4, 'Screenshots added to torrent 89419 on RocketHD', extra=' status=success')], [completion(0, 4)])
+
+    def test_v122_four_consecutive_uploads_with_fields_after_message(self):
+        lines, expected = [], []
+        for i, ident in enumerate(('3a79370f', '7113ce3c', '5d35d8df', '6d5ca713')):
+            second = i * 10
+            path = f'/data/transit/Example-{i}'
+            ticket = f'torrent {89419+i} on RocketHD'
+            lines.extend([structured(second, 'New Upload: ' + path, ident),
+                          structured(second+1, f'Screenshots for {ticket} follow in the background, the result goes to the log', ident),
+                          finished(second+2, ident),
+                          structured(second+3, f'Screenshots added to {ticket}', ident, ' status=success')])
+            expected.append(completion(second, second+3, path))
+        self.assert_completions(lines, expected)
+
+    def test_v122_interleaved_upload_ids_and_reversed_completions(self):
+        a, b = '3a79370f', '7113ce3c'
+        self.assert_completions([
+            structured(0, 'New Upload: ' + PATH_A, a),
+            structured(1, 'New Upload: ' + PATH_B, b),
+            structured(2, 'Screenshots for torrent 123 on RocketHD follow in the background, the result goes to the log', a),
+            structured(3, 'Screenshots for torrent 456 on RocketHD follow in the background, the result goes to the log', b),
+            finished(4, b), finished(5, a),
+            structured(6, 'Screenshots added to torrent 123 on RocketHD', a),
+            structured(7, 'Screenshots added to torrent 456 on RocketHD', b),
+        ], [completion(0, 6), completion(1, 7, PATH_B)])
+
+    def test_v122_success_requires_same_id_and_success_outcome(self):
+        for terminal in (finished(2, '7113ce3c'), finished(2, None),
+                         finished(2, outcome='error'), finished(2, outcome='skipped'),
+                         structured(2, 'upload finished'),
+                         structured(2, 'upPollo executed successfully!', extra=' status=success'),
+                         success(2)):
+            with self.subTest(terminal=terminal):
+                self.assert_completions([structured(0, 'New Upload: ' + PATH_A), terminal], [])
+
+    def test_v122_screenshot_ack_requires_same_id_ticket_and_tracker(self):
+        lines = [structured(0, 'New Upload: ' + PATH_A),
+                 structured(1, 'Screenshots for torrent 123 on RocketHD follow in the background, the result goes to the log'),
+                 finished(2)]
+        for ack in (structured(3, 'Screenshots added to torrent 123 on RocketHD', '7113ce3c'),
+                    structured(3, 'Screenshots added to torrent 999 on RocketHD'),
+                    structured(3, 'Screenshots added to torrent 123 on OtherTracker'),
+                    added(3)):
+            self.assert_completions(lines + [ack], [])
+
+    def test_v122_reused_id_or_conflicting_fields_never_confirm(self):
+        self.assert_completions([structured(0, 'New Upload: ' + PATH_A), finished(1),
+                                 structured(2, 'New Upload: ' + PATH_B), finished(3)], [])
+        for start_line in (structured(0, 'New Upload: ' + PATH_A, extra=' upload_id=7113ce3c'),
+                           structured(0, 'New Upload: ' + PATH_A, extra=' msg="different"'),
+                           structured(0, 'New Upload: ' + PATH_A).replace('" upload_id=', ' upload_id=')):
+            self.assert_completions([start_line, finished(2)], [])
+        self.assert_completions([structured(0, 'New Upload: ' + PATH_A),
+                                 finished(2) + ' outcome=error'], [])
+
+    def test_v122_fields_before_msg_spaces_and_quoted_field_injection(self):
+        path = '/data/transit/Release with spaces'
+        self.assert_completions([
+            structured(0, 'New Upload: ' + path, before='component=upload '),
+            structured(1, 'A diagnostic says: upload_id=7113ce3c outcome=success'),
+            finished(2),
+        ], [completion(0, 2, path)])
+        self.assert_completions([
+            structured(0, 'New Upload: ' + path),
+            structured(1, 'upload finished', extra=' note="outcome=success upload_id=7113ce3c"'),
+        ], [])
+
+    def test_v122_incomplete_legacy_upload_does_not_poison_identified_upload(self):
+        self.assert_completions([start(0), structured(1, 'New Upload: ' + PATH_B),
+                                 finished(2)], [completion(1, 2, PATH_B)])
+
+    def test_v122_invalid_identity_and_foreign_endpoint_stay_pending(self):
+        for ident in ('', 'not-an-id', 'a' * 32):
+            self.assert_completions([structured(0, 'New Upload: ' + PATH_A, ident),
+                                     finished(2, ident)], [])
+        self.assert_completions([structured(0, 'New Upload: ' + PATH_A),
+                                 finished(2).replace('endpoint=/api/upload', 'endpoint=/api/other')], [])
+        self.assert_completions([structured(0, 'New Upload: ' + PATH_A),
+                                 finished(2).replace(' endpoint=/api/upload', '')], [])
+
+    def test_v122_escaped_path_does_not_produce_cleanup_evidence(self):
+        for path in ('/data/transit/Quote"Name', '/data/transit/Back\\Slash', '/data/transit/Tab\tName'):
+            self.assert_completions([structured(0, 'New Upload: ' + path), finished(2)], [])
+
+    def test_v122_malformed_background_announcement_must_not_be_dropped(self):
+        announcement = 'Screenshots for torrent 123 on RocketHD follow in the background, the result goes to the log'
+        for marker in (structured(1, announcement) + ' upload_id=7113ce3c',
+                       structured(1, announcement, None),
+                       structured(1, announcement).replace('msg="Screenshots', 'msg=Screenshots'),
+                       structured(1, announcement).replace('msg=', 'msg="diagnostic"\tmsg='),
+                       structured(1, announcement).replace('" upload_id=', ' upload_id='),
+                       structured(1, announcement.replace('123', 'unknown'))):
+            self.assert_completions([
+                structured(0, 'New Upload: ' + PATH_A), marker, finished(2),
+                structured(3, 'Screenshots added to torrent 123 on RocketHD'),
+            ], [])
 
 
 if __name__ == '__main__':
