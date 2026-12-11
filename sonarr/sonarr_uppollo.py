@@ -18,6 +18,7 @@ import urllib.error
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 from srrdb_check import check as check_srrdb, store_nfo, usable_nfo
+from xrel_check import check as check_xrel
 
 # Only NFO and subtitle sidecars are eligible for Transit. Samples and other
 # scene extras must never be copied or uploaded.
@@ -425,6 +426,7 @@ def run(config, event, args):
     for name in required:
         require(bool(config.get(name)), 'Konfiguration fehlt: ' + name)
     require(config.get('DRY_RUN', 'true') in {'true', 'false'}, 'DRY_RUN muss true oder false sein')
+    require(config.get('XREL_CHECK', 'true') in {'true', 'false'}, 'XREL_CHECK muss true oder false sein')
     if event.get('sonarr_eventtype') == 'Test' or args.check:
         from uppollo_connection_test import check_connection
         log(check_connection(config))
@@ -522,6 +524,11 @@ def run(config, event, args):
             require(series_root in file.resolve().parents, 'Video liegt außerhalb der Serie')
             require(file.stat().st_size > 0 and file.stat().st_dev == base.stat().st_dev, 'Video leer oder auf anderem Dateisystem')
         require(len({x['relative'] for x in plan['videos'] + extras}) == len(plan['videos'] + extras), 'Namenskollision in Transit')
+        report, corrections = check_xrel(plan['release'], [item['relative'] for item in plan['videos'] + extras],
+                                         enabled=config.get('XREL_CHECK', 'true'))
+        log(report)
+        for video in plan['videos']:
+            video['relative'] = corrections.get(video['relative'], video['relative'])
         files = {item['relative']: item.get('imported') or item['snapshot'] for item in plan['videos'] + extras}
         report, replacements = check_srrdb(plan['release'], plan['transitFolder'], files, direct_candidate=direct_mkv(plan, extras))
         log(report)

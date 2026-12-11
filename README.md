@@ -13,6 +13,12 @@
 
 **[Gemeinsame Konfiguration und Migration](docs/ANLEITUNG.md)** · [Radarr einrichten](docs/RADARR.md) · [Sonarr einrichten](docs/SONARR.md) · [Konfigurationsvorlage](arrporter.conf.example)
 
+## MKV-Schreibweise mit xREL abgleichen
+
+Radarr und Sonarr fragen vor srrDB nach einem passenden Scene- oder P2P-Eintrag bei xREL. Entspricht der MKV-Dateiname ohne Endung dem dortigen Release-Namen bis auf Groß-/Kleinschreibung, übernimmt der geplante Transitname dessen Schreibweise. Bibliotheksdatei, Release-Ordner und Extras werden dadurch nicht umbenannt. Kurze Scene-Dateinamen und Episodennamen eines Packs werden nicht aus einem abweichenden Release-Namen abgeleitet.
+
+Ohne xREL-Eintrag laufen die bisherigen Prüfungen weiter. xREL liefert dabei keine Dateiliste oder CRC-Prüfsummen; die anschließende srrDB-Prüfung gilt für die endgültig geplanten Namen. `XREL_CHECK=true` ist auch ohne Konfigurationseintrag aktiv; mit `XREL_CHECK=false` lässt sich der Abgleich für beide Dienste abschalten. [Verhalten, Probelauf und Grenzen](docs/ANLEITUNG.md#xrel-schreibweise-der-mkv)
+
 ## srrDB-Prüfung vor dem Upload
 
 Radarr und Sonarr fragen beim Import den exakten Release-Namen bei srrDB ab. Gibt es einen Eintrag, vergleicht ArrPorter die geplanten Originalnamen und Unterordner einschließlich Groß-/Kleinschreibung. Für jedes Video, jede NFO und jeden unterstützten Untertitel liest ArrPorter die Datei vollständig und vergleicht ihre CRC32 mit der Referenz. Das gilt auch im Probelauf.

@@ -538,7 +538,18 @@ def main():
         s = plan(base, movie, Path(e['RT_VIDEO']), e['RT_VIDEO_NAME'], e['RT_FOLDER'], e['RT_RELEASE'], e['RT_JOB'], manifest, e.get('RT_NFO', ''), preview)
         s['downloadId'] = e['RT_HASH']
         sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
+        from xrel_check import check as check_xrel
         from srrdb_check import check, store_nfo, usable_nfo
+        report, corrections = check_xrel(s['release'], [item['relative'] for item in s['files']],
+                                         enabled=e.get('XREL_CHECK', 'true'))
+        print(report, file=sys.stderr)
+        for item in s['files']:
+            item['relative'] = corrections.get(item['relative'], item['relative'])
+        s['transitVideoName'] = corrections.get(s['transitVideoName'], s['transitVideoName'])
+        if s['transitKind'] == 'file':
+            s['path'] = str(base / s['transitVideoName'])
+            dest = exact(s['path'])
+            require(not dest.exists() and not dest.is_symlink(), f'Transit existiert bereits: {dest}')
         files = {item['relative']: item['source'] for item in s['files']}
         report, replacements = check(s['release'], s['transitFolder'], files, direct_candidate=s['transitKind'] == 'file')
         print(report, file=sys.stderr)

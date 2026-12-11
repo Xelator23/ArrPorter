@@ -20,6 +20,16 @@ import zlib
 
 class Fixture:
     def open(self, url, timeout):
+        url = url.full_url if isinstance(url, urllib.request.Request) else url
+        if url.startswith('https://api.xrel.to/v2/'):
+            assert os.getenv('MOCK_XREL_CANONICAL'), url
+            return io.BytesIO(json.dumps({'dirname': os.environ['MOCK_XREL_CANONICAL']}).encode())
+        if os.getenv('MOCK_XREL_VIDEO'):
+            assert url.startswith('https://api.srrdb.com/v1/details/'), url
+            result = {'name': os.environ['radarr_moviefile_scenename'], 'files': [],
+                      'archived-files': [{'name': os.environ['MOCK_XREL_VIDEO'],
+                                          'crc': '%08X' % zlib.crc32(b'video fixture\n')}]}
+            return io.BytesIO(json.dumps(result).encode())
         if os.getenv('MOCK_SRRDB_NFO'):
             release = os.environ['radarr_moviefile_scenename']
             original = b'original\n'
@@ -107,6 +117,7 @@ CLIENT_UPLOAD_BASE='$ROOT/upload'
 SPECIAL_GROUP='ExampleGroup'
 CLIENT_SPECIAL_BASE='$ROOT/upload'
 DRY_RUN=false
+XREL_CHECK=false
 EOF
 }
 run() { bash "$HERE/radarr-uppollo.sh" "$@"; }
@@ -128,6 +139,40 @@ if MOCK_SRRDB_CORRUPT=true run; then exit 1; fi
 grep -Fq 'CRC32 weicht ab: Original.Download.Name.mkv' "$ROOT/transit-srrdb-crc/_logs/"*.log
 [[ ! -e "$MOCK_CALLS" && ! -d "$ROOT/transit-srrdb-crc/$FOLDER" ]]
 echo 'PASS: mismatched CRC32 stops before staging or POST'
+(
+  export radarr_moviefile_scenename='Example.2026.1080p-WEEBPINN'
+  export radarr_moviefile_sourcepath='/downloads/Original Folder (2026)/example.2026.1080p-weebpinn.mkv'
+  export MOCK_XREL_CANONICAL='Example.2026.1080p-WeebPinn'
+  export MOCK_XREL_VIDEO='Example.2026.1080p-WeebPinn.mkv'
+  setup_case xrel-dry
+  printf 'XREL_CHECK=true\n' >> "$UPPOLLO_CONFIG"
+  run --dry-run
+  [[ ! -e "$MOCK_CALLS" && ! -e "$ROOT/transit-xrel-dry/$MOCK_XREL_VIDEO" ]]
+  grep -Fq 'srrDB OK:' "$ROOT/transit-xrel-dry/_logs/"*.log
+  grep -Fq "Pfad=$ROOT/transit-xrel-dry/$MOCK_XREL_VIDEO" "$ROOT/transit-xrel-dry/_logs/"*.log
+  echo 'PASS: dry run checks corrected xREL spelling with srrDB before staging or POST'
+  setup_case xrel-mismatch
+  printf 'XREL_CHECK=true\n' >> "$UPPOLLO_CONFIG"
+  if MOCK_XREL_CANONICAL='Different.2026.1080p-WeebPinn' run; then exit 1; fi
+  grep -Fq 'xREL: Release-Name weicht ab:' "$ROOT/transit-xrel-mismatch/_logs/"*.log
+  [[ ! -e "$MOCK_CALLS" && ! -e "$ROOT/transit-xrel-mismatch/$MOCK_XREL_VIDEO" ]]
+  echo 'PASS: different xREL release stops before staging or POST'
+  setup_case xrel-direct
+  printf 'XREL_CHECK=true\n' >> "$UPPOLLO_CONFIG"
+  run
+  [[ "$radarr_moviefile_path" -ef "$ROOT/transit-xrel-direct/$MOCK_XREL_VIDEO" ]]
+  jq -e --arg path "$ROOT/transit-xrel-direct/$MOCK_XREL_VIDEO" '.Path == $path' "$MOCK_CAPTURE" >/dev/null
+  jq -e --arg path "$ROOT/transit-xrel-direct/$MOCK_XREL_VIDEO" --arg name "$MOCK_XREL_VIDEO" \
+    '.path == $path and .transitVideoName == $name and .files[0].relative == $name' "$ROOT/transit-xrel-direct/_state/"*.json >/dev/null
+  [[ $(cat "$radarr_moviefile_path") == 'video fixture' && ! -e "$ROOT/media/$MOCK_XREL_VIDEO" ]]
+  rm -f -- "$MOCK_CALLS" "$MOCK_CAPTURE"
+  echo 'PASS: xREL direct-file plan, POST and hardlink agree; library filename and bytes preserved'
+  setup_case xrel-invalid-setting
+  printf 'XREL_CHECK=yes\n' >> "$UPPOLLO_CONFIG"
+  if radarr_eventtype=Test run; then exit 1; fi
+  [[ ! -e "$MOCK_CALLS" ]]
+  echo 'PASS: Test event rejects invalid XREL_CHECK before any release lookup'
+)
 setup_case accepted
 run
 assert_state accepted_unverified

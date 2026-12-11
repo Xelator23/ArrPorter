@@ -25,4 +25,6 @@ Mit `RADARR_AUTO_CLEANUP=true` startet ArrPorter beim Liveimport den integrierte
 
 ### srrDB im Probelauf prüfen
 
+Vor srrDB prüft ArrPorter mit `XREL_CHECK=true` (Standard) die MKV-Schreibweise anhand eines vorhandenen xREL-Eintrags. Nur ein bis auf Groß-/Kleinschreibung identischer Dateistamm wird für den Transit korrigiert. Der Probelauf zeigt die geplante Änderung im Joblog. [xREL-Abgleich und Grenzen](ANLEITUNG.md#xrel-schreibweise-der-mkv)
+
 Lass `RADARR_DRY_RUN=true` gesetzt und importiere einen Film. Der Verbindungstest prüft die upPollo-API. Erst der Filmimport liefert den Release-Namen für die srrDB-Abfrage. Bei einem bekannten Release bestätigt `srrDB OK` im Joblog, dass Videodatei und Extras unter den erwarteten Namen und Pfaden vorliegen und ihre CRC32 übereinstimmt. Bei `CRC32 weicht ab` findest du den Dateinamen sowie den srrDB-Wert und deinen lokalen Wert in derselben Zeile. [Alle Prüfergebnisse und ihre Bedeutung](../README.md#srrdb-prüfung-vor-dem-upload)

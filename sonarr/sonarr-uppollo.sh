@@ -9,6 +9,8 @@ export SONARR_URL SONARR_API_KEY UPPOLLO_URL API_KEY QBIT_URL QBIT_USER QBIT_PAS
 export BLACKHOLE_BASE SPECIAL_GROUP
 export CLIENT_UPLOAD_BASE CLIENT_SPECIAL_BASE
 export AUTO_CLEANUP=${SONARR_AUTO_CLEANUP:-false}
+export XREL_CHECK=${XREL_CHECK:-true}
+[[ "$XREL_CHECK" == true || "$XREL_CHECK" == false ]] || { echo 'ERROR: XREL_CHECK muss true oder false sein.' >&2; exit 1; }
 export FILTERS_JSON=$(
   {
     for tag in "${!ALLOWED_TAGS[@]}"; do printf 'tag\t%s\t%s\n' "$tag" "${ALLOWED_TAGS[$tag]}"; done

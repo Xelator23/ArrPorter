@@ -157,7 +157,7 @@ class PipelineTests(unittest.TestCase):
             records[1]['data'] = {'droppedPath': str(source / 'original.mkv'), 'importedPath': str(video)}
             base = root / 'transit'
             config = dict(SONARR_URL='mock', SONARR_API_KEY='test', UPPOLLO_URL='mock', API_KEY='test',
-                          TRANSIT_BASE=str(base), FILTERS_JSON='[["resolution","1080p","true"],["nfo","WeebPinn"]]', CLIENT_UPLOAD_BASE=str(upload))
+                          TRANSIT_BASE=str(base), FILTERS_JSON='[["resolution","1080p","true"],["nfo","WeebPinn"]]', CLIENT_UPLOAD_BASE=str(upload), XREL_CHECK='false')
             args = Namespace(check=False, dry_run=True, no_extras_confirmed=False)
             original = b'Original\n'
             with patch.object(s, 'history', return_value=records), patch.object(s, 'check_indexer'), \
@@ -187,7 +187,7 @@ class PipelineTests(unittest.TestCase):
             upload = root/'upload'; upload.mkdir()
             video = library/'renamed.mkv'; video.write_bytes(b'video fixture')
             config = dict(SONARR_URL='mock',SONARR_API_KEY='test',UPPOLLO_URL='mock',API_KEY='test',
-                          TRANSIT_BASE=str(root/'transit'),DRY_RUN='false',FILTERS_JSON='[]',CLIENT_UPLOAD_BASE=str(upload))
+                          TRANSIT_BASE=str(root/'transit'),DRY_RUN='false',FILTERS_JSON='[]',CLIENT_UPLOAD_BASE=str(upload),XREL_CHECK='false')
             event = {'sonarr_eventtype':'Download','sonarr_download_id':'id','sonarr_series_id':'1',
                      'sonarr_series_path':str(library),'sonarr_episodefile_paths':str(video),
                      'sonarr_series_tmdbid':'61178'}

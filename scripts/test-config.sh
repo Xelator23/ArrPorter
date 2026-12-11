@@ -30,7 +30,7 @@ if grep -Eq 'other-test-only|literal' log || [[ -e arrporter.conf ]]; then exit 
 sed -i '$d' sonarr/uppollo.conf
 bash scripts/migrate-config.sh
 if bash scripts/migrate-config.sh; then exit 1; fi
-(source "$loader" "$PWD/sonarr"; [[ "$DRY_RUN" == true && "$TRANSIT_BASE" == /transit/sonarr && "$SONARR_API_KEY" == s-test && ! -v RADARR_API_KEY ]])
+(source "$loader" "$PWD/sonarr"; [[ "$DRY_RUN" == true && "$TRANSIT_BASE" == /transit/sonarr && "$SONARR_API_KEY" == s-test && ! -v RADARR_API_KEY && "$XREL_CHECK" == true ]])
 (source "$loader" "$PWD/radarr"; [[ "$DRY_RUN" == false && "$RADARR_API_KEY" == r-test && ! -v SONARR_API_KEY ]])
 (source "$loader" "$PWD/upload_cleanup/radarr" cleanup; [[ "$QBIT_PASS" == 'literal $(false) $var with spaces' && "$TRANSIT_BASE" == /transit/radarr && ! -v API_KEY && ! -v RADARR_API_KEY ]])
 echo 'QBIT_PASS=rotated-test' >> arrporter.conf
@@ -50,6 +50,7 @@ RADARR_TRANSIT_BASE="$TRANSIT_BASE/movies"
 SONARR_TRANSIT_BASE="$TRANSIT_BASE/series"
 CLIENT_XELAVIE_BASE='/old/custom target'
 DRY_RUN=false
+XREL_CHECK=false
 COMMON
 bash shared-install/scripts/migrate-config.sh --common legacy/common/uppollo.conf /old/blackhole
 (
@@ -57,6 +58,7 @@ bash shared-install/scripts/migrate-config.sh --common legacy/common/uppollo.con
     [[ "$API_KEY" == 'test key with $ and spaces' ]]
     [[ "$RADARR_TRANSIT_BASE" == /old/transit/movies && "$SONARR_TRANSIT_BASE" == /old/transit/series ]]
     [[ "$RADARR_DRY_RUN" == false && "$SONARR_DRY_RUN" == false ]]
+    [[ "$XREL_CHECK" == false ]]
     [[ "$SPECIAL_GROUP" == Xelavie && "$CLIENT_SPECIAL_BASE" == '/old/custom target' ]]
     [[ "$BLACKHOLE_BASE" == /old/blackhole ]]
 )

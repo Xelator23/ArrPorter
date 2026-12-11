@@ -2,11 +2,15 @@ import contextlib
 import json
 import io
 import os
+import sys
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
 import radarr_transit as r
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
+import srrdb_check
+import xrel_check
 
 
 class TransitTests(unittest.TestCase):
@@ -35,6 +39,61 @@ class TransitTests(unittest.TestCase):
         p.write_bytes(content)
         self.manifest['files'].append({'path': str(p), 'sha256': r.digest(p)})
         return str(p)
+
+    def prepare_xrel(self, dry_run=True, canonical='Film.1080p-WeebPinn'):
+        manifest_path = self.root / 'extras.json'
+        manifest_path.write_text(json.dumps(self.manifest), encoding='utf-8')
+        config = dict(TRANSIT_BASE=str(self.base), RADARR_EXTRAS_MANIFEST=str(manifest_path),
+                      RT_BASE=str(self.movie), RT_VIDEO=str(self.video), RT_VIDEO_NAME='film.1080p-weebpinn.mkv',
+                      RT_FOLDER='Original Folder', RT_RELEASE='Film.1080p-WEEBPINN', RT_JOB=self.job,
+                      RT_HASH='test-download', RT_DRY_RUN='true' if dry_run else 'false', XREL_CHECK='true')
+        output = io.StringIO()
+        with patch.dict(os.environ, config), patch.object(sys, 'argv', ['radarr_transit.py', 'prepare']), \
+             patch.object(xrel_check, 'fetch', return_value=json.dumps({'dirname': canonical}).encode()), \
+             contextlib.redirect_stdout(output):
+            r.main()
+        return json.loads(output.getvalue())
+
+    def test_xrel_correction_precedes_srrdb_and_preserves_source(self):
+        corrected = 'Film.1080p-WeebPinn.mkv'
+        def verify(release, folder, files, **kwargs):
+            self.assertEqual(files, {corrected: str(self.video)})
+            self.assertEqual(folder, 'Original Folder')
+            return 'srrDB OK', {}
+        with patch.object(srrdb_check, 'check', side_effect=verify) as check:
+            dry = self.prepare_xrel()
+            self.assertFalse((self.base / corrected).exists())
+            self.assertFalse(list((self.base / '_state').glob('*.json')))
+            live = self.prepare_xrel(dry_run=False)
+            self.assertEqual(check.call_count, 2)
+        for result in (dry, live):
+            self.assertEqual(result['path'], str(self.base / corrected))
+            self.assertEqual(result['transitVideoName'], corrected)
+            self.assertEqual(result['files'][0]['relative'], corrected)
+            self.assertEqual(result['files'][0]['source'], str(self.video))
+        self.assertTrue((self.base / corrected).samefile(self.video))
+        self.assertEqual(self.video.read_bytes(), b'original video bytes')
+        self.assertFalse((self.movie / corrected).exists())
+
+    def test_xrel_other_release_stops_before_srrdb_and_stage(self):
+        with patch.object(srrdb_check, 'check') as check, patch.object(r, 'stage') as stage:
+            with self.assertRaisesRegex(ValueError, 'xREL: Release-Name weicht ab'):
+                self.prepare_xrel(dry_run=False, canonical='Different.1080p-WeebPinn')
+            check.assert_not_called()
+            stage.assert_not_called()
+        self.assertEqual(self.video.read_bytes(), b'original video bytes')
+        self.assertFalse(list((self.base / '_state').glob('*.json')))
+
+    def test_xrel_name_survives_srrdb_nfo_switch_to_release_folder(self):
+        with patch.object(srrdb_check, 'check', return_value=('srrDB OK', {'original.nfo': b'Original NFO\n'})):
+            result = self.prepare_xrel()
+        self.assertEqual(result['transitKind'], 'directory')
+        self.assertEqual(result['path'], str(self.base / 'Original Folder'))
+        self.assertEqual(result['transitVideoName'], 'Film.1080p-WeebPinn.mkv')
+        self.assertEqual([item['relative'] for item in result['files']], ['Film.1080p-WeebPinn.mkv', 'original.nfo'])
+        self.assertEqual(result['source'], str(self.video))
+        self.assertFalse((self.movie / 'original.nfo').exists())
+        self.assertFalse((self.base / 'Original Folder').exists())
 
     def plan(self, group='GROUP', name='original.mkv', nfo='', folder='Release'):
         return r.plan(self.base, self.movie, self.video, name, folder, 'Film.1080p-' + group, self.job, self.manifest, nfo)

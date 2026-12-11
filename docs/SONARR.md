@@ -25,4 +25,6 @@ Mit `SONARR_AUTO_CLEANUP=true` startet ArrPorter beim Liveimport den integrierte
 
 ### srrDB im Probelauf prüfen
 
+Vor srrDB prüft ArrPorter mit `XREL_CHECK=true` (Standard) die MKV-Schreibweise anhand eines vorhandenen xREL-Eintrags. Nur ein bis auf Groß-/Kleinschreibung identischer Dateistamm wird für den Transit korrigiert. Aus einem Staffelpack-Eintrag werden keine neuen Namen für einzelne Folgen abgeleitet. [xREL-Abgleich und Grenzen](ANLEITUNG.md#xrel-schreibweise-der-mkv)
+
 Lass `SONARR_DRY_RUN=true` gesetzt und importiere eine Folge oder ein Staffelpack. Die srrDB-Abfrage läuft bei **On Import Complete**. Für ein Pack prüft ArrPorter die geplanten Folgen und Extras gemeinsam anhand des Release-Eintrags. Führt srrDB etwa eine NFO für das gesamte Pack auf, wird genau diese an ihrem ursprünglichen Pfad erwartet. Im Joblog bestätigt `srrDB OK` die Namen, Pfade und CRC32-Prüfsummen. [Alle Prüfergebnisse und ihre Bedeutung](../README.md#srrdb-prüfung-vor-dem-upload)

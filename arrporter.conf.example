@@ -15,6 +15,9 @@ SPECIAL_GROUP=''
 CLIENT_SPECIAL_BASE='/data/torrents/special'
 RADARR_DRY_RUN=true
 SONARR_DRY_RUN=true
+# MKV-Schreibweise vor srrDB anhand eines vorhandenen xREL-Eintrags korrigieren.
+# Gilt fuer beide Dienste; ohne Eintrag weiter. Keine Zugangsdaten erforderlich.
+XREL_CHECK=true
 # Automatischer Cleanup startet bei Liveimports im jeweiligen Dienst.
 RADARR_AUTO_CLEANUP=false
 SONARR_AUTO_CLEANUP=false

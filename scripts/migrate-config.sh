@@ -20,7 +20,7 @@ if [[ -e "$dest" || -L "$dest" ]]; then
     echo 'ERROR: arrporter.conf existiert bereits.' >&2
     exit 1
 fi
-shared=(UPPOLLO_URL API_KEY QBIT_URL QBIT_USER QBIT_PASS CLIENT_UPLOAD_BASE SPECIAL_GROUP CLIENT_SPECIAL_BASE)
+shared=(UPPOLLO_URL API_KEY QBIT_URL QBIT_USER QBIT_PASS CLIENT_UPLOAD_BASE SPECIAL_GROUP CLIENT_SPECIAL_BASE XREL_CHECK)
 declare -A radarr_values sonarr_values
 read_settings() (
     local app=$1 file=$2 key
@@ -56,6 +56,7 @@ read_settings() (
     done
     : "${TRANSIT_BASE:?TRANSIT_BASE fehlt}"
     DRY_RUN=${DRY_RUN:-true}
+    XREL_CHECK=${XREL_CHECK:-true}
     CLIENT_UPLOAD_BASE=${CLIENT_UPLOAD_BASE:-/data/torrents/upload}
     CLIENT_SPECIAL_BASE=${CLIENT_SPECIAL_BASE:-/data/torrents/special}
     for key in "${shared[@]}" TRANSIT_BASE DRY_RUN "$@"; do

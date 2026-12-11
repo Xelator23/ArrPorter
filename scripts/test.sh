@@ -5,6 +5,7 @@ cd -- "$(dirname -- "$0")/.."
 find radarr sonarr upload_cleanup scripts -name '*.sh' -exec bash -n {} \;
 bash scripts/test-config.sh
 python3 -B -m unittest discover -s scripts -p 'test_srrdb.py' -q
+python3 -B -m unittest discover -s scripts -p 'test_xrel.py' -q
 for dir in radarr sonarr upload_cleanup/radarr upload_cleanup/sonarr upload_cleanup; do
     (cd "$dir" && python3 -B -m unittest discover -q)
 done

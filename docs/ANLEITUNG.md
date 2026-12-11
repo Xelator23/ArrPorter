@@ -54,6 +54,7 @@ Bearbeite **nur die lokalen Kopien** `arrporter.conf` im Projektstamm und die zw
 | `SPECIAL_GROUP` / `CLIENT_SPECIAL_BASE` | Optional: Gruppe, deren Name auch die qBittorrent-Kategorie ist, und deren Speicherort. Leer lassen für das Standardziel. In qBittorrent den Speicherpfad dieser Kategorie und die Torrent-Verwaltung passend einstellen. |
 | `BLACKHOLE_BASE` (Sonarr) | Oberordner für abgeschlossene Blackhole-Downloads, aus Sicht von Sonarr. Bei diesem Client ist die ursprüngliche Downloadseite nicht verfügbar. |
 | `RADARR_DRY_RUN` / `SONARR_DRY_RUN` | Zum Start `true`. Erst nach Prüfung auf `false` stellen. |
+| `XREL_CHECK` | `true` (Standard, auch ohne Eintrag): Schreibweise passender MKV-Namen anhand von xREL korrigieren. `false`: Abgleich für beide Dienste abschalten. Kein API-Key nötig. |
 
 Beispiel-Filter: `EXCLUDED_GROUPS=('FuN' 'FUN-Low')` sperrt **beide** Endungen unabhängig von der Schreibweise. Kein führender Bindestrich; `FuN` allein sperrt `-FUN-Low` nicht. Persönliche Gruppen, die der Encoder separat übergibt, hier ergänzen. Weitere Optionen: gesperrte Quellen (`EXCLUDED_INDEXERS`), NFO-Pflicht je Gruppe, erlaubte Auflösungen und gesperrte Tags. Mindestens eine ausdrücklich erlaubte Auflösung muss erkannt werden. Eigene Filter vor dem Livebetrieb prüfen.
 
@@ -80,6 +81,18 @@ docker exec -e sonarr_eventtype=Test Sonarr bash /scripts/arrporter/sonarr/sonar
 3. Für den gewünschten Dienst `RADARR_DRY_RUN=false` oder `SONARR_DRY_RUN=false` in der gemeinsamen Datei setzen. Bei einem neuen Import bedeutet `HTTP 2xx` (Radarr) bzw. `QUEUED` (Sonarr) nur die Annahme der Anfrage. Den tatsächlichen Erfolg in upPollo und qBittorrent prüfen.
 4. Eine MKV ohne Extras darf bei Radarr für snk, WeebPinn und DRiFTKiNG direkt übergeben werden; bei Sonarr zusätzlich für ToonsHub und Pudding-sama. Andere Releases bekommen einen Release-Ordner. Die Namensregel ersetzt keine Gruppenfreigabe.
 
+### xREL-Schreibweise der MKV
+
+Vor srrDB fragt ArrPorter den vollständigen Release-Namen über die öffentliche xREL-API ab: zuerst [P2P](https://www.xrel.to/wiki/3697/api-p2p-rls-info.html), bei ausdrücklich fehlendem Eintrag anschließend [Scene](https://www.xrel.to/wiki/1680/api-release-info.html). Der zurückgegebene Release-Name dient ausschließlich als Referenz für die Groß-/Kleinschreibung. Film-/Serien-IDs, Bewertungen, Kategorien und Dateigrößen werden dafür nicht geprüft.
+
+Nur wenn der Dateiname einer geplanten MKV **ohne Endung** bis auf Groß-/Kleinschreibung mit dem xREL-Release-Namen übereinstimmt, wird dieser Stamm im Transit berichtigt. Beispiel: `example.2024.german.1080p-group.mkv` wird bei einem passenden Eintrag zu `Example.2024.German.1080p-GROUP.mkv`. Unterordner und Dateiendung bleiben erhalten. Die Bibliotheksdatei wird nicht umbenannt; ArrPorter verwendet den korrigierten Namen beim Anlegen des Hardlinks. Das gilt auch für die direkte Übergabe einer einzelnen MKV.
+
+Kurze Scene-Dateinamen wie `group-example.mkv` oder `S01E01`-Dateien zu einem `S01`-Packnamen lassen sich daraus nicht ableiten und bleiben erhalten. ArrPorter ersetzt keine Wörter oder Episodennummern. Ein Treffer mit einem über Groß-/Kleinschreibung hinaus abweichenden Release-Namen oder eine Namenskollision stoppt die Übergabe. Ordner, NFOs und Untertitel werden von diesem Abgleich nicht umbenannt.
+
+Fehlt der Release ausdrücklich in beiden xREL-Bereichen, erscheint ein Hinweis und die bisherigen Prüfungen laufen weiter. Netzwerkfehler, Rate-Limits, ungültige Antworten oder ein fehlendes Namensfeld sind kein Beleg für einen fehlenden Eintrag und stoppen den Import-Hook. Bereits vorhandene Aufträge werden nicht nachträglich umbenannt. Der Abgleich läuft auch beim echten Import im Probelauf; die Test-Schaltfläche hat keinen Release-Namen und ruft xREL nicht auf.
+
+xREL bestätigt hier weder vollständige Extras noch Originalbytes. Seine NFO-API liefert [PNG-Bilder](https://www.xrel.to/wiki/6437/api-nfo-p2p-rls.html), keine Original-NFO zum Nachladen. Die srrDB-Prüfung folgt deshalb nach der Namensplanung und prüft die endgültigen Pfade. Widerspricht srrDB der korrigierten Schreibweise, stoppt die Übergabe weiterhin. In der gemeinsamen `arrporter.conf` ist `XREL_CHECK=true` voreingestellt; auch ohne neuen Eintrag ist die Prüfung aktiv. Zum Abschalten `XREL_CHECK=false` setzen.
+
 ### srrDB-Abgleich vor der Übergabe
 
 Radarr und Sonarr fragen beim fertigen Import den exakten Release-Namen über die [srrDB-API](https://api.srrdb.com/v1/docs) ab. Der Abgleich läuft auch im Probelauf. Der Verbindungstest in der Oberfläche hat keinen Release-Namen und fragt daher nur upPollo ab.
@@ -88,7 +101,7 @@ Bei einem Treffer vergleicht ArrPorter den geplanten Release-Ordner und die rela
 
 ArrPorter liest diese Dateien blockweise vollständig und vergleicht die CRC32 ihrer Originalbytes mit srrDB. Bei großen Videos oder Staffel-Packs dauert der Probelauf entsprechend länger. Bei einer Abweichung zeigt das Joblog den Dateinamen sowie die CRC32 von srrDB und der lokalen Datei. Fehlt im bekannten Release eine prüfbare Referenz-CRC32, stoppt die Übergabe ebenfalls. Die angezeigte Dateigröße spielt für diesen Vergleich keine Rolle.
 
-Für separat archivierte Untertitel liest ArrPorter zusätzlich die zugehörigen Subs-SRR-Metadaten. Sample, Proof, SFV und die ursprünglichen Archivteile gehören nicht zum Transit. Fehlt beispielsweise die IDX eines VobSub-Paars, enthält das Joblog den fehlenden Pfad. Anders benannte Dateien erscheinen unter „unerwarteter Name/Pfad“. In beiden Fällen endet der Import-Hook vor dem Anlegen des Video-Transits und vor der Übergabe an upPollo. ArrPorter lädt keine Untertitel nach und korrigiert keine Namen.
+Für separat archivierte Untertitel liest ArrPorter zusätzlich die zugehörigen Subs-SRR-Metadaten. Sample, Proof, SFV und die ursprünglichen Archivteile gehören nicht zum Transit. Fehlt beispielsweise die IDX eines VobSub-Paars, enthält das Joblog den fehlenden Pfad. Anders benannte Dateien erscheinen unter „unerwarteter Name/Pfad“. In beiden Fällen endet der Import-Hook vor dem Anlegen des Video-Transits und vor der Übergabe an upPollo. ArrPorter lädt keine Untertitel nach. Der srrDB-Abgleich korrigiert keine Namen; er prüft auch die zuvor gegebenenfalls durch xREL angepasste MKV-Schreibweise.
 
 Fehlt eine bei srrDB gelistete NFO im Download oder weicht ihre CRC32 ab, ruft ArrPorter die Original-NFO dieses Releases ab. Es übernimmt die empfangenen Bytes einschließlich Kodierung und Zeilenenden erst nach erfolgreichem CRC32-Abgleich. Eine nachgeladene, brauchbare NFO erfüllt auch die NFO-Pflicht einer Release-Gruppe. Eine einzelne MKV wird dann zusammen mit der NFO im Release-Ordner übergeben. Fehlt die Referenz-CRC32 oder scheitert der Abruf, stoppt die Übergabe.
 
