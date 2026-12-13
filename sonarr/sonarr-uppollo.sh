@@ -3,6 +3,15 @@ set -Eeuo pipefail
 umask 077
 HERE=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 source "$HERE/../scripts/load-config.sh" "$HERE"
+export SONARR_EXTRAS_ONLY=${SONARR_EXTRAS_ONLY-false}
+case "$SONARR_EXTRAS_ONLY" in
+    true)
+        export TRANSIT_BASE DRY_RUN BLACKHOLE_BASE
+        exec python3 -B "$HERE/sonarr_uppollo.py" "$@"
+        ;;
+    false) ;;
+    *) echo 'ERROR: SONARR_EXTRAS_ONLY muss true oder false sein.' >&2; exit 1 ;;
+esac
 source "$HERE/filters.conf"
 for cmd in python3 jq; do command -v "$cmd" >/dev/null || { echo "ERROR: $cmd fehlt" >&2; exit 1; }; done
 export SONARR_URL SONARR_API_KEY UPPOLLO_URL API_KEY QBIT_URL QBIT_USER QBIT_PASS TRANSIT_BASE DRY_RUN

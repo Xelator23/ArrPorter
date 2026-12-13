@@ -54,6 +54,7 @@ Bearbeite **nur die lokalen Kopien** `arrporter.conf` im Projektstamm und die zw
 | `SPECIAL_GROUP` / `CLIENT_SPECIAL_BASE` | Optional: Gruppe, deren Name auch die qBittorrent-Kategorie ist, und deren Speicherort. Leer lassen für das Standardziel. In qBittorrent den Speicherpfad dieser Kategorie und die Torrent-Verwaltung passend einstellen. |
 | `BLACKHOLE_BASE` (Sonarr) | Oberordner für abgeschlossene Blackhole-Downloads, aus Sicht von Sonarr. Bei diesem Client ist die ursprüngliche Downloadseite nicht verfügbar. |
 | `RADARR_DRY_RUN` / `SONARR_DRY_RUN` | Zum Start `true`. Erst nach Prüfung auf `false` stellen. |
+| `SONARR_EXTRAS_ONLY` | Standard `false`. Mit `true` übernimmt Sonarr ausschließlich [lokale NFOs und Untertitel](SONARR.md#nur-extras-in-die-bibliothek-kopieren). Der Test bleibt lokal. `SONARR_DRY_RUN=true` zeigt nur die geplanten Kopien. |
 | `XREL_CHECK` | `true` (Standard, auch ohne Eintrag): Schreibweise passender MKV-Namen anhand von xREL korrigieren. `false`: Abgleich für beide Dienste abschalten. Kein API-Key nötig. |
 
 Beispiel-Filter: `EXCLUDED_GROUPS=('FuN' 'FUN-Low')` sperrt **beide** Endungen unabhängig von der Schreibweise. Kein führender Bindestrich; `FuN` allein sperrt `-FUN-Low` nicht. Persönliche Gruppen, die der Encoder separat übergibt, hier ergänzen. Weitere Optionen: gesperrte Quellen (`EXCLUDED_INDEXERS`), NFO-Pflicht je Gruppe, erlaubte Auflösungen und gesperrte Tags. Mindestens eine ausdrücklich erlaubte Auflösung muss erkannt werden. Eigene Filter vor dem Livebetrieb prüfen.
@@ -69,7 +70,7 @@ Unter **Einstellungen → Connect/Verbindungen → Custom Script** einrichten:
 | Radarr | `/scripts/arrporter/radarr/radarr-import-chain.sh` | On Import und On Upgrade (je nach UI „On File Import/Upgrade“). |
 | Sonarr | `/scripts/arrporter/sonarr/sonarr-uppollo.sh` | On Grab, On File Import, On File Upgrade und On Import Complete. |
 
-Kein zweites Extras-Skript parallel ausführen. **Test** führt die lokale Prüfung und einen API-Verbindungstest ohne Medienpfad aus; es entsteht kein Upload. Dabei wird die erwartete Validierungsantwort von `/api/upload/check` ausgewertet und zwischen akzeptiertem Schlüssel und deaktivierter Authentifizierung unterschieden. Nicht jede API-Version liefert dieselbe Antwort. Das ist keine Tracker-Vorprüfung eines konkreten Releases. Manuell auf dem Host:
+Kein zweites Extras-Skript parallel ausführen. Bei `SONARR_EXTRAS_ONLY=true` prüft **Test** in Sonarr nur die lokale Konfiguration. Im Upload-Modus testet **Test** auch die API-Verbindung ohne Medienpfad. Dabei entsteht kein Upload. ArrPorter wertet die Validierungsantwort von `/api/upload/check` aus und unterscheidet zwischen akzeptiertem Schlüssel und deaktivierter Authentifizierung. Nicht jede API-Version liefert dieselbe Antwort. Die Tracker-Regeln für ein konkretes Release werden erst beim Import geprüft.
 
 ```bash
 docker exec -e radarr_eventtype=Test Radarr bash /scripts/arrporter/radarr/radarr-import-chain.sh

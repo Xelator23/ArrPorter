@@ -1,5 +1,30 @@
 # Sonarr mit ArrPorter einrichten
 
+## Nur Extras in die Bibliothek kopieren
+
+Für alle neuen Sonarr-Importe kannst du die lokale Übernahme von NFOs und Untertiteln einschalten. Radarr behält seine eigenen Einstellungen. Ohne den neuen Eintrag bleibt der bisherige Upload-Modus aktiv.
+
+1. Ergänze oder ändere in `arrporter.conf` die folgenden Werte. Behalte den vorhandenen `SONARR_TRANSIT_BASE` für die Sicherungen und das Joblog. Für Blackhole muss `BLACKHOLE_BASE` auf den gemeinsamen Downloadordner zeigen.
+
+   ```bash
+   SONARR_EXTRAS_ONLY=true
+   SONARR_DRY_RUN=true
+   ```
+
+2. Verwende unter **Einstellungen → Verbindungen → Custom Script** weiterhin `sonarr/sonarr-uppollo.sh` mit **On Grab**, **On File Import**, **On File Upgrade** und **On Import Complete**. Unter Unraid ist der Pfad üblicherweise `/scripts/arrporter/sonarr/sonarr-uppollo.sh`. Vermeide parallele Skripte und entferne die von ArrPorter übernommenen Endungen aus **Import Extra Files**.
+3. **Test** bestätigt den lokalen Modus. Er legt keine Dateien an und ruft keine API auf. Importiere anschließend eine Folge. Im Joblog unter `SONARR_TRANSIT_BASE/_logs/` zeigt `DRY RUN OK` Anzahl und Ziel der geplanten Kopien.
+4. Für echte Kopien ändere **nur** `SONARR_DRY_RUN=false` und lasse `SONARR_EXTRAS_ONLY=true` aktiv. Nach **On Import Complete** meldet `EXTRAS OK` die Anzahl kopierter und bereits identischer Dateien.
+
+ArrPorter übernimmt brauchbare `.nfo` sowie `.srt`, `.vtt`, `.idx`, `.sub`, `.ass`, `.ssa` und `.sup` aus dem Download. Originalnamen und Unterordner bleiben erhalten. So landet etwa `Subs/Folge.de.idx` neben der zugehörigen `.sub` unter `Season 01/Subs/`. Ein Download mit einer einzelnen Videodatei in einem gemeinsamen Ordner liefert nur Extras mit demselben Dateistamm. SFV, Archive und Samples bleiben außen vor.
+
+Die Einzelmeldungen sichern Extras unter `_events/<Job>/library-extras/`, solange die Quelle noch vorhanden ist. Der Zielordner ergibt sich aus den tatsächlich importierten Episoden. Bei mehreren Zielordnern oder gleichnamigen Dateien mit anderem Inhalt bricht der Import vor dem Kopieren ab. Die Quelle und vorhandene Bibliotheksdateien bleiben erhalten.
+
+Der Hook benötigt in diesem Modus keine API-Schlüssel und keine `filters.conf`. Es gibt keine Abfrage von xREL, srrDB, qBittorrent oder upPollo, keine nachgeladene NFO, keinen Video-Transit und keinen Upload. Er startet keinen Cleanup. Ein bereits laufender Cleanup für frühere Aufträge lässt sich separat mit `SONARR_AUTO_CLEANUP=false` beenden.
+
+Zur Rückkehr zum Upload-Modus zuerst `SONARR_DRY_RUN=true` setzen, dann `SONARR_EXTRAS_ONLY=false` und die Verbindung erneut testen.
+
+## Mit upPollo einrichten
+
 1. [ArrPorter installieren oder vorhandene Konfigurationen übernehmen](ANLEITUNG.md). In der zentralen `arrporter.conf` stehen `UPPOLLO_URL`, `API_KEY`, `SONARR_URL` und `SONARR_API_KEY`. Den Sonarr-Schlüssel findest du unter **Einstellungen → Allgemein → Sicherheit**. Der Dienst muss die eingetragenen Adressen erreichen können.
 2. Trage den bisherigen oder gewünschten `SONARR_TRANSIT_BASE` ein und setze für den ersten Durchlauf `SONARR_DRY_RUN=true`. Bearbeite die Release- und Quellenfilter in `sonarr/filters.conf`.
 3. Öffne **Einstellungen → Verbindungen (Connect) → + → Custom Script**. Verwende bei der dokumentierten Unraid-Installation `/scripts/arrporter/sonarr/sonarr-uppollo.sh` als Pfad. Bei einer nativen Installation verwende den absoluten Skriptpfad aus Sicht von Sonarr.

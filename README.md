@@ -8,6 +8,7 @@
 |---|---|
 | Filmimport oder Upgrade | Aktuelle Extras übernehmen, Release prüfen und einen Auftrag übergeben. Untertitel inklusive IDX/SUB liegen im Transit unter `Subs/`; SFV wird nicht übernommen. |
 | Einzelne Folge | Ursprünglichen Namen über die Sonarr-Historie rekonstruieren. Für bestimmte Gruppen kann genau eine MKV ohne Extras direkt übergeben werden. |
+| [Sonarr nur für Extras](docs/SONARR.md#nur-extras-in-die-bibliothek-kopieren) | Mit `SONARR_EXTRAS_ONLY=true` lokale NFOs und Untertitel in den Ordner der importierten Folgen kopieren. Der Hook arbeitet dann ohne Netzwerkzugriff und ohne Upload. |
 | Staffelpack | Einzelmeldungen sammeln, Vollständigkeit prüfen und das Pack einmal übergeben. Echte Episoden-Unterordner bleiben erhalten; eine doppelte identische äußere Ordnerebene wird normalisiert. |
 | Integrierter automatischer Cleanup | Startet bei aktivierter Automatik mit dem Liveimport und prüft regelmäßig Tageslogs, Jobstatus und qBittorrent vor der Bereinigung. Läuft unter Linux und in Linux-Containern. |
 

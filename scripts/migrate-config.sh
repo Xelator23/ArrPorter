@@ -56,6 +56,7 @@ read_settings() (
     done
     : "${TRANSIT_BASE:?TRANSIT_BASE fehlt}"
     DRY_RUN=${DRY_RUN:-true}
+    SONARR_EXTRAS_ONLY=${SONARR_EXTRAS_ONLY-false}
     XREL_CHECK=${XREL_CHECK:-true}
     CLIENT_UPLOAD_BASE=${CLIENT_UPLOAD_BASE:-/data/torrents/upload}
     CLIENT_SPECIAL_BASE=${CLIENT_SPECIAL_BASE:-/data/torrents/special}
@@ -66,7 +67,7 @@ read_settings() (
 # Only fixed keys and values escaped by Bash printf %q reach eval.
 rows=$(read_settings radarr "${1:-$root/radarr/uppollo.conf}" RADARR_URL RADARR_API_KEY FILTER_CONFIG)
 eval "$rows"
-rows=$(read_settings sonarr "${2:-$root/sonarr/uppollo.conf}" SONARR_URL SONARR_API_KEY BLACKHOLE_BASE)
+rows=$(read_settings sonarr "${2:-$root/sonarr/uppollo.conf}" SONARR_URL SONARR_API_KEY BLACKHOLE_BASE SONARR_EXTRAS_ONLY)
 eval "$rows"
 unset rows
 for key in "${shared[@]}"; do
@@ -79,7 +80,7 @@ tmp=$(mktemp "$root/.arrporter.XXXXXXXX.conf")
 trap 'rm -f -- "$tmp"' EXIT
 {
     for key in "${shared[@]}" RADARR_URL RADARR_API_KEY; do printf '%s=%q\n' "$key" "${radarr_values[$key]}"; done
-    for key in SONARR_URL SONARR_API_KEY BLACKHOLE_BASE; do printf '%s=%q\n' "$key" "${sonarr_values[$key]}"; done
+    for key in SONARR_URL SONARR_API_KEY BLACKHOLE_BASE SONARR_EXTRAS_ONLY; do printf '%s=%q\n' "$key" "${sonarr_values[$key]}"; done
     for key in TRANSIT_BASE DRY_RUN; do
         printf 'RADARR_%s=%q\n' "$key" "${radarr_values[$key]}"
         printf 'SONARR_%s=%q\n' "$key" "${sonarr_values[$key]}"

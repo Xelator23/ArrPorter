@@ -29,6 +29,7 @@ grep -q 'QBIT_PASS' log
 if grep -Eq 'other-test-only|literal' log || [[ -e arrporter.conf ]]; then exit 1; fi
 sed -i '$d' sonarr/uppollo.conf
 bash scripts/migrate-config.sh
+(source arrporter.conf; [[ "$SONARR_EXTRAS_ONLY" == false ]])
 if bash scripts/migrate-config.sh; then exit 1; fi
 (source "$loader" "$PWD/sonarr"; [[ "$DRY_RUN" == true && "$TRANSIT_BASE" == /transit/sonarr && "$SONARR_API_KEY" == s-test && ! -v RADARR_API_KEY && "$XREL_CHECK" == true ]])
 (source "$loader" "$PWD/radarr"; [[ "$DRY_RUN" == false && "$RADARR_API_KEY" == r-test && ! -v SONARR_API_KEY ]])
@@ -51,6 +52,7 @@ SONARR_TRANSIT_BASE="$TRANSIT_BASE/series"
 CLIENT_XELAVIE_BASE='/old/custom target'
 DRY_RUN=false
 XREL_CHECK=false
+SONARR_EXTRAS_ONLY=true
 COMMON
 bash shared-install/scripts/migrate-config.sh --common legacy/common/uppollo.conf /old/blackhole
 (
@@ -59,7 +61,25 @@ bash shared-install/scripts/migrate-config.sh --common legacy/common/uppollo.con
     [[ "$RADARR_TRANSIT_BASE" == /old/transit/movies && "$SONARR_TRANSIT_BASE" == /old/transit/series ]]
     [[ "$RADARR_DRY_RUN" == false && "$SONARR_DRY_RUN" == false ]]
     [[ "$XREL_CHECK" == false ]]
+    [[ "$SONARR_EXTRAS_ONLY" == true ]]
     [[ "$SPECIAL_GROUP" == Xelavie && "$CLIENT_SPECIAL_BASE" == '/old/custom target' ]]
     [[ "$BLACKHOLE_BASE" == /old/blackhole ]]
 )
 echo 'PASS: Gemeinsame Altdatei einschließlich Sonderziel und dienstbezogener Transitpfade übernommen.'
+
+# Run the real extras-only hook with no filters, service URLs or API keys.
+cp "$root/sonarr/"{sonarr-uppollo.sh,sonarr_uppollo.py,sonarr_library.py} sonarr/
+cp "$root/scripts/"{srrdb_check,xrel_check}.py scripts/
+printf 'SONARR_TRANSIT_BASE=%q\nSONARR_EXTRAS_ONLY=true\nSONARR_DRY_RUN=false\n' "$PWD/work" > arrporter.conf
+sonarr_eventtype=Test bash sonarr/sonarr-uppollo.sh | grep -q 'nur lokale Extras'
+mkdir -p download 'series/Season 01'
+printf 'episode' > 'series/Season 01/Renamed.mkv'
+printf 'original' > download/Episode.nfo
+sonarr_eventtype=Download sonarr_series_id=1 sonarr_download_id=test sonarr_series_path="$PWD/series" \
+    sonarr_episodefile_paths="$PWD/series/Season 01/Renamed.mkv" sonarr_sourcepath="$PWD/download" \
+    bash sonarr/sonarr-uppollo.sh
+cmp download/Episode.nfo 'series/Season 01/Episode.nfo'
+[[ ! -e work/download ]]
+echo 'SONARR_EXTRAS_ONLY=invalid' >> arrporter.conf
+if sonarr_eventtype=Test bash sonarr/sonarr-uppollo.sh; then exit 1; fi
+echo 'PASS: Sonarr übernimmt lokale Extras ohne Upload-Konfiguration.'
