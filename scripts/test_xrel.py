@@ -97,6 +97,59 @@ class LookupTests(unittest.TestCase):
             self.assertEqual([urlsplit(call.args[0]).path for call in read.call_args_list],
                              ['/v2/p2p/rls_info.json', '/v2/release/info.json'])
 
+    def test_403_retries_identical_query_and_preserves_case_checks(self):
+        release = 'Example + &Grüße.1080p-GROUP'
+        denied = http_error(403, b'secret=hidden')
+        read = Mock(side_effect=[denied, encoded({'dirname': release}), encoded({'dirname': release})])
+        log = Mock()
+        lower = release.lower()
+        _, changes = x.check(lower, [lower + '.mkv'], read=read, log=log)
+        self.assertEqual(changes, {lower + '.mkv': release + '.mkv'})
+        self.assertTrue(denied.closed)
+        log.assert_called_once()
+        self.assertIn('HTTP 403', log.call_args.args[0])
+        self.assertIn('api-alternate.xrel.top', log.call_args.args[0])
+        self.assertNotIn('secret', log.call_args.args[0])
+        self.assertEqual(x.lookup(lower, read), release)
+        primary, alternate, next_lookup = [call.args[0] for call in read.call_args_list]
+        self.assertEqual(alternate, primary.replace('https://api.xrel.to/', 'https://api-alternate.xrel.top/'))
+        self.assertEqual(parse_qs(urlsplit(alternate).query), {'dirname': [lower]})
+        self.assertEqual(next_lookup, primary)
+
+    def test_403_on_either_endpoint_keeps_scene_on_alternate(self):
+        for first, second, middle in ((http_error(403), http_error(), 'alternate-p2p'),
+                                      (http_error(), http_error(403), 'primary-scene')):
+            with self.subTest(middle=middle):
+                read = Mock(side_effect=[first, second, encoded({'dirname': self.release})])
+                self.assertEqual(x.lookup(self.release, read, log=Mock()), self.release)
+                urls = [call.args[0].split('?')[0] for call in read.call_args_list]
+                self.assertEqual(urls, [
+                    x.API_BASE + '/p2p/rls_info.json',
+                    (x.ALTERNATE_API_BASE + '/p2p/rls_info.json' if middle == 'alternate-p2p'
+                     else x.API_BASE + '/release/info.json'),
+                    x.ALTERNATE_API_BASE + '/release/info.json'])
+
+    def test_alternate_errors_stop_and_do_not_leak_details(self):
+        for result in (http_error(403), http_error(429), http_error(500), b'bad json secret=hidden',
+                       URLError('secret=hidden'), encoded({'dirname': 'Other-GROUP'})):
+            read = Mock(side_effect=[http_error(403), result])
+            with self.assertRaises(ValueError) as caught:
+                x.check(self.release, read=read, log=Mock())
+            self.assertNotIn('secret', str(caught.exception))
+            self.assertEqual(read.call_count, 2)
+
+    def test_alternate_allows_only_explicit_misses_and_never_switches_back(self):
+        for final in (403, 404):
+            read = Mock(side_effect=[http_error(403), http_error(), http_error(final)])
+            log = Mock()
+            if final == 403:
+                with self.assertRaisesRegex(ValueError, 'HTTP 403'):
+                    x.lookup(self.release, read, log=log)
+            else:
+                self.assertIsNone(x.lookup(self.release, read, log=log))
+            self.assertEqual(read.call_count, 3)
+            log.assert_called_once()
+
     def test_both_missing_continue_with_clear_message(self):
         read = Mock(side_effect=[http_error(), http_error()])
         report, changes = x.check(self.release, [self.release + '.mkv'], read=read)
@@ -118,7 +171,7 @@ class LookupTests(unittest.TestCase):
         cases = [(404, b'not found secret=hidden'), (404, encoded({'dirname': self.release})),
                  (404, encoded(dict(MISSING, error_type='oauth2'))),
                  (404, encoded(dict(MISSING, dirname=self.release))),
-                 (429, encoded(MISSING)), (500, encoded(MISSING)), (302, b'secret=hidden')]
+                 (401, encoded(MISSING)), (429, encoded(MISSING)), (500, encoded(MISSING)), (302, b'secret=hidden')]
         for status, body in cases:
             with self.subTest(status=status, body=body):
                 read = Mock(side_effect=http_error(status, body))

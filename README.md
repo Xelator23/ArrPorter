@@ -18,7 +18,9 @@
 
 Radarr und Sonarr fragen vor srrDB nach einem passenden Scene- oder P2P-Eintrag bei xREL. Entspricht der MKV-Dateiname ohne Endung dem dortigen Release-Namen bis auf Groß-/Kleinschreibung, übernimmt der geplante Transitname dessen Schreibweise. Bibliotheksdatei, Release-Ordner und Extras werden dadurch nicht umbenannt. Kurze Scene-Dateinamen und Episodennamen eines Packs werden nicht aus einem abweichenden Release-Namen abgeleitet.
 
-Ohne xREL-Eintrag laufen die bisherigen Prüfungen weiter. xREL liefert dabei keine Dateiliste oder CRC-Prüfsummen; die anschließende srrDB-Prüfung gilt für die endgültig geplanten Namen. `XREL_CHECK=true` ist auch ohne Konfigurationseintrag aktiv; mit `XREL_CHECK=false` lässt sich der Abgleich für beide Dienste abschalten. [Verhalten, Probelauf und Grenzen](docs/ANLEITUNG.md#xrel-schreibweise-der-mkv)
+Bei HTTP 403 auf `api.xrel.to` wiederholt ArrPorter die Anfrage automatisch über die [offizielle alternative API](https://www.xrel.to/wiki/1681/API.html?lang=en_US) unter `api-alternate.xrel.top`. Scheitert auch diese Abfrage, stoppt die Übergabe.
+
+Ohne xREL-Eintrag laufen die bisherigen Prüfungen weiter. Die anschließende srrDB-Prüfung kontrolliert die endgültig geplanten Namen und CRC-Prüfsummen. `XREL_CHECK=true` ist auch ohne Konfigurationseintrag aktiv. Mit `XREL_CHECK=false` lässt sich der Abgleich für beide Dienste abschalten. [Verhalten, Probelauf und Grenzen](docs/ANLEITUNG.md#xrel-schreibweise-der-mkv)
 
 ## srrDB-Prüfung vor dem Upload
 

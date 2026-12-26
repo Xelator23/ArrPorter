@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Offline integration tests. Requires the same Linux dependencies as the hook.
-# All HTTP requests are intercepted by a fake curl; no live services are contacted.
+# All HTTP requests are intercepted by fixtures for curl and urllib.
 set -Eeuo pipefail
 HERE=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 for cmd in python3 bash jq flock realpath sha256sum stat find sort ln mktemp; do
@@ -10,19 +10,25 @@ bash -n "$HERE/radarr-uppollo.sh"
 ROOT=$(mktemp -d)
 trap 'rm -rf -- "${ROOT:?}"' EXIT
 mkdir -p "$ROOT/bin" "$ROOT/media" "$ROOT/upload"
-# The HTTP fixture for the Python srrDB reader is local to these test processes.
+# The xREL and srrDB fixtures are local to these test processes.
 cat > "$ROOT/bin/sitecustomize.py" <<'PY'
 import io
 import json
 import os
+from urllib.error import HTTPError
 import urllib.request
 import zlib
 
 class Fixture:
     def open(self, url, timeout):
         url = url.full_url if isinstance(url, urllib.request.Request) else url
-        if url.startswith('https://api.xrel.to/v2/'):
+        if url.startswith(('https://api.xrel.to/v2/', 'https://api-alternate.xrel.top/v2/')):
             assert os.getenv('MOCK_XREL_CANONICAL'), url
+            if os.getenv('MOCK_XREL_REQUESTS'):
+                with open(os.environ['MOCK_XREL_REQUESTS'], 'a') as calls:
+                    print(url, file=calls)
+                if url.startswith('https://api.xrel.to/') or os.getenv('MOCK_XREL_BOTH_FORBIDDEN'):
+                    raise HTTPError(url, 403, 'Forbidden', {}, io.BytesIO())
             return io.BytesIO(json.dumps({'dirname': os.environ['MOCK_XREL_CANONICAL']}).encode())
         if os.getenv('MOCK_XREL_VIDEO'):
             assert url.startswith('https://api.srrdb.com/v1/details/'), url
@@ -151,6 +157,26 @@ echo 'PASS: mismatched CRC32 stops before staging or POST'
   grep -Fq 'srrDB OK:' "$ROOT/transit-xrel-dry/_logs/"*.log
   grep -Fq "Pfad=$ROOT/transit-xrel-dry/$MOCK_XREL_VIDEO" "$ROOT/transit-xrel-dry/_logs/"*.log
   echo 'PASS: dry run checks corrected xREL spelling with srrDB before staging or POST'
+  (
+    printf 'https://%s/v2/p2p/rls_info.json?dirname=%s\n' \
+      api.xrel.to "$radarr_moviefile_scenename" api-alternate.xrel.top "$radarr_moviefile_scenename" \
+      > "$ROOT/expected-xrel-requests"
+    setup_case xrel-fallback
+    printf 'XREL_CHECK=true\n' >> "$UPPOLLO_CONFIG"
+    MOCK_XREL_REQUESTS="$ROOT/$CASE.requests" run --dry-run
+    cmp "$ROOT/expected-xrel-requests" "$ROOT/$CASE.requests"
+    grep -Fq 'srrDB OK:' "$ROOT/transit-$CASE/_logs/"*.log
+    grep -Fq "Pfad=$ROOT/transit-$CASE/$MOCK_XREL_VIDEO" "$ROOT/transit-$CASE/_logs/"*.log
+    [[ ! -e "$MOCK_CALLS" && ! -e "$ROOT/transit-$CASE/$MOCK_XREL_VIDEO" ]]
+    echo 'PASS: xREL 403 retries the same lookup on the alternate API and validates the corrected name in dry run'
+    setup_case xrel-both-forbidden
+    printf 'XREL_CHECK=true\n' >> "$UPPOLLO_CONFIG"
+    if MOCK_XREL_REQUESTS="$ROOT/$CASE.requests" MOCK_XREL_BOTH_FORBIDDEN=true run; then exit 1; fi
+    cmp "$ROOT/expected-xrel-requests" "$ROOT/$CASE.requests"
+    grep -Fq 'HTTP 403' "$ROOT/transit-$CASE/_logs/"*.log
+    [[ ! -e "$MOCK_CALLS" && ! -e "$ROOT/transit-$CASE/$MOCK_XREL_VIDEO" ]]
+    echo 'PASS: two xREL 403 responses stop a live hook before staging or POST'
+  )
   setup_case xrel-mismatch
   printf 'XREL_CHECK=true\n' >> "$UPPOLLO_CONFIG"
   if MOCK_XREL_CANONICAL='Different.2026.1080p-WeebPinn' run; then exit 1; fi

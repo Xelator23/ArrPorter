@@ -1,12 +1,14 @@
 """Exercise xREL planning through the hook without any external HTTP requests."""
 import contextlib
 import copy
+import io
 import json
 from argparse import Namespace
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
+from urllib.error import HTTPError
 
 import sonarr_uppollo as s
 import uppollo_connection_test
@@ -73,6 +75,21 @@ class XrelPipelineTests(unittest.TestCase):
         state = json.loads(next((self.base / '_state').glob('*.json')).read_text())
         self.assertEqual(state['path'], str(self.base / self.corrected_name))
         self.assertEqual(state['transitName'], self.corrected_name)
+
+    def test_403_switch_logged_before_srrdb_dry_run(self):
+        denied = HTTPError('https://api.xrel.to/', 403, 'Forbidden', {}, io.BytesIO())
+        self.args.dry_run = True
+        with patch.object(xrel_check, 'fetch', side_effect=[denied, b'{"dirname":"Series.S01E01-WeebPinn"}']) as fetch, \
+             patch.object(s, 'check_srrdb', return_value=('srrDB OK', {})) as check, \
+             patch.object(s, 'http_json') as post:
+            s.run(self.config, self.event, self.args)
+        self.assertEqual(fetch.call_count, 2)
+        self.assertTrue(fetch.call_args.args[0].startswith(xrel_check.ALTERNATE_API_BASE + '/p2p/'))
+        self.assertEqual(check.call_args.args[2], {self.corrected_name: str(self.video)})
+        log = s.LOG_PATH.read_text(encoding='utf-8')
+        self.assertIn('api-alternate.xrel.top', log)
+        self.assertLess(log.index('HTTP 403'), log.index('srrDB OK'))
+        post.assert_not_called()
 
     def test_different_release_stops_before_srrdb_or_post(self):
         with patch.object(xrel_check, 'fetch', return_value=b'{"dirname":"Other.Series.S01E01-WeebPinn"}'), \

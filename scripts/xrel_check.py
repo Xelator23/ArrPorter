@@ -2,6 +2,7 @@
 import http.client
 import json
 from pathlib import PurePosixPath
+import sys
 import time
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
@@ -10,7 +11,12 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 LIMIT = 1024 * 1024
 API_BASE = 'https://api.xrel.to/v2'
+ALTERNATE_API_BASE = 'https://api-alternate.xrel.top/v2'
 ENDPOINTS = ('p2p/rls_info.json', 'release/info.json')
+
+
+class _Forbidden(ValueError):
+    """HTTP 403 on a lookup, distinct from a missing release or rate limit."""
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -66,6 +72,8 @@ def _record(url, read):
     except HTTPError as error:
         try:
             status = error.code
+            if status == 403:
+                raise _Forbidden('xREL: Abruf fehlgeschlagen (HTTP 403). Keine Übergabe an upPollo.') from None
             if status != 404:
                 raise ValueError(f'xREL: Abruf fehlgeschlagen (HTTP {status}). Keine Übergabe an upPollo.') from None
             data = _limited_read(error)
@@ -93,26 +101,40 @@ def _record(url, read):
     return value['dirname']
 
 
-def lookup(release, read=None):
-    """P2P first; fall back to Scene only for an explicit api/id_not_found."""
+def lookup(release, read=None, *, log=None):
+    """Switch hosts once on HTTP 403. Only api/id_not_found advances P2P to Scene."""
     if not valid_name(release):
         raise ValueError('xREL: Ungültiger Release-Name.')
     read = fetch if read is None else read
     query = urlencode({'dirname': release})
+    base = API_BASE
     for endpoint in ENDPOINTS:
-        name = _record(f'{API_BASE}/{endpoint}?{query}', read)
+        path = f'/{endpoint}?{query}'
+        try:
+            name = _record(base + path, read)
+        except _Forbidden:
+            if base == ALTERNATE_API_BASE:
+                raise
+            # Use only xREL's documented alternate host, never a response-supplied URL.
+            base = ALTERNATE_API_BASE
+            message = 'xREL: HTTP 403 bei api.xrel.to. Wechsel zu api-alternate.xrel.top.'
+            if log is None:
+                print(message, file=sys.stderr)
+            else:
+                log(message)
+            name = _record(base + path, read)
         if name is not None:
             return name
     return None
 
 
-def check(release, names=(), enabled='true', read=None):
+def check(release, names=(), enabled='true', read=None, *, log=None):
     """Plan case-only MKV stem corrections; never write files or infer short names."""
     if not isinstance(enabled, str) or enabled not in {'true', 'false'}:
         raise ValueError('xREL: XREL_CHECK muss true oder false sein.')
     if enabled == 'false':
         return 'xREL: Namensabgleich deaktiviert.', {}
-    canonical = lookup(release, read)
+    canonical = lookup(release, read, log=log)
     if canonical is None:
         return f'xREL: Kein Eintrag für {release}. Weiter mit lokalen Prüfungen.', {}
     if canonical.casefold() != release.casefold():

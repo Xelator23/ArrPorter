@@ -656,7 +656,7 @@ def run(config, event, args):
             require(file.stat().st_size > 0 and file.stat().st_dev == base.stat().st_dev, 'Video leer oder auf anderem Dateisystem')
         require(len({x['relative'] for x in plan['videos'] + extras}) == len(plan['videos'] + extras), 'Namenskollision in Transit')
         report, corrections = check_xrel(plan['release'], [item['relative'] for item in plan['videos'] + extras],
-                                         enabled=config.get('XREL_CHECK', 'true'))
+                                         enabled=config.get('XREL_CHECK', 'true'), log=log)
         log(report)
         for video in plan['videos']:
             video['relative'] = corrections.get(video['relative'], video['relative'])
