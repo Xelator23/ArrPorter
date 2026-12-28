@@ -33,6 +33,8 @@ Radarr und Sonarr fragen beim Import den exakten Release-Namen bei srrDB ab. Gib
 | `fehlt`, `unerwarteter Name/Pfad` oder `CRC32 weicht ab` | ArrPorter stoppt vor der Übergabe an upPollo. Das Log nennt die betroffene Datei und bei einem CRC32-Fehler beide Prüfwerte. |
 | `Kein Eintrag` | Das Release wird mit den lokalen Prüfungen weiterverarbeitet. Das gilt auch für P2P-Releases ohne srrDB-Eintrag. |
 
+Liegt ein Radarr-Film direkt im gemeinsamen Downloadordner und meldet srrDB `Kein Eintrag`, landet das Video ohne passende Extras [direkt im Transit](docs/RADARR.md#einzelne-filme-im-gemeinsamen-downloadordner). ArrPorter übernimmt dabei keine Dateien aus den Unterordnern anderer Filme.
+
 Ist srrDB nicht erreichbar oder fehlt eine benötigte Referenz-Prüfsumme in einem bekannten Release, stoppt die Übergabe ebenfalls. [Details zum srrDB-Abgleich](docs/ANLEITUNG.md#srrdb-abgleich-vor-der-übergabe)
 
 ## Konfiguration und Probelauf

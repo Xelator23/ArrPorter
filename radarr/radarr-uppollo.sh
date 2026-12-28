@@ -85,6 +85,14 @@ if [[ -f "$STATE" ]]; then
     log "Vorhandener Status: $(jq -r .status "$STATE")"
     skip "Vorgang bereits angelegt. Vor erneutem Upload Status prüfen: $STATE"
 fi
+SOURCE_SCOPE=release
+if [[ -n ${RADARR_EXTRAS_PREVIEW:-} ]]; then
+    RADARR_BLACKHOLE_BASE="${RADARR_BLACKHOLE_BASE:-}" bash "$SCRIPT_DIR/radarr_move_extras.sh"
+    SOURCE_SCOPE=$(jq -er '.sourceScope' "$RADARR_EXTRAS_MANIFEST")
+    if [[ "$SOURCE_SCOPE" != release ]]; then
+        log "Extras: Einzeldatei $VIDEO_NAME. Nur passende Begleitdateien direkt daneben, keine Unterordner."
+    fi
+fi
 # Disable ~/.curlrc, redirects and automatic retries; a POST must never be repeated blindly.
 http() { curl -q --silent --show-error --connect-timeout 10 --max-time 30 --fail "$@"; }
 log "Quelle: $SOURCE_KIND; Client-Typ: $CLIENT_TYPE"
@@ -119,6 +127,16 @@ else
     log "Usenet-Indexer geprüft: $INDEXER. Keine qBittorrent-Quellabfrage erforderlich."
 fi
 RELEASE=${radarr_moviefile_scenename:-${radarr_release_title:-${radarr_download_client_release_title:-}}}
+SOURCE_FOLDER=${radarr_moviefile_sourcefolder:-}
+[[ "$SOURCE_FOLDER" == /* ]] || die 'Originaler Downloadordner fehlt oder ist nicht absolut.'
+while [[ "$SOURCE_FOLDER" == */ && "$SOURCE_FOLDER" != / ]]; do SOURCE_FOLDER=${SOURCE_FOLDER%/}; done
+TRANSIT_FOLDER=${SOURCE_FOLDER##*/}
+if [[ "$SOURCE_SCOPE" != release ]]; then
+    if [[ "${RELEASE,,}" == "${VIDEO_NAME,,}" || "${RELEASE,,}" == "${TRANSIT_FOLDER,,}" ||
+          ( -z "$RELEASE" && "$SOURCE_KIND" == blackhole ) ]]; then
+        RELEASE=${VIDEO_NAME%.*}
+    fi
+fi
 if [[ -z "$RELEASE" && "$SOURCE_KIND" == blackhole ]]; then
     SOURCE_ROOT=$(realpath -e -- "${radarr_moviefile_sourcefolder:?Blackhole-Quellordner fehlt}")
     [[ "$SOURCE_ROOT" != / && "$ORIGINAL_PATH" == "$SOURCE_ROOT/"* && $(realpath -m -- "$ORIGINAL_PATH") == "$ORIGINAL_PATH" ]] || die 'Blackhole: Originalvideo liegt nicht eindeutig im Downloadordner.'
@@ -205,10 +223,7 @@ fi
 [[ -n "$IMDB" || "$TMDB" != 0 ]] || die 'Keine Film-ID vorhanden.'
 CATEGORY=null
 if [[ -n ${SPECIAL_GROUP:-} && "$UPPER" == *-"${SPECIAL_GROUP^^}" ]]; then CATEGORY=$(jq -Rn --arg g "$SPECIAL_GROUP" '$g'); fi
-SOURCE_FOLDER=${radarr_moviefile_sourcefolder:-}
-[[ "$SOURCE_FOLDER" == /* ]] || die 'Originaler Downloadordner fehlt oder ist nicht absolut.'
-while [[ "$SOURCE_FOLDER" == */ && "$SOURCE_FOLDER" != / ]]; do SOURCE_FOLDER=${SOURCE_FOLDER%/}; done
-TRANSIT_FOLDER=${SOURCE_FOLDER##*/}
+if [[ "$SOURCE_SCOPE" != release ]]; then TRANSIT_FOLDER=$RELEASE; fi
 [[ -n "$TRANSIT_FOLDER" && "$TRANSIT_FOLDER" != .* && "$TRANSIT_FOLDER" != *\\* && ! "$TRANSIT_FOLDER" =~ [[:cntrl:]] ]] || die 'Unsicherer Originalordnername; wird nicht umbenannt oder ersetzt.'
 # The job lock above and release lock remain held through the POST.
 exec 8>"$TRANSIT_BASE/_state/$(printf %s "$TRANSIT_FOLDER" | sha256sum | cut -d' ' -f1).release.lock"

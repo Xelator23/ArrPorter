@@ -539,19 +539,16 @@ def main():
         s['downloadId'] = e['RT_HASH']
         sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
         from xrel_check import check as check_xrel
-        from srrdb_check import check, store_nfo, usable_nfo
+        from srrdb_check import check_release, store_nfo, usable_nfo
         report, corrections = check_xrel(s['release'], [item['relative'] for item in s['files']],
                                          enabled=e.get('XREL_CHECK', 'true'))
         print(report, file=sys.stderr)
         for item in s['files']:
             item['relative'] = corrections.get(item['relative'], item['relative'])
         s['transitVideoName'] = corrections.get(s['transitVideoName'], s['transitVideoName'])
-        if s['transitKind'] == 'file':
-            s['path'] = str(base / s['transitVideoName'])
-            dest = exact(s['path'])
-            require(not dest.exists() and not dest.is_symlink(), f'Transit existiert bereits: {dest}')
         files = {item['relative']: item['source'] for item in s['files']}
-        report, replacements = check(s['release'], s['transitFolder'], files, direct_candidate=s['transitKind'] == 'file')
+        report, replacements, found = check_release(s['release'], s['transitFolder'], files,
+                                                    direct_candidate=s['transitKind'] == 'file')
         print(report, file=sys.stderr)
         group = e.get('RT_REQUIRED_NFO_GROUP')
         if group and not any(usable_nfo(data) for data in replacements.values()):
@@ -570,10 +567,14 @@ def main():
                 s['files'].append(item)
                 items[rel] = item
             items[rel].update(size=len(data), sha256=hashlib.sha256(data).hexdigest())
-        if replacements and s['transitKind'] == 'file':
-            s.update(transitKind='directory', path=str(base / s['transitFolder']))
-            dest = exact(s['path'])
-            require(not dest.exists(), f'Transit existiert bereits: {dest}')
+        if replacements:
+            s['transitKind'] = 'directory'
+        elif not found and manifest.get('sourceScope') == 'shared' and len(s['files']) == 1 and not manifest['files']:
+            s['transitKind'] = 'file'
+            print('Transit: Direkte Einzeldatei geplant (keine Extras, kein srrDB-Eintrag).', file=sys.stderr)
+        dest = exact(base / (s['transitVideoName'] if s['transitKind'] == 'file' else s['transitFolder']))
+        require(not dest.exists() and not dest.is_symlink(), f'Transit existiert bereits: {dest}')
+        s['path'] = str(dest)
         guard(s)
         if e['RT_DRY_RUN'] != 'true':
             for rel, data in replacements.items():
@@ -588,9 +589,9 @@ def main():
                 manifest['files'] = list(entries.values())
                 write(Path(e['RADARR_EXTRAS_MANIFEST']), manifest)
             if preview:
-                from radarr_extras import sync
+                from radarr_extras import commit
                 with contextlib.redirect_stdout(sys.stderr):
-                    sync(preview, movie, e['RADARR_EXTRAS_MANIFEST'], e['RT_VIDEO'])
+                    commit(preview, movie, e['RADARR_EXTRAS_MANIFEST'], e['RT_VIDEO'])
                 for item in s['files']:
                     if item['kind'] == 'extra':
                         item['source'] = str(movie / Path(item['source']).relative_to(preview))

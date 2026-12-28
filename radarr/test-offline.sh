@@ -281,6 +281,7 @@ unset radarr_moviefile_sourcefolder
 if run; then echo 'FAIL: missing source folder accepted'; exit 1; fi
 echo 'PASS: missing original folder stops the upload'
 mkdir -p "$ROOT/download/$FOLDER"
+export radarr_release_title="$FOLDER"
 export radarr_moviefile_sourcefolder="$ROOT/download/$FOLDER"
 export radarr_moviefile_sourcepath="$radarr_moviefile_sourcefolder/Original.Download.Name.mkv"
 printf 'library sidecar\n' > "$ROOT/media/video.nfo"
@@ -336,4 +337,51 @@ cmp "$ROOT/expected.nfo" "$ROOT/media/release.nfo"
 [[ -f "$ROOT/transit-required_restored/$radarr_moviefile_scenename/Original.Download.Name.mkv" ]]
 [[ ! -e "$radarr_moviefile_sourcefolder/release.nfo" ]]
 echo 'PASS: required NFO restored into directory layout for direct-MKV group'
+(
+  export radarr_download_client_type='Usenet Blackhole'
+  unset radarr_moviefile_scenename radarr_release_title radarr_download_client_release_title
+  export radarr_moviefile_sourcefolder="$ROOT/complete/movies"
+  release='Loose.Film.2026.1080p-GROUP'
+  export radarr_moviefile_sourcepath="$radarr_moviefile_sourcefolder/$release.mkv"
+  mkdir -p "$radarr_moviefile_sourcefolder/Other.Movie/Subs"
+  printf 'wrong film\n' > "$radarr_moviefile_sourcefolder/Other.Movie/foreign.nfo"
+  printf 'wrong sub\n' > "$radarr_moviefile_sourcefolder/Other.Movie/Subs/de.srt"
+  printf 'existing\n' > "$ROOT/media/existing.nfo"
+  setup_case loose_blackhole
+  bash "$HERE/radarr-import-chain.sh"
+  grep -Fq 'Extras: Einzeldatei' "$ROOT/transit-$CASE/_logs/"*.log
+  [[ ! -e "$ROOT/media/Other.Movie" && $(cat "$ROOT/media/existing.nfo") == existing ]]
+  [[ ! -e "$ROOT/transit-$CASE/movies" && ! -e "$ROOT/transit-$CASE/$release" ]]
+  [[ "$ROOT/transit-$CASE/$release.mkv" -ef "$radarr_moviefile_path" ]]
+  jq -e --arg path "$ROOT/transit-$CASE/$release.mkv" '.Path == $path' "$MOCK_CAPTURE" >/dev/null
+  jq -e --arg release "$release" '.release == $release and .transitKind == "file" and .transitFolder == $release and (.files | length) == 1' \
+    "$ROOT/transit-$CASE/_state/"*.json >/dev/null
+  echo 'PASS: loose Blackhole video goes directly to transit, ignores sibling downloads and preserves existing library NFO'
+
+  setup_case loose_local_extras
+  printf 'matching\n' > "$radarr_moviefile_sourcefolder/$release.nfo"
+  bash "$HERE/radarr-import-chain.sh"
+  cmp "$radarr_moviefile_sourcefolder/$release.nfo" "$ROOT/transit-$CASE/$release/$release.nfo"
+  [[ "$ROOT/transit-$CASE/$release/$release.mkv" -ef "$radarr_moviefile_path" ]]
+  echo 'PASS: matching local NFO keeps a release folder even without an srrDB entry'
+
+  setup_case loose_filtered
+  printf 'unrelated\n' > "$radarr_moviefile_sourcefolder/another.nfo"
+  export radarr_moviefile_scenename='Loose.Film.TESTBLOCK.1080p-GROUP'
+  export radarr_moviefile_sourcepath="$radarr_moviefile_sourcefolder/$radarr_moviefile_scenename.mkv"
+  bash "$HERE/radarr-import-chain.sh"
+  grep -Fq 'Gesperrter Tag: TESTBLOCK' "$ROOT/transit-$CASE/_logs/"*.log
+  [[ ! -e "$ROOT/media/Other.Movie" && ! -e "$ROOT/media/another.nfo" && $(cat "$ROOT/media/$release.nfo") == matching ]]
+  echo 'PASS: filtered loose import does not commit foreign extras or prune existing NFOs'
+
+  setup_case loose_repaired
+  export radarr_moviefile_sourcepath="$radarr_moviefile_sourcefolder/Original.Download.Name.mkv"
+  export radarr_moviefile_scenename='Restored.1080p-snk'
+  MOCK_SRRDB_NFO=true bash "$HERE/radarr-import-chain.sh"
+  cmp "$ROOT/expected.nfo" "$ROOT/media/release.nfo"
+  cmp "$ROOT/expected.nfo" "$ROOT/transit-$CASE/$radarr_moviefile_scenename/release.nfo"
+  [[ ! -e "$ROOT/media/Other.Movie" && ! -e "$ROOT/media/another.nfo" ]]
+  [[ $(cat "$radarr_moviefile_sourcefolder/Other.Movie/foreign.nfo") == 'wrong film' ]]
+  echo 'PASS: verified srrDB replacement reaches library and transit for a loose file'
+)
 echo 'All offline tests passed.'

@@ -28,4 +28,7 @@ CLEANUP_INTERVAL=600
 # Absoluter Pfad zu upPollo_api_YYYY-MM-DD.log aus Sicht von Radarr/Sonarr.
 # In Containern das upPollo-Logverzeichnis hierhin lesbar einbinden.
 UPPOLLO_LOG_DIR='/uppollo-logs'
+# Optional für Radarr, wenn eigene Release-Ordner vom Videonamen abweichen
+# und der Blackhole-Client keinen Release-Titel meldet.
+# RADARR_BLACKHOLE_BASE='/data/downloads/complete/movies'
 BLACKHOLE_BASE='/data/downloads/complete/tv'

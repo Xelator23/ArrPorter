@@ -23,5 +23,5 @@ trap 'rm -rf -- "${work:?}"' EXIT
 export RADARR_EXTRAS_MANIFEST="$work/manifest.json"
 export RADARR_EXTRAS_PREVIEW="$work/extras"
 mkdir -- "$RADARR_EXTRAS_PREVIEW"
-bash "$HERE/radarr_move_extras.sh"
+# Capture after loading the Radarr configuration, before any client lookup.
 bash "$HERE/radarr-uppollo.sh"

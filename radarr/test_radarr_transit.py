@@ -40,12 +40,12 @@ class TransitTests(unittest.TestCase):
         self.manifest['files'].append({'path': str(p), 'sha256': r.digest(p)})
         return str(p)
 
-    def prepare_xrel(self, dry_run=True, canonical='Film.1080p-WeebPinn'):
+    def prepare_xrel(self, dry_run=True, canonical='Film.1080p-WeebPinn', release='Film.1080p-WEEBPINN'):
         manifest_path = self.root / 'extras.json'
         manifest_path.write_text(json.dumps(self.manifest), encoding='utf-8')
         config = dict(TRANSIT_BASE=str(self.base), RADARR_EXTRAS_MANIFEST=str(manifest_path),
-                      RT_BASE=str(self.movie), RT_VIDEO=str(self.video), RT_VIDEO_NAME='film.1080p-weebpinn.mkv',
-                      RT_FOLDER='Original Folder', RT_RELEASE='Film.1080p-WEEBPINN', RT_JOB=self.job,
+                      RT_BASE=str(self.movie), RT_VIDEO=str(self.video), RT_VIDEO_NAME=release.lower()+'.mkv',
+                      RT_FOLDER='Original Folder', RT_RELEASE=release, RT_JOB=self.job,
                       RT_HASH='test-download', RT_DRY_RUN='true' if dry_run else 'false', XREL_CHECK='true')
         output = io.StringIO()
         with patch.dict(os.environ, config), patch.object(sys, 'argv', ['radarr_transit.py', 'prepare']), \
@@ -54,13 +54,50 @@ class TransitTests(unittest.TestCase):
             r.main()
         return json.loads(output.getvalue())
 
+    def test_loose_direct_only_after_srrdb_confirms_absence(self):
+        release = 'Film.1080p-Other'
+        def prepare(dry=True):
+            return self.prepare_xrel(dry_run=dry, canonical=release, release=release)
+        with patch.object(srrdb_check, 'fetch', return_value=b'[]') as lookup:
+            for scope in ('unknown', 'release'):
+                self.manifest['sourceScope'] = scope
+                self.assertEqual(prepare()['transitKind'], 'directory')
+            self.manifest['sourceScope'] = 'shared'
+            dry = prepare()
+            self.assertEqual(dry['transitKind'], 'file')
+            self.assertEqual(Path(dry['path']), self.base / (release + '.mkv'))
+            self.assertFalse(Path(dry['path']).exists())
+            self.assertFalse(list((self.base / '_state').glob('*.json')))
+            live = prepare(False)
+            self.assertEqual(lookup.call_count, 4)
+        self.assertEqual(dry['path'], live['path'])
+        self.assertTrue(Path(live['path']).samefile(self.video))
+        self.assertFalse((self.base / 'Original Folder').exists())
+        live['status'] = 'accepted_unverified'
+        r.write(self.base / '_state' / (self.job + '.json'), live)
+        qbit, _, _ = self.fake(live)
+        r.cleanup(self.base, self.job, apply=True, qbit=qbit)
+        self.assertFalse(Path(live['path']).exists())
+        self.assertTrue(self.video.is_file())
+
+    def test_loose_known_release_is_not_treated_as_missing(self):
+        release = 'Film.1080p-Other'
+        self.manifest['sourceScope'] = 'shared'
+        with patch.object(srrdb_check, 'check_release', return_value=('srrDB OK', {}, True)):
+            result = self.prepare_xrel(canonical=release, release=release)
+        self.assertEqual(result['transitKind'], 'directory')
+        with patch.object(srrdb_check, 'fetch', return_value=b'{"error":"unavailable"}'):
+            with self.assertRaisesRegex(ValueError, 'Unerwartete Antwort'):
+                self.prepare_xrel(dry_run=False, canonical=release, release=release)
+        self.assertEqual(list(self.base.iterdir()), [self.base / '_state'])
+
     def test_xrel_correction_precedes_srrdb_and_preserves_source(self):
         corrected = 'Film.1080p-WeebPinn.mkv'
         def verify(release, folder, files, **kwargs):
             self.assertEqual(files, {corrected: str(self.video)})
             self.assertEqual(folder, 'Original Folder')
-            return 'srrDB OK', {}
-        with patch.object(srrdb_check, 'check', side_effect=verify) as check:
+            return 'srrDB OK', {}, True
+        with patch.object(srrdb_check, 'check_release', side_effect=verify) as check:
             dry = self.prepare_xrel()
             self.assertFalse((self.base / corrected).exists())
             self.assertFalse(list((self.base / '_state').glob('*.json')))
@@ -76,7 +113,7 @@ class TransitTests(unittest.TestCase):
         self.assertFalse((self.movie / corrected).exists())
 
     def test_xrel_other_release_stops_before_srrdb_and_stage(self):
-        with patch.object(srrdb_check, 'check') as check, patch.object(r, 'stage') as stage:
+        with patch.object(srrdb_check, 'check_release') as check, patch.object(r, 'stage') as stage:
             with self.assertRaisesRegex(ValueError, 'xREL: Release-Name weicht ab'):
                 self.prepare_xrel(dry_run=False, canonical='Different.1080p-WeebPinn')
             check.assert_not_called()
@@ -85,7 +122,7 @@ class TransitTests(unittest.TestCase):
         self.assertFalse(list((self.base / '_state').glob('*.json')))
 
     def test_xrel_name_survives_srrdb_nfo_switch_to_release_folder(self):
-        with patch.object(srrdb_check, 'check', return_value=('srrDB OK', {'original.nfo': b'Original NFO\n'})):
+        with patch.object(srrdb_check, 'check_release', return_value=('srrDB OK', {'original.nfo': b'Original NFO\n'}, True)):
             result = self.prepare_xrel()
         self.assertEqual(result['transitKind'], 'directory')
         self.assertEqual(result['path'], str(self.base / 'Original Folder'))

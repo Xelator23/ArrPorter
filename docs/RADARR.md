@@ -23,6 +23,16 @@ radarr_eventtype=Test bash radarr/radarr-import-chain.sh
 
 Mit `RADARR_AUTO_CLEANUP=true` startet ArrPorter beim Liveimport den integrierten Cleanup. Er prüft standardmäßig alle zehn Minuten die bisherigen Aufträge. Dafür muss `UPPOLLO_LOG_DIR` aus Sicht von Radarr lesbar sein. [Automatischen Cleanup aktivieren](ANLEITUNG.md#5-cleanup-integriert-aktivieren)
 
+### Einzelne Filme im gemeinsamen Downloadordner
+
+Liegt etwa `Film.A.mkv` direkt in `complete/movies/`, prüft ArrPorter nur Dateien daneben. Eine `Film.A.nfo` passt, eine `Film.B.nfo` oder `Film.B/release.nfo` bleibt unberührt. Für Untertitel sind zusätzlich Sprach- und Spurkennzeichen wie `Film.A.de.forced.srt` möglich. Maßgeblich ist der ursprüngliche Videoname vor der Umbenennung durch Radarr.
+
+**Ohne Extras und ohne srrDB-Eintrag** landet die lose Datei direkt im Transit, zum Beispiel als `<Transit>/Film.A.mkv`. Das gilt unabhängig von der Release-Gruppe. Die NFO-Pflicht und alle anderen Filter gelten weiterhin. Bei einem Fehler der srrDB-Abfrage stoppt die Übergabe.
+
+Mit passenden Untertiteln oder einer lokalen bzw. von srrDB nachgeladenen NFO entsteht ein Release-Ordner. Fehlt eine passende NFO, bleiben vorhandene NFOs im Filmordner erhalten und gelangen nicht in den Transit. Bei einem Blackhole-Import ohne Release-Titel verwendet ArrPorter für eine lose Datei den ursprünglichen Videonamen ohne Endung als Release-Namen.
+
+Unterordner durchsucht ArrPorter nur bei einem eigenen Release-Ordner. Dafür muss der Ordnername zum Originalvideo oder einem von Radarr gemeldeten Release-Titel passen. Für Blackhole-Downloads mit kurzen Videonamen kannst du in `arrporter.conf` zusätzlich `RADARR_BLACKHOLE_BASE` auf den gemeinsamen Film-Downloadordner aus Sicht von Radarr setzen. Dann gilt jeder direkte Unterordner dieses Pfads als eigener Release-Ordner. Nutze das nur, wenn dort jeder Unterordner genau einen Download enthält.
+
 ### srrDB im Probelauf prüfen
 
 Vor srrDB prüft ArrPorter mit `XREL_CHECK=true` (Standard) die MKV-Schreibweise anhand eines vorhandenen xREL-Eintrags. Nur ein bis auf Groß-/Kleinschreibung identischer Dateistamm wird für den Transit korrigiert. Der Probelauf zeigt die geplante Änderung im Joblog. [xREL-Abgleich und Grenzen](ANLEITUNG.md#xrel-schreibweise-der-mkv)

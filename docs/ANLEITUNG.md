@@ -52,6 +52,7 @@ Bearbeite **nur die lokalen Kopien** `arrporter.conf` im Projektstamm und die zw
 | `RADARR_TRANSIT_BASE` / `SONARR_TRANSIT_BASE` | Eigener Transit pro App. Bei bestehenden Installationen mit offenen Jobs den bestehenden Pfad behalten. |
 | `CLIENT_UPLOAD_BASE` | Tatsächlicher endgültiger Speicherpfad in qBittorrent; für die Arr-Container unter demselben absoluten Pfad sichtbar. |
 | `SPECIAL_GROUP` / `CLIENT_SPECIAL_BASE` | Optional: Gruppe, deren Name auch die qBittorrent-Kategorie ist, und deren Speicherort. Leer lassen für das Standardziel. In qBittorrent den Speicherpfad dieser Kategorie und die Torrent-Verwaltung passend einstellen. |
+| `RADARR_BLACKHOLE_BASE` (Radarr) | Optionaler gemeinsamer Ordner für Film-Downloads. [Lose Videos und eigene Release-Ordner unterscheiden](RADARR.md#einzelne-filme-im-gemeinsamen-downloadordner). |
 | `BLACKHOLE_BASE` (Sonarr) | Oberordner für abgeschlossene Blackhole-Downloads, aus Sicht von Sonarr. Bei diesem Client ist die ursprüngliche Downloadseite nicht verfügbar. |
 | `RADARR_DRY_RUN` / `SONARR_DRY_RUN` | Zum Start `true`. Erst nach Prüfung auf `false` stellen. |
 | `SONARR_EXTRAS_ONLY` | Standard `false`. Mit `true` übernimmt Sonarr ausschließlich [lokale NFOs und Untertitel](SONARR.md#nur-extras-in-die-bibliothek-kopieren). Der Test bleibt lokal. `SONARR_DRY_RUN=true` zeigt nur die geplanten Kopien. |

@@ -48,6 +48,7 @@ cat >legacy/common/uppollo.conf <<'COMMON'
 API_KEY='test key with $ and spaces'
 TRANSIT_BASE=/old/transit
 RADARR_TRANSIT_BASE="$TRANSIT_BASE/movies"
+RADARR_BLACKHOLE_BASE='/old/film downloads'
 SONARR_TRANSIT_BASE="$TRANSIT_BASE/series"
 CLIENT_XELAVIE_BASE='/old/custom target'
 DRY_RUN=false
@@ -64,6 +65,7 @@ bash shared-install/scripts/migrate-config.sh --common legacy/common/uppollo.con
     [[ "$SONARR_EXTRAS_ONLY" == true ]]
     [[ "$SPECIAL_GROUP" == Xelavie && "$CLIENT_SPECIAL_BASE" == '/old/custom target' ]]
     [[ "$BLACKHOLE_BASE" == /old/blackhole ]]
+    [[ "$RADARR_BLACKHOLE_BASE" == '/old/film downloads' ]]
 )
 echo 'PASS: Gemeinsame Altdatei einschließlich Sonderziel und dienstbezogener Transitpfade übernommen.'
 

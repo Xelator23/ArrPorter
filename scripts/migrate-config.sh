@@ -65,7 +65,7 @@ read_settings() (
     done
 )
 # Only fixed keys and values escaped by Bash printf %q reach eval.
-rows=$(read_settings radarr "${1:-$root/radarr/uppollo.conf}" RADARR_URL RADARR_API_KEY FILTER_CONFIG)
+rows=$(read_settings radarr "${1:-$root/radarr/uppollo.conf}" RADARR_URL RADARR_API_KEY RADARR_BLACKHOLE_BASE FILTER_CONFIG)
 eval "$rows"
 rows=$(read_settings sonarr "${2:-$root/sonarr/uppollo.conf}" SONARR_URL SONARR_API_KEY BLACKHOLE_BASE SONARR_EXTRAS_ONLY)
 eval "$rows"
@@ -79,7 +79,7 @@ done
 tmp=$(mktemp "$root/.arrporter.XXXXXXXX.conf")
 trap 'rm -f -- "$tmp"' EXIT
 {
-    for key in "${shared[@]}" RADARR_URL RADARR_API_KEY; do printf '%s=%q\n' "$key" "${radarr_values[$key]}"; done
+    for key in "${shared[@]}" RADARR_URL RADARR_API_KEY RADARR_BLACKHOLE_BASE; do printf '%s=%q\n' "$key" "${radarr_values[$key]}"; done
     for key in SONARR_URL SONARR_API_KEY BLACKHOLE_BASE SONARR_EXTRAS_ONLY; do printf '%s=%q\n' "$key" "${sonarr_values[$key]}"; done
     for key in TRANSIT_BASE DRY_RUN; do
         printf 'RADARR_%s=%q\n' "$key" "${radarr_values[$key]}"

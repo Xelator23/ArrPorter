@@ -195,10 +195,16 @@ def reference(release, read):
 
 def check(release, folder, files, read=None, *, direct_candidate=False):
     """files maps final transit-relative names to local files; folder is None for direct MKVs."""
+    report, replacements, _ = check_release(release, folder, files, read, direct_candidate=direct_candidate)
+    return report, replacements
+
+
+def check_release(release, folder, files, read=None, *, direct_candidate=False):
+    """Return report, NFO replacements and whether srrDB has a verified entry."""
     read = read or fetch
     expected = reference(release, read)
     if expected is None:
-        return f'srrDB: Kein Eintrag für {release}. Übergabe mit lokalen Prüfungen.', {}
+        return f'srrDB: Kein Eintrag für {release}. Übergabe mit lokalen Prüfungen.', {}, False
     actual = {relative(name): Path(source) for name, source in files.items()}
     if direct_candidate and not any(path.suffix.lower() == '.nfo' for path in expected):
         folder = None
@@ -246,4 +252,4 @@ def check(release, folder, files, read=None, *, direct_candidate=False):
         local = 'lokal fehlend' if local_crc is None else f'lokal {local_crc:08X}'
         messages.append(f'srrDB: Original-NFO geladen und geprüft: {path} ({local}, Original {crc:08X}).')
     messages.append(f'srrDB OK: {release}, {len(expected)} Dateinamen, Pfade und CRC32-Prüfsummen stimmen überein.')
-    return '\n'.join(messages), replacements
+    return '\n'.join(messages), replacements, True

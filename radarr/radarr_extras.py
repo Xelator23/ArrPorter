@@ -17,17 +17,61 @@ def require(ok, message):
 def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
-def scan(root):
+def source_scope(source, event):
+    """Only a confirmed release directory may be scanned recursively."""
+    original = Path(event.get('radarr_moviefile_sourcepath', ''))
+    # Radarr may already have moved the video. Only its path is needed.
+    require(original.is_absolute() and original.parent == source and original.suffix.lower() in {'.mkv', '.mp4'}
+            and not original.name.startswith('.') and not original.is_symlink(),
+            'Originalvideo fehlt oder passt nicht zum Quellordner')
+    # A client may supply the category name itself as its release title.
+    folder = source.name.casefold()
+    if folder in {'movies', 'films', 'filme', 'downloads', 'complete'}:
+        return 'shared'
+    if event.get('radarr_download_client_type', '').casefold() in {'usenet blackhole', 'usenetblackhole'}:
+        base = event.get('RADARR_BLACKHOLE_BASE')
+        if base:
+            root = Path(base)
+            require(root.is_absolute() and root != root.parent and root.resolve() == root,
+                    'Unsicherer RADARR_BLACKHOLE_BASE')
+            if source == root:
+                return 'shared'
+            if source.parent == root:
+                return 'release'
+    names = {original.stem.casefold()}
+    for key in ('radarr_moviefile_scenename', 'radarr_release_title', 'radarr_download_client_release_title'):
+        if event.get(key):
+            names.add(event[key].casefold())
+    return 'release' if folder in names else 'unknown'
+
+def matches_video(path, video):
+    stem, name = video.stem.casefold(), path.stem.casefold()
+    if name == stem:
+        return True
+    if path.suffix.lower() == '.nfo' or not name.startswith(stem + '.'):
+        return False
+    # Allow subtitle tags such as .de.forced, never an arbitrary title prefix.
+    tags = name[len(stem) + 1:].split('.')
+    return all(tag in {'de', 'deu', 'ger', 'german', 'en', 'eng', 'english',
+                       'forced', 'default', 'sdh', 'cc', 'hi', 'full'} for tag in tags)
+
+def scan(root, single_video=None):
     result = []
     def fail(error):
         raise error
     for directory, dirs, names in os.walk(root, followlinks=False, onerror=fail):
+        if single_video:
+            dirs.clear()
+            names = [name for name in names if matches_video(Path(name), single_video)]
         require(not any((Path(directory)/d).is_symlink() for d in dirs), 'Symlink im Extras-Verzeichnis')
         for name in names:
             p = Path(directory)/name
             if p.suffix.lower() in EXTS:
                 require(p.is_file() and not p.is_symlink(), 'Extra ist keine reguläre Datei')
                 result.append(p)
+    if single_video:
+        require(sum(p.suffix.lower() == '.nfo' for p in result) <= 1,
+                'Mehrere gleichnamige NFOs zur Einzeldatei')
     return result
 
 def validate_roots(source, dest):
@@ -38,10 +82,10 @@ def validate_roots(source, dest):
             'Quelle und Ziel überlappen')
     require(source.parent != source and dest.parent != dest, 'Wurzelverzeichnis nicht erlaubt')
 
-def sync(source, dest, manifest, video=None):
+def sync(source, dest, manifest, video=None, *, scope='release', single_video=None):
     source, dest = Path(source), Path(dest)
     validate_roots(source, dest)
-    current = scan(source)  # Complete enumeration required even for zero extras.
+    current = scan(source, single_video)
     previous = [p for p in scan(dest) if p.suffix.lower() == '.nfo']
     previous_hashes = {p: digest(p) for p in previous}
     entries = []
@@ -76,7 +120,12 @@ def sync(source, dest, manifest, video=None):
                 os.link(stage/rel, target)
             require(digest(target) == value, 'Übernahme nicht verifiziert')
         keep = {target for _, _, target, _ in entries}
-        if video and not any(target.suffix.lower() == '.nfo' for target in keep):
+        has_nfo = any(target.suffix.lower() == '.nfo' for target in keep)
+        if not has_nfo and scope != 'release':
+            keep.update(previous)
+            if previous:
+                print('Extras: Einzeldatei ohne passende NFO. Vorhandene NFOs bleiben erhalten.', flush=True)
+        elif video and not has_nfo:
             sidecar = Path(video).with_suffix('.nfo')
             for old in previous:
                 if old.parent == sidecar.parent and old.name.casefold() == sidecar.name.casefold():
@@ -89,8 +138,21 @@ def sync(source, dest, manifest, video=None):
                 old.unlink()
                 print('Extras: Alte NFO entfernt: ' + str(old), flush=True)
         Path(manifest).write_text(json.dumps({'source':str(source),'destination':str(dest),
+            'sourceScope':scope,
             'files':[{'path':str(target),'sha256':value} for _,_,target,value in entries]}), encoding='utf-8')
     print(f'Extras: {len(entries)} aktuelle Dateien übernommen.', flush=True)
+
+def commit(preview, dest, manifest, video):
+    # The private preview can now include a verified srrDB replacement.
+    saved = json.loads(Path(manifest).read_text(encoding='utf-8'))
+    require(saved.get('destination') == str(preview) and saved.get('sourceScope') in ('release', 'shared', 'unknown'),
+            'Extras-Liste passt nicht zur Vorschau')
+    sync(preview, dest, manifest, video, scope=saved['sourceScope'])
+
+def capture(source, dest, manifest, video, event):
+    scope = source_scope(source, event)
+    original = Path(event['radarr_moviefile_sourcepath']) if scope != 'release' else None
+    sync(source, dest, manifest, video, scope=scope, single_video=original)
 
 if __name__ == '__main__':
     try:
@@ -98,13 +160,13 @@ if __name__ == '__main__':
         dest = os.environ['radarr_movie_path']
         preview = os.environ.get('RADARR_EXTRAS_PREVIEW')
         if sys.argv[1:] == ['--commit']:
-            sync(os.environ['RADARR_EXTRAS_PREVIEW'], dest, os.environ['RADARR_EXTRAS_MANIFEST'],
-                 os.environ.get('radarr_moviefile_path'))
+            commit(os.environ['RADARR_EXTRAS_PREVIEW'], dest, os.environ['RADARR_EXTRAS_MANIFEST'],
+                   os.environ.get('radarr_moviefile_path'))
         else:
             # Capture current download files even if Radarr later removes the source.
-            source = Path(os.environ['radarr_moviefile_sourcefolder'])
-            if preview:
-                validate_roots(source, Path(dest))
-            sync(source, preview or dest, os.environ['RADARR_EXTRAS_MANIFEST'], os.environ.get('radarr_moviefile_path'))
+            source = Path(os.environ.get('radarr_moviefile_sourcefolder', ''))
+            validate_roots(source, Path(dest))
+            capture(source, preview or dest, os.environ['RADARR_EXTRAS_MANIFEST'],
+                    os.environ.get('radarr_moviefile_path'), os.environ)
     except (ValueError, OSError) as error:
         raise SystemExit('ERROR: Extras: ' + str(error))
