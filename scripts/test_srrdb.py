@@ -93,7 +93,7 @@ class CheckTests(unittest.TestCase):
     def test_all_present(self):
         self.assertIn('4 Dateinamen', self.run_check())
 
-    def test_srrdb_case_wins_after_crc_and_leaves_extras_alone(self):
+    def test_srrdb_case_wins_after_crc_and_renames_matching_extras(self):
         self.files['Movie.mkv'] = self.files.pop('movie.mkv')
         plan = {'movie.mkv': 'Movie.mkv'}
         report, replacements = check('Movie-G', 'Movie-G', self.files, self.read, mkv_plan=plan)
@@ -101,8 +101,10 @@ class CheckTests(unittest.TestCase):
         self.assertEqual(plan, {'movie.mkv': 'movie.mkv'})
         self.assertEqual(replacements, {})
         self.details['files'][0]['name'] = 'Movie.nfo'
-        with self.assertRaisesRegex(ValueError, 'unerwarteter Name/Pfad: movie.nfo'):
-            check('Movie-G', 'Movie-G', self.files, self.read, mkv_plan={'movie.mkv': 'Movie.mkv'})
+        plan = {'movie.mkv': 'Movie.mkv'}
+        _, replacements = check('Movie-G', 'Movie-G', self.files, self.read, mkv_plan=plan)
+        self.assertEqual(plan, {'movie.mkv': 'movie.mkv', 'movie.nfo': 'Movie.nfo'})
+        self.assertFalse(replacements)
 
     def test_bad_crc_or_missing_crc_never_commits_case_change(self):
         self.files['Movie.mkv'] = self.files.pop('movie.mkv')
@@ -121,16 +123,85 @@ class CheckTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Mehrdeutige'):
             check('Movie-G', 'Movie-G', self.files, self.read, mkv_plan=plan)
         self.details['archived-files'].pop()
-        for other in ('movie.2.mkv', 'Subs/movie.mkv', 'movie.mp4'):
+        for other in ('Subs/movie.mkv', 'movie.mp4', '.hidden.mkv'):
             with self.subTest(other=other), self.assertRaises(ValueError):
                 self.details['archived-files'][0]['name'] = other
                 check('Movie-G', 'Movie-G', self.files, self.read, mkv_plan=plan)
         self.assertEqual(plan, {'movie.mkv': 'Movie.mkv'})
 
-    def test_no_xrel_proposal_retains_exact_name_check(self):
+    def test_no_writable_plan_retains_exact_name_check(self):
         self.files['Movie.mkv'] = self.files.pop('movie.mkv')
         with self.assertRaisesRegex(ValueError, 'fehlt: movie.mkv'):
             self.run_check()
+
+    def test_crc_renames_without_xrel_and_restores_only_verified_nfo(self):
+        source = self.files['movie.mkv']
+        other = source.with_name('wrong.nfo')
+        other.write_bytes(b'changed')
+        files = {path.replace('movie', 'Long Movie Name'): source for path in self.files}
+        files['Long Movie Name.nfo'] = other
+        plan = {}
+        def broken(url):
+            return b'bad' if url.endswith('.nfo') else self.read(url)
+        with self.assertRaisesRegex(ValueError, 'CRC32 der geladenen NFO'):
+            check('Movie-G', 'Movie-G', files, broken, mkv_plan=plan)
+        self.assertEqual(plan, {})
+        report, replacements = check('Movie-G', 'Movie-G', files, self.read, mkv_plan=plan)
+        self.assertIn('Transitname laut CRC32', report)
+        self.assertEqual(plan, {p: p.replace('Long Movie Name', 'movie') for p in files})
+        self.assertEqual(replacements, {'movie.nfo': b'abc'})
+        self.assertEqual(other.read_bytes(), b'changed')
+
+    def test_direct_mkv_composes_xrel_and_crc_only_once(self):
+        self.details['files'] = []
+        files = {'Inner/Title.mkv': self.files['movie.mkv']}
+        plan = {'Inner/title.mkv': 'Inner/Title.mkv'}
+        with patch('srrdb_check.file_crc', return_value=0x352441C2) as digest:
+            check('Movie-G', 'Other', files, self.read, direct_candidate=True, mkv_plan=plan)
+            digest.assert_called_once_with(self.files['movie.mkv'])
+        self.assertEqual(plan, {'Inner/title.mkv': 'Inner/movie.mkv'})
+
+    def test_duplicate_crcs_on_either_side_do_not_resolve(self):
+        self.files['different.mkv'] = self.files.pop('movie.mkv')
+        for side in ('local', 'reference'):
+            files = self.files.copy()
+            if side == 'local':
+                files['second.mkv'] = files['different.mkv']
+            else:
+                self.details['archived-files'].append({'name': 'second.mkv', 'crc': '352441C2'})
+            plan = {}
+            with self.subTest(side=side), self.assertRaisesRegex(ValueError, 'Mehrdeutige CRC32'):
+                check('Movie-G', 'Movie-G', files, self.read, mkv_plan=plan)
+            self.assertEqual(plan, {})
+
+    def test_ambiguous_or_misplaced_nfo_stops_before_download(self):
+        nfo = self.files.pop('movie.nfo').with_name('other.nfo')
+        nfo.write_bytes(b'wrong')
+        for paths in (['a.nfo', 'b.nfo'], ['Other/a.nfo'], ['a.nfo']):
+            files = {**self.files, **dict.fromkeys(paths, nfo)}
+            if paths == ['a.nfo']:
+                self.details['files'].append({'name': 'second.nfo', 'crc': '12345678'})
+            def no_download(url):
+                self.assertFalse(url.endswith('.nfo'))
+                return self.read(url)
+            with self.subTest(paths=paths), self.assertRaises(ValueError):
+                check('Movie-G', 'Movie-G', files, no_download, mkv_plan={})
+
+    def test_subs_srr_includes_ifo_and_sup_with_crc(self):
+        source = self.files['movie.mkv']
+        self.srr += archive_member('dvd.ifo') + archive_member('pgs.sup')
+        self.details['files'][2].update(size=len(self.srr), crc=f'{zlib.crc32(self.srr):08X}')
+        self.files.update({'Subs/old.IFO': source, 'Subs/old.SUP': source})
+        plan = {}
+        check('Movie-G', 'Movie-G', self.files, self.read, mkv_plan=plan)
+        self.assertEqual(plan, {'Subs/old.IFO': 'Subs/dvd.ifo', 'Subs/old.SUP': 'Subs/pgs.sup'})
+        bad = source.with_name('bad.sup')
+        bad.write_bytes(b'bad')
+        self.files['Subs/old.SUP'] = bad
+        plan = {}
+        with self.assertRaisesRegex(ValueError, 'fehlt: Subs/pgs.sup'):
+            check('Movie-G', 'Movie-G', self.files, self.read, mkv_plan=plan)
+        self.assertEqual(plan, {})
 
     def test_missing_and_wrong_case(self):
         self.files['Subs/MOVIE.idx'] = self.files.pop('Subs/movie.idx')

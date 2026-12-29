@@ -6,7 +6,9 @@ import sys
 from pathlib import Path
 import tempfile
 import unittest
+import zlib
 from unittest.mock import patch
+import radarr_extras
 import radarr_transit as r
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 import srrdb_check
@@ -121,6 +123,79 @@ class TransitTests(unittest.TestCase):
         self.assertEqual(self.video.read_bytes(), b'original video bytes')
         self.assertFalse(list((self.base / '_state').glob('*.json')))
 
+    def test_srrdb_crc_names_only_in_transit_and_cleanup_inventory(self):
+        self._check_srrdb_crc_names(replace_nfo=False)
+
+    def test_srrdb_renamed_and_wrong_nfo_verified_before_library_commit(self):
+        self._check_srrdb_crc_names(replace_nfo=True)
+
+    def _check_srrdb_crc_names(self, replace_nfo):
+        release = 'Movie.2020.German.1080p-GROUP'
+        local, original = 'Movie 2020 German 1080p-GROUP', 'grp-movie-1080p'
+        download, preview = self.root / release, self.root / 'preview'
+        (download / 'Subs').mkdir(parents=True)
+        preview.mkdir()
+        extras = {local + '.nfo': b'Original NFO'}
+        for suffix in ('.idx', '.sub', '-forced.idx', '-forced.sub'):
+            extras['Subs/' + local + suffix] = suffix.encode()
+        for name, data in extras.items():
+            (download / name).write_bytes(data)
+        manifest = self.root / 'extras.json'
+        radarr_extras.sync(download, preview, manifest)
+        sources = {**extras, local + '.mkv': self.video.read_bytes()}
+        expected = {name.replace(local, original): data for name, data in sources.items()}
+        if replace_nfo:
+            expected[original + '.nfo'] = b'Verified replacement bytes'
+        rows = [{'name': name, 'crc': f'{zlib.crc32(data):08X}'} for name, data in expected.items()]
+        details = {'name': release, 'files': rows[:1], 'archived-files': rows[1:]}
+        def read(url):
+            if url.endswith('/' + original + '.nfo'):
+                self.assertTrue(replace_nfo)
+                return expected[original + '.nfo']
+            return json.dumps(details).encode()
+        config = dict(TRANSIT_BASE=str(self.base), RADARR_EXTRAS_MANIFEST=str(manifest),
+                      RADARR_EXTRAS_PREVIEW=str(preview), RT_BASE=str(self.movie),
+                      RT_VIDEO=str(self.video), RT_VIDEO_NAME=local + '.mkv',
+                      RT_NFO=str(preview / (local + '.nfo')), RT_FOLDER=release, RT_RELEASE=release,
+                      RT_JOB=self.job, RT_HASH='test-download', RT_DRY_RUN='true', XREL_CHECK='true')
+        dest = self.base / release
+        with patch.dict(os.environ, config), patch.object(sys, 'argv', ['radarr_transit.py', 'prepare']), \
+             patch.object(xrel_check, 'fetch', return_value=json.dumps({'dirname': release}).encode()), \
+             patch.object(srrdb_check, 'fetch', side_effect=read) as fetch:
+            with contextlib.redirect_stdout(io.StringIO()) as dry:
+                r.main()
+            self.assertFalse(dest.exists())
+            self.assertEqual(list(self.movie.iterdir()), [self.video])
+            os.environ['RT_DRY_RUN'] = 'false'
+            with contextlib.redirect_stdout(io.StringIO()) as live:
+                r.main()
+            self.assertEqual(fetch.call_count, 4 if replace_nfo else 2)
+        state = r.read(self.base / '_state' / (self.job + '.json'))
+        self.assertEqual(state, json.loads(live.getvalue()))
+        for plan in (json.loads(dry.getvalue()), state):
+            self.assertEqual(plan['transitVideoName'], original + '.mkv')
+            self.assertEqual({item['relative'] for item in plan['files']}, set(expected))
+        self.assertTrue((dest / (original + '.mkv')).samefile(self.video))
+        transit_nfo = dest / (original + '.nfo')
+        saved = next(x['snapshot'] for x in state['files'] if x['relative'] == original + '.nfo')
+        self.assertTrue(transit_nfo.samefile(saved))
+        self.assertFalse(transit_nfo.samefile(self.movie / (local + '.nfo')))
+        self.assertEqual({p.relative_to(dest).as_posix(): p.read_bytes()
+                          for p in r.inventory(self.base, state)}, expected)
+        qbit, torrent, _ = self.fake(state)
+        self.assertEqual(r.verify_target(qbit, state, r.inventory(self.base, state)), torrent['hash'])
+        library = {**extras, 'renamed.mkv': b'original video bytes', local + '.nfo': expected[original + '.nfo']}
+        for folder, contents in ((download, extras), (self.movie, library)):
+            self.assertEqual({p.relative_to(folder).as_posix(): p.read_bytes()
+                              for p in folder.rglob('*') if p.is_file()}, contents)
+
+    def test_other_manifest_nfos_cannot_be_hidden_by_preselection(self):
+        self.extra('one.nfo')
+        self.extra('Release/two.NFO')
+        r.check_nfo_candidates(self.manifest, 'Release', {'other/original.nfo'})
+        with self.assertRaisesRegex(ValueError, 'Mehrdeutige NFO'):
+            r.check_nfo_candidates(self.manifest, 'Release', {'original.nfo'})
+
     def test_xrel_name_survives_srrdb_nfo_switch_to_release_folder(self):
         with patch.object(srrdb_check, 'check_release', return_value=('srrDB OK', {'original.nfo': b'Original NFO\n'}, True)):
             result = self.prepare_xrel()
@@ -168,6 +243,14 @@ class TransitTests(unittest.TestCase):
         s = self.plan('snk')
         self.assertEqual(s['transitKind'], 'directory')
         self.assertEqual([x['relative'] for x in s['files']], ['original.mkv', 'Subs/a.idx', 'Subs/a.sub'])
+
+    def test_ifo_and_sup_in_subs_once(self):
+        self.extra('original.IFO')
+        self.extra('Subs/original.de.SUP')
+        s = self.plan('snk')
+        self.assertEqual(s['transitKind'], 'directory')
+        self.assertEqual([x['relative'] for x in s['files']],
+                         ['original.mkv', 'Subs/original.IFO', 'Subs/original.de.SUP'])
 
     def test_nfo_forces_folder(self):
         nfo = self.extra('release.nfo')

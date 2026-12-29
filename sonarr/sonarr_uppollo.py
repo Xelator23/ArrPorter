@@ -22,7 +22,7 @@ from xrel_check import check as check_xrel
 
 # Only NFO and subtitle sidecars are eligible for Transit. Samples and other
 # scene extras must never be copied or uploaded.
-EXTRA_EXTS = {'.nfo', '.srt', '.vtt', '.idx', '.sub', '.ass', '.ssa', '.sup'}
+EXTRA_EXTS = {'.nfo', '.srt', '.vtt', '.idx', '.sub', '.ass', '.ssa', '.sup', '.ifo'}
 LOG_PATH = None
 
 def now():
@@ -410,7 +410,7 @@ def capture_extras(root, spool, *, single_video=None):
     write_json(marker, {'root': str(scope), 'complete': True, 'files': captured_keys, 'capturedAt': now()})
     return True
 
-def extras_for(plan, spool, imdb):
+def extras_for(plan, spool, imdb, *, single_video=None):
     extras = []
     root = Path(plan['root'])
     for record in sorted(spool.glob('*.json')):
@@ -419,9 +419,12 @@ def extras_for(plan, spool, imdb):
             rel = Path(item['original']).relative_to(root)
         except ValueError:
             continue
+        # An earlier per-file event may have captured the whole shared directory.
+        if single_video and (len(rel.parts) != 1 or not rel.name.casefold().startswith(single_video.stem.casefold() + '.')):
+            continue
         for part in rel.parts:
             safe_part(part)
-        item['relative'] = str(rel)
+        item['relative'] = rel.as_posix()
         item['validNfo'] = False
         if rel.suffix.lower() == '.nfo':
             item['validNfo'] = usable_nfo(Path(item['snapshot']).read_bytes())
@@ -630,14 +633,17 @@ def run(config, event, args):
         records = history(config, download)
         expected = blackhole_expected(config, event) if event.get('sonarr_download_client_type', '').lower() == 'usenet blackhole' else None
         plan = make_plan(event, records, expected)
-        captured = capture_extras(plan['root'], extras_spool)
+        source = event.get('sonarr_sourcepath')
+        single = (Path(source) if source and len(plan['videos']) == 1
+                  and source == plan['videos'][0].get('original') else None)
+        captured = capture_extras(plan['root'], extras_spool, single_video=single)
         secured = captured or capture_available(plan['root'], extras_spool)
         confirmed_snapshot = bool(getattr(args, 'saved_extras_confirmed', False))
         require(secured or args.no_extras_confirmed or confirmed_snapshot,
                 'Originalordner nicht mehr verfügbar: Vollständigkeit der Extras unbekannt. Kein Upload. Für bestätigte extrasfreie Replay-Aufträge --no-extras-confirmed nutzen.')
         if secured and not captured:
             log('Extras: Verifizierte Sicherung aus der Einzelmeldung verwendet; Originalordner inzwischen entfernt.')
-        extras = extras_for(plan, extras_spool, event.get('sonarr_series_imdbid', ''))
+        extras = extras_for(plan, extras_spool, event.get('sonarr_series_imdbid', ''), single_video=single)
         if confirmed_snapshot:
             require(bool(extras), 'Bestätigte Extras-Sicherung ist leer')
             for extra in extras:
@@ -663,8 +669,8 @@ def run(config, event, args):
         report, replacements = check_srrdb(plan['release'], plan['transitFolder'], files,
                                            direct_candidate=direct_mkv(plan, extras), mkv_plan=corrections)
         log(report)
-        for video in plan['videos']:
-            video['relative'] = corrections.get(video['relative'], video['relative'])
+        for item in plan['videos'] + extras:
+            item['relative'] = corrections.get(item['relative'], item['relative'])
         by_name = {item['relative']: item for item in extras}
         for rel, data in replacements.items():
             if rel not in by_name:

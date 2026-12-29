@@ -1,4 +1,5 @@
-"""Verify a transit inventory and retrieve original NFO bytes for CRC mismatches."""
+"""Verify transit names and CRC32 values and retrieve original NFO bytes when needed."""
+from collections import defaultdict
 import http.client
 import json
 import os
@@ -16,7 +17,8 @@ import zlib
 
 VIDEOS = {'.mkv', '.mp4'}
 SUBS = {'.idx', '.sub', '.srt', '.vtt', '.ass', '.ssa', '.sup'}
-MEDIA = VIDEOS | SUBS | {'.nfo'}
+SUB_FILES = SUBS | {'.ifo'}
+MEDIA = VIDEOS | SUB_FILES | {'.nfo'}
 LIMIT = 4 * 1024 * 1024
 
 
@@ -124,7 +126,7 @@ def subs_members(data):
             end = offset + size
             if end > len(data):
                 raise ValueError('srrDB: Unvollständige SRR-Datei.')
-            if path.suffix.lower() in SUBS:
+            if path.suffix.lower() in SUB_FILES:
                 record_crc(members, path, zlib.crc32(memoryview(data)[offset:end]))
             offset = end
         elif kind == 0x71:  # Each SRR volume declares whether recovery data was stripped.
@@ -153,7 +155,7 @@ def subs_members(data):
                 offset += packed
                 continue
             path = relative(name.decode('utf-8'))
-            if path.suffix.lower() in SUBS:
+            if path.suffix.lower() in SUB_FILES:
                 # Only the last volume carries the CRC of the full unpacked file.
                 crc = None if flags & 0x0002 else int.from_bytes(header[16:20], 'little')
                 record_crc(members, path, crc)
@@ -221,62 +223,101 @@ def check(release, folder, files, read=None, *, direct_candidate=False, mkv_plan
     return report, replacements
 
 
-def _resolve_mkv_case(actual, expected, mkv_plan, direct):
-    """Only override xREL proposals, never infer paths or rename extras."""
-    overrides = {}
-    for original, proposed in mkv_plan.items():
-        old, new = relative(original), relative(proposed)
-        if (old.parent != new.parent or new.suffix.lower() != '.mkv'
-                or old.name.lower() != new.name.lower()):
-            raise ValueError(f'srrDB: Ungültiger MKV-Namensvorschlag: {proposed}.')
-        path = PurePosixPath(new.name) if direct else new
-        if path not in actual:
-            raise ValueError(f'srrDB: MKV fehlt im Plan: {proposed}.')
-        matches = [p for p in expected if p.parent == path.parent and p.name.lower() == path.name.lower()]
-        if len(matches) > 1:
-            raise ValueError(f'srrDB: Mehrdeutige MKV-Schreibweise: {path}.')
-        if not matches or matches[0] == path:
+def _crc_index(checksums):
+    index = defaultdict(list)
+    for path, crc in checksums.items():
+        if crc is not None:
+            index[path.parent, path.suffix.lower(), crc].append(path)
+    return index
+
+
+def _match_names(local, expected):
+    """Reserve exact paths. Only pair unique CRCs within the same directory and file type."""
+    extra = local.keys() - expected.keys()
+    missing = expected.keys() - local.keys()
+    if not extra or not missing:
+        return {}
+    sources, targets = _crc_index(local), _crc_index(expected)
+    matched = {}
+    for path in sorted(extra):
+        key = path.parent, path.suffix.lower(), local[path]
+        candidates = targets.get(key, [])
+        if not candidates:
             continue
-        target = matches[0]
-        if target in actual or any(target in p.parents or p in target.parents for p in actual):
-            raise ValueError(f'srrDB: Namenskollision bei MKV-Korrektur: {target}.')
-        actual[target] = actual.pop(path)
-        overrides[original] = str(new.with_name(target.name))
-    return overrides
+        if len(candidates) != 1 or len(sources[key]) != 1 or candidates[0] not in missing:
+            raise ValueError(f'srrDB: Mehrdeutige CRC32-Zuordnung für {path} ({local[path]:08X}).')
+        matched[path] = candidates[0]
+
+    # This pair still has to pass the NFO download and CRC check before publication.
+    def nfos_by_folder(paths):
+        groups = defaultdict(list)
+        for path in paths:
+            if path.suffix.lower() == '.nfo':
+                groups[path.parent].append(path)
+        return groups
+
+    remaining = nfos_by_folder(missing - set(matched.values()))
+    for folder, paths in nfos_by_folder(extra - matched.keys()).items():
+        if folder in remaining:
+            if len(paths) != 1 or len(remaining[folder]) != 1:
+                raise ValueError(f'srrDB: Mehrdeutige NFO-Zuordnung unter {folder}.')
+            matched[paths[0]] = remaining[folder][0]
+    return matched
 
 
 def check_release(release, folder, files, read=None, *, direct_candidate=False, mkv_plan=None):
-    """Validate projected paths and CRCs, then finalize the original → transit MKV plan in place."""
+    """Publish original → transit names in mkv_plan only after every check succeeds."""
     read = read or fetch
     expected = reference(release, read)
     if expected is None:
         return f'srrDB: Kein Eintrag für {release}. Übergabe mit lokalen Prüfungen.', {}, False
     actual = {relative(name): Path(source) for name, source in files.items()}
+    if len(actual) != len(files):
+        raise ValueError('srrDB: Doppelte Dateipfade im Transitplan.')
+    for path in expected:
+        if any(part.startswith('.') for part in path.parts) or any(p in expected for p in path.parents):
+            raise ValueError(f'srrDB: Unsicherer oder kollidierender Referenzpfad: {path}.')
+    # files already uses xREL's proposed names. The hooks apply the final plan
+    # to the original names, including paths nested before direct-file layout.
+    original_names = {}
+    for original, proposed in (mkv_plan or {}).items():
+        old, new = relative(original), relative(proposed)
+        if (old.parent != new.parent or new.suffix.lower() != '.mkv'
+                or old.name.lower() != new.name.lower() or new not in actual or new in original_names):
+            raise ValueError(f'srrDB: Ungültiger MKV-Namensvorschlag: {proposed}.')
+        original_names[new] = original
     direct = direct_candidate and not any(path.suffix.lower() == '.nfo' for path in expected)
     if direct:
+        if len(actual) != 1:
+            raise ValueError('srrDB: Direkte Übergabe erfordert genau eine Datei.')
         folder = None
-        actual = {PurePosixPath(path.name): source for path, source in actual.items()}
-    overrides = _resolve_mkv_case(actual, expected, mkv_plan or {}, direct)
+    projected = {PurePosixPath(p.name) if direct else p: p for p in actual}
+    for path, source_name in projected.items():
+        if source_name in original_names and sum(
+                p.parent == path.parent and p.name.lower() == path.name.lower() for p in expected) > 1:
+            raise ValueError(f'srrDB: Mehrdeutige MKV-Schreibweise: {path}.')
+    if folder is not None and folder != release:
+        raise ValueError(f'srrDB: Release-Ordner erwartet {release!r}, geplant {folder!r}. Keine Übergabe an upPollo.')
+    local = {path: file_crc(actual[name]) for path, name in projected.items()}
+    # Without a writable plan a caller cannot apply a rename. Keep strict validation.
+    renames = _match_names(local, expected) if mkv_plan is not None else {}
+    checksums = {renames.get(path, path): crc for path, crc in local.items()}
     problems = []
     requested_nfos = {}
-    if folder is not None and folder != release:
-        problems.append(f'Release-Ordner erwartet {release!r}, geplant {folder!r}')
-    for path in sorted(expected.keys() - actual.keys()):
-        if path.suffix.lower() != '.nfo':
-            problems.append(f'fehlt: {path}')
-        elif expected[path] is None:
+    for path in sorted(expected.keys() - checksums.keys()):
+        if expected[path] is None:
             problems.append(f'CRC32-Referenz fehlt: {path}')
-        elif any(p.startswith('.') for p in path.parts) or any(p in expected for p in path.parents) or any(path in p.parents for p in expected):
-            problems.append(f'Unsicherer oder kollidierender NFO-Pfad: {path}')
+        elif path.suffix.lower() != '.nfo':
+            problems.append(f'fehlt: {path}')
         else:
             requested_nfos[path] = None
-    for path in sorted(actual.keys() - expected.keys()):
-        problems.append(f'unerwarteter Name/Pfad: {path}')
-    for path in sorted(expected.keys() & actual.keys()):
+    for path in sorted(checksums.keys() - expected.keys()):
+        problems.append(f'unerwarteter Name/Pfad: {path} (lokal CRC32 {checksums[path]:08X})')
+    for path in sorted(expected.keys() & checksums.keys()):
         if expected[path] is None:
             problems.append(f'CRC32-Referenz fehlt: {path}')
             continue
-        checksum = file_crc(actual[path])
+        checksum = checksums[path]
         if checksum != expected[path]:
             if path.suffix.lower() == '.nfo':
                 requested_nfos[path] = checksum
@@ -285,8 +326,19 @@ def check_release(release, folder, files, read=None, *, direct_candidate=False, 
     if problems:
         raise ValueError('srrDB: ' + '; '.join(problems) + '. Keine Übergabe an upPollo.')
     replacements = {}
-    messages = [f'srrDB: MKV-Schreibweise hat Vorrang vor xREL: "{mkv_plan[old]}" -> "{name}".'
-                for old, name in overrides.items()]
+    messages = []
+    overrides = {}
+    for path, target in renames.items():
+        name = projected[path]
+        original = original_names.get(name, str(name))
+        overrides[original] = str(name.with_name(target.name))
+        if target in requested_nfos:
+            reason = 'Original-NFO für den Transit'
+        elif name in original_names and path.name.lower() == target.name.lower():
+            reason = 'MKV-Schreibweise hat Vorrang vor xREL'
+        else:
+            reason = f'Transitname laut CRC32 {local[path]:08X}'
+        messages.append(f'srrDB: {reason}: "{path}" -> "{target}".')
     for path, local_crc in requested_nfos.items():
         url = f'https://www.srrdb.com/download/file/{quote(release, safe="")}/{quote(path.as_posix())}'
         try:
@@ -298,8 +350,8 @@ def check_release(release, folder, files, read=None, *, direct_candidate=False, 
             raise ValueError(f'srrDB: CRC32 der geladenen NFO weicht ab: {path} '
                              f'(srrDB {expected[path]:08X}, Download {crc:08X}). Keine Übergabe an upPollo.')
         replacements[path.as_posix()] = data
-        local = 'lokal fehlend' if local_crc is None else f'lokal {local_crc:08X}'
-        messages.append(f'srrDB: Original-NFO geladen und geprüft: {path} ({local}, Original {crc:08X}).')
+        previous = 'lokal fehlend' if local_crc is None else f'lokal {local_crc:08X}'
+        messages.append(f'srrDB: Original-NFO geladen und geprüft: {path} ({previous}, Original {crc:08X}).')
     if overrides:
         mkv_plan.update(overrides)
     messages.append(f'srrDB OK: {release}, {len(expected)} Dateinamen, Pfade und CRC32-Prüfsummen stimmen überein.')

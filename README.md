@@ -8,7 +8,8 @@
 
 ## Was ist neu?
 
-- **MKV-Schreibweise** – Wenn xREL eine andere Großschreibung vorschlägt, zählt der eindeutige Dateiname in der srrDB-Liste. [Beispiel und Prüfregeln](#mkv-schreibweise-mit-xrel-abgleichen)
+- **Originalnamen per CRC32** – Auch bei komplett umbenannten Dateien kann ArrPorter die [srrDB-Namen im Transit wiederherstellen](#srrdb-prüfung-vor-dem-upload). Dazu müssen Prüfsumme, Endung und Unterordner eindeutig passen.
+- **Weitere Begleitdateien** – Radarr und Sonarr übernehmen jetzt auch `.ifo`. Die Prüfung umfasst sowohl `.ifo` als auch `.sup`, einschließlich Einträgen in der Subs-SRR.
 - **Lose Filme in Radarr** – ArrPorter lässt Extras anderer Downloads im gemeinsamen Ordner liegen. Ohne passende Extras und ohne srrDB-Eintrag geht das Video [direkt in den Transit](docs/RADARR.md#einzelne-filme-im-gemeinsamen-downloadordner).
 - **xREL bei HTTP 403** – ArrPorter versucht die Abfrage automatisch über die alternative API. Dafür ist keine Änderung in `arrporter.conf` nötig.
 
@@ -16,9 +17,9 @@
 
 | Eingang | Was ArrPorter macht |
 |---|---|
-| Filmimport oder Upgrade | Aktuelle Extras übernehmen, Release prüfen und einen Auftrag übergeben. Untertitel inklusive IDX/SUB liegen im Transit unter `Subs/`. SFV bleibt außen vor. |
+| Filmimport oder Upgrade | Aktuelle Extras übernehmen, Release prüfen und einen Auftrag übergeben. Untertitel und Begleitdateien wie IDX, SUB, IFO und SUP liegen im Transit unter `Subs/`. SFV bleibt außen vor. |
 | Einzelne Folge | Ursprünglichen Namen über die Sonarr-Historie rekonstruieren. Für [bestimmte Gruppen](docs/ANLEITUNG.md#wann-entsteht-ein-release-ordner) kann genau eine MKV ohne Extras direkt übergeben werden. |
-| [Sonarr nur für Extras](docs/SONARR.md#nur-extras-in-die-bibliothek-kopieren) | Mit `SONARR_EXTRAS_ONLY=true` lokale NFOs und Untertitel in den Ordner der importierten Folgen kopieren. Der Hook arbeitet dann ohne Netzwerkzugriff und ohne Upload. |
+| [Sonarr nur für Extras](docs/SONARR.md#nur-extras-in-die-bibliothek-kopieren) | Mit `SONARR_EXTRAS_ONLY=true` lokale NFOs, Untertitel und IFOs in den Ordner der importierten Folgen kopieren. Der Hook arbeitet dann ohne Netzwerkzugriff und ohne Upload. |
 | Staffelpack | Einzelmeldungen sammeln, Vollständigkeit prüfen und das Pack einmal übergeben. Echte Episoden-Unterordner bleiben erhalten. Zwei gleichnamige äußere Ordner werden zu einem zusammengefasst. |
 | Integrierter automatischer Cleanup | Startet bei aktivierter Automatik mit dem Liveimport und prüft regelmäßig Tageslogs, Jobstatus und qBittorrent vor der Bereinigung. Läuft unter Linux und in Linux-Containern. |
 
@@ -40,13 +41,17 @@ Ohne xREL-Treffer läuft die srrDB-Prüfung mit den ursprünglichen Namen weiter
 
 ## srrDB-Prüfung vor dem Upload
 
-Radarr und Sonarr fragen beim Import den exakten Release-Namen bei srrDB ab. Gibt es einen Eintrag, vergleicht ArrPorter die geplanten Originalnamen und Unterordner einschließlich Groß-/Kleinschreibung. Für jedes Video, jede NFO und jeden unterstützten Untertitel liest ArrPorter die Datei vollständig und vergleicht ihre CRC32 mit der Referenz. Das gilt auch im Probelauf.
+Radarr und Sonarr fragen beim Import den exakten Release-Namen bei srrDB ab. Bei einem Treffer prüft ArrPorter die geplanten Pfade und die CRC32 jedes Videos und jeder unterstützten Begleitdatei. Das gilt auch im Probelauf.
+
+Aus `Subs/Langer Filmtitel-forced.idx` kann im Transit `Subs/grp-film-forced.idx` werden, wenn beide Dateien dieselbe CRC32 haben und die Zuordnung in beide Richtungen eindeutig ist. Der Unterordner muss exakt übereinstimmen und die Dateiendung gleich sein. Jede `.sub` wird separat geprüft. Video- und Untertiteldateien in der Bibliothek behalten ihre Namen.
 
 | Meldung im Joblog | Was beim Import passiert |
 |---|---|
 | `MKV-Schreibweise hat Vorrang vor xREL` | ArrPorter verwendet den geprüften MKV-Namen aus der srrDB-Dateiliste. Der Release-Ordner behält seinen Namen. |
+| `Transitname laut CRC32` | Eine Datei mit abweichendem Namen wurde eindeutig zugeordnet. Das Log zeigt den bisherigen und den geplanten Namen. |
 | `srrDB OK` | Namen, Pfade und Prüfsummen stimmen. Der Import-Hook fährt fort. |
-| `Original-NFO geladen und geprüft` | Eine bei srrDB gelistete NFO fehlt im Download oder hat eine andere CRC32. ArrPorter lädt sie für genau dieses Release und übernimmt sie unter ihrem Originalnamen, sobald die CRC32 stimmt. |
+| `Original-NFO geladen und geprüft` | ArrPorter hat eine fehlende oder abweichende NFO bei srrDB abgerufen und geprüft. Weichen Name und Inhalt ab, muss im selben Unterordner genau eine lokale und eine erwartete NFO übrig sein. |
+| `Mehrdeutige CRC32-Zuordnung` oder `Mehrdeutige NFO-Zuordnung` | Die Dateien lassen sich nicht eindeutig zuordnen. ArrPorter stoppt vor der Übergabe. |
 | `fehlt`, `unerwarteter Name/Pfad` oder `CRC32 weicht ab` | ArrPorter stoppt vor der Übergabe an upPollo. Das Log nennt die betroffene Datei und bei einem CRC32-Fehler beide Prüfwerte. |
 | `Kein Eintrag` | Das Release wird mit den lokalen Prüfungen weiterverarbeitet. Das gilt auch für P2P-Releases ohne srrDB-Eintrag. |
 

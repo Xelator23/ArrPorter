@@ -4,6 +4,10 @@
 
 ## Dezember 2026
 
+### 29. Dezember – Originalnamen im Transit und IFO-Dateien
+
+Radarr und Sonarr ordnen umbenannte Videos und Extras anhand eindeutiger CRC32-Werte zu. Endung und relativer Unterordner müssen passen. Bei genau einer verbleibenden lokalen und einer erwarteten NFO im selben Verzeichnis kann ArrPorter auch bei abweichendem Namen und Inhalt das geprüfte Original nachladen. IFO-Dateien werden jetzt zusammen mit den bereits unterstützten SUP-Dateien erfasst und gegen srrDB geprüft. [Regeln und Beispiele](docs/ANLEITUNG.md#srrdb-abgleich-vor-der-übergabe)
+
 ### 29. Dezember – Untertitel in Subs-SRR mit Wiederherstellungsdaten
 
 Radarr und Sonarr können Subs-SRR-Dateien mit RAR-Metadaten vom Typ `0x7a` auswerten. Der bisherige Abbruch bei einem solchen Wiederherstellungseintrag entfällt. ArrPorter prüft weiterhin Namen, Pfade und CRC32 aller aufgeführten Untertitel, einschließlich separater IDX/SUB-Paare für erzwungene Untertitel. [So funktioniert der Abgleich](docs/ANLEITUNG.md#srrdb-abgleich-vor-der-übergabe)

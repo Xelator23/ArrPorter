@@ -43,8 +43,10 @@ class LooseVideoTests(unittest.TestCase):
 
     def test_only_exact_nfo_and_matching_subtitles_at_same_level(self):
         wanted = {'My.Film.1080p-G.NFO', 'My.Film.1080p-G.de.forced.srt',
-                  'My.Film.1080p-G.idx', 'My.Film.1080p-G.sub'}
+                  'My.Film.1080p-G.idx', 'My.Film.1080p-G.sub', 'My.Film.1080p-G.IFO',
+                  'My.Film.1080p-G.de.sup'}
         for name in wanted | {'My.Film.1080p-G.2.nfo', 'My.Film.1080p-G.2.srt',
+                              'another.ifo', 'another.sup', 'Another.Movie/My.Film.1080p-G.ifo',
                               'Renamed.nfo', 'another.nfo', 'another.idx', 'Another.Movie/My.Film.1080p-G.nfo'}:
             (self.src / name).write_bytes(b'contents')
         result = self.capture()

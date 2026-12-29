@@ -15,7 +15,7 @@ Für alle neuen Sonarr-Importe kannst du die lokale Übernahme von NFOs und Unte
 3. **Test** bestätigt den lokalen Modus. Er legt keine Dateien an und ruft keine API auf. Importiere anschließend eine Folge. Im Joblog unter `SONARR_TRANSIT_BASE/_logs/` zeigt `DRY RUN OK` Anzahl und Ziel der geplanten Kopien.
 4. Für echte Kopien ändere **nur** `SONARR_DRY_RUN=false` und lasse `SONARR_EXTRAS_ONLY=true` aktiv. Nach **On Import Complete** meldet `EXTRAS OK` die Anzahl kopierter und bereits identischer Dateien.
 
-ArrPorter übernimmt brauchbare `.nfo` sowie `.srt`, `.vtt`, `.idx`, `.sub`, `.ass`, `.ssa` und `.sup` aus dem Download. Originalnamen und Unterordner bleiben erhalten. So landet etwa `Subs/Folge.de.idx` neben der zugehörigen `.sub` unter `Season 01/Subs/`. Ein Download mit einer einzelnen Videodatei in einem gemeinsamen Ordner liefert nur Extras mit demselben Dateistamm. SFV, Archive und Samples bleiben außen vor.
+ArrPorter übernimmt brauchbare `.nfo` sowie `.ifo`, `.srt`, `.vtt`, `.idx`, `.sub`, `.ass`, `.ssa` und `.sup` aus dem Download. Originalnamen und Unterordner bleiben erhalten. So landet etwa `Subs/Folge.de.idx` neben der zugehörigen `.sub` unter `Season 01/Subs/`. Ein Download mit einer einzelnen Videodatei in einem gemeinsamen Ordner liefert nur Extras mit demselben Dateistamm. SFV, Archive und Samples bleiben außen vor.
 
 Die Einzelmeldungen sichern Extras unter `_events/<Job>/library-extras/`, solange die Quelle noch vorhanden ist. Der Zielordner ergibt sich aus den tatsächlich importierten Episoden. Bei mehreren Zielordnern oder gleichnamigen Dateien mit anderem Inhalt bricht der Import vor dem Kopieren ab. Die Quelle und vorhandene Bibliotheksdateien bleiben erhalten.
 
@@ -53,6 +53,8 @@ Mit `SONARR_AUTO_CLEANUP=true` startet ArrPorter beim Liveimport den integrierte
 Genau eine MKV ohne Extras geht für `snk`, `WeebPinn`, `DRiFTKiNG`, `ToonsHub` und `Pudding-sama` direkt in den Transit. Die Groß- und Kleinschreibung der Gruppe spielt keine Rolle. Bei anderen Gruppen, mehreren Videos oder Extras verwendet ArrPorter einen Release-Ordner. Die Ausnahme für lose Filme im gemeinsamen Downloadordner gilt nur für Radarr.
 
 ### srrDB im Probelauf prüfen
+
+Im Upload-Modus kann Sonarr die Transitnamen von Videos und Extras per [CRC32-Abgleich](ANLEITUNG.md#srrdb-abgleich-vor-der-übergabe) korrigieren. Jede Datei muss sich im selben Unterordner mit gleicher Endung eindeutig zuordnen lassen. Das gilt auch für `.ifo` und `.sup`. Im reinen Extras-Modus bleiben die lokalen Namen erhalten.
 
 Mit `XREL_CHECK=true` (Standard) schlägt ArrPorter für eine passende MKV die Schreibweise des xREL-Release-Namens vor. Bei einem Konflikt hat der eindeutige MKV-Name aus der srrDB-Dateiliste am selben relativen Pfad nach erfolgreichem CRC32-Abgleich Vorrang. Aus einem Staffelpack-Namen werden keine neuen Namen für einzelne Folgen abgeleitet. [xREL-Abgleich und Grenzen](ANLEITUNG.md#xrel-schreibweise-der-mkv)
 

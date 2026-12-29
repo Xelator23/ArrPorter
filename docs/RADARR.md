@@ -39,6 +39,12 @@ Unterordner durchsucht ArrPorter nur bei einem eigenen Release-Ordner. Dafür mu
 
 ## srrDB im Probelauf prüfen
 
+Radarr plant `.ifo` und `.sup` zusammen mit den anderen Untertiteldateien unter `Subs/`. Im Transit kann ArrPorter auch vollständig abweichende Namen anhand von CRC32, Dateiendung und Unterordner [eindeutig zuordnen](ANLEITUNG.md#srrdb-abgleich-vor-der-übergabe). Im Joblog siehst du die Zuordnung unter `Transitname laut CRC32`.
+
+Bei einer NFO mit falschem Namen und abweichendem Inhalt übernimmt Radarr die von srrDB geladenen und geprüften Bytes erst im Livebetrieb. Die vorhandene NFO aus dem aktuellen Download behält im Filmordner ihren lokalen Namen. Im Transit erhält sie den srrDB-Namen. Mehrere mögliche NFOs stoppen die automatische Ersetzung.
+
+Die NFO im Filmordner ist eine eigene Datei. Der Hardlink im Transit zeigt auf eine separate Sicherung unter `_events/<Job>/extras/`. Dadurch kann ein Upgrade die NFO in der Bibliothek ersetzen, während der laufende Auftrag seine geprüften Daten behält. Die MKV im Transit ist direkt mit der Bibliotheksdatei verlinkt.
+
 Mit `XREL_CHECK=true` (Standard) siehst du im Joblog zuerst den Vorschlag von xREL. Steht dort `1 MKV-Namenskorrekturen geplant`, kann srrDB die Schreibweise noch ändern. Führt srrDB die MKV im selben Verzeichnis eindeutig kleingeschrieben und stimmt die CRC32, bleibt zum Beispiel `Film.2020-GROUP/film.2020-group.mkv` erhalten. Das Log meldet dann `MKV-Schreibweise hat Vorrang vor xREL`. [xREL-Abgleich und Grenzen](ANLEITUNG.md#xrel-schreibweise-der-mkv)
 
 Lass `RADARR_DRY_RUN=true` gesetzt und importiere einen Film. Der Verbindungstest prüft die upPollo-API. Erst der Filmimport liefert den Release-Namen für die srrDB-Abfrage. Bei einem bekannten Release bestätigt `srrDB OK` im Joblog, dass Videodatei und Extras unter den erwarteten Namen und Pfaden vorliegen und ihre CRC32 übereinstimmt. Bei `CRC32 weicht ab` findest du den Dateinamen sowie den srrDB-Wert und deinen lokalen Wert in derselben Zeile. [Alle Prüfergebnisse und ihre Bedeutung](../README.md#srrdb-prüfung-vor-dem-upload)

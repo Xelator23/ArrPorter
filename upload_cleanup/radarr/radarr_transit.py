@@ -13,7 +13,7 @@ import urllib.parse
 import urllib.request
 
 GROUPS = {'snk', 'weebpinn', 'driftking'}
-SUBS = {'.srt', '.vtt', '.idx', '.sub', '.ass', '.ssa', '.sup'}
+SUBS = {'.srt', '.vtt', '.idx', '.sub', '.ass', '.ssa', '.sup', '.ifo'}
 DONE = {'cleaned', 'skipped_duplicate'}
 
 def require(ok, message):

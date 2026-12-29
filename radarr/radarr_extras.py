@@ -8,7 +8,7 @@ import tempfile
 
 # Only library metadata and subtitles belong in Transit. Samples, SFV/RAR and
 # other release extras are deliberately excluded.
-EXTS = {'.nfo', '.srt', '.vtt', '.idx', '.sub', '.ass', '.ssa', '.sup'}
+EXTS = {'.nfo', '.srt', '.vtt', '.idx', '.sub', '.ass', '.ssa', '.sup', '.ifo'}
 
 def require(ok, message):
     if not ok:

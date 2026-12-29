@@ -58,7 +58,7 @@ class LibraryTests(unittest.TestCase):
         (self.dest / 'older.nfo').write_bytes(b'other episode')
         (self.src / 'original.NFO').write_bytes(b'release')
         (self.src / 'Subs').mkdir()
-        for ext in ('srt', 'sub', 'IDX', 'vtt', 'ass', 'ssa', 'sup'):
+        for ext in ('srt', 'sub', 'IDX', 'vtt', 'ass', 'ssa', 'sup', 'IFO'):
             (self.src / 'Subs' / ('original.de.' + ext)).write_bytes(b'sub')
         for name in ('original.mkv', 'test.sfv', 'test.rar'):
             (self.src / name).write_bytes(b'excluded')
@@ -72,7 +72,8 @@ class LibraryTests(unittest.TestCase):
         self.assertEqual(self.video.read_bytes(), b'video')
         self.assertEqual((self.dest / 'original.NFO').read_bytes(), b'release')
         self.assertFalse((self.dest / 'original.NFO').samefile(self.src / 'original.NFO'))
-        self.assertEqual(len(list((self.dest / 'Subs').iterdir())), 7)
+        self.assertEqual(len(list((self.dest / 'Subs').iterdir())), 8)
+        self.assertEqual((self.dest / 'Subs/original.de.IFO').read_bytes(), b'sub')
         self.assertEqual({p.name for p in self.base.iterdir()}, {'_state', '_events', '_logs'})
         self.assertFalse(list((self.base / '_state').glob('*.json')))
 
@@ -93,10 +94,12 @@ class LibraryTests(unittest.TestCase):
         self.assertEqual((self.dest / 'Episode01' / 'original.srt').read_bytes(), b'episode')
 
     def test_single_file_does_not_import_other_downloads(self):
-        for name in ('one.mkv', 'one.de.srt', 'one.nfo', 'oneTwo.nfo', 'other.idx'):
+        for name in ('one.mkv', 'one.de.srt', 'one.nfo', 'one.ifo', 'one.de.sup',
+                     'oneTwo.nfo', 'other.idx', 'other.ifo', 'two.sup'):
             (self.src / name).write_bytes(b'data')
         self.invoke(sonarr_sourcepath=str(self.src / 'one.mkv'))
-        self.assertEqual({p.name for p in self.dest.iterdir()}, {self.video.name, 'one.de.srt', 'one.nfo'})
+        self.assertEqual({p.name for p in self.dest.iterdir()},
+                         {self.video.name, 'one.de.srt', 'one.nfo', 'one.ifo', 'one.de.sup'})
 
     def test_emptied_source_keeps_early_capture(self):
         extra = self.src / 'pack.nfo'

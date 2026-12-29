@@ -13,7 +13,7 @@ import urllib.parse
 import urllib.request
 
 GROUPS = {'snk', 'weebpinn', 'driftking'}
-SUBS = {'.srt', '.vtt', '.idx', '.sub', '.ass', '.ssa', '.sup'}
+SUBS = {'.srt', '.vtt', '.idx', '.sub', '.ass', '.ssa', '.sup', '.ifo'}
 DONE = {'cleaned', 'skipped_duplicate'}
 
 def require(ok, message):
@@ -93,6 +93,22 @@ def collapse(rel, folder):
     while len(parts) > 1 and parts[0] == folder:
         parts.pop(0)
     return '/'.join(parts)
+
+def check_nfo_candidates(manifest, folder, targets):
+    """Radarr may have selected just one of several local NFOs before the srrDB check."""
+    parents = {safe_rel(name).parent for name in targets if name.lower().endswith('.nfo')}
+    if not parents:
+        return
+    seen = set()
+    for entry in manifest['files']:
+        path = Path(entry['path'])
+        if path.suffix.lower() != '.nfo':
+            continue
+        rel = collapse(path.relative_to(manifest['destination']).as_posix(), folder)
+        parent = PurePosixPath(rel).parent
+        if parent in parents:
+            require(parent not in seen, f'srrDB: Mehrdeutige NFO-Zuordnung unter {parent}.')
+            seen.add(parent)
 
 def plan(base, movie, video, name, folder, release, job, manifest, nfo='', extras_root=None):
     safe_rel(name); safe_rel(folder)
@@ -546,6 +562,7 @@ def main():
         files = {corrections.get(item['relative'], item['relative']): item['source'] for item in s['files']}
         report, replacements, found = check_release(s['release'], s['transitFolder'], files,
                                                     direct_candidate=s['transitKind'] == 'file', mkv_plan=corrections)
+        check_nfo_candidates(manifest, s['transitFolder'], set(corrections.values()) | replacements.keys())
         print(report, file=sys.stderr)
         for item in s['files']:
             item['relative'] = corrections.get(item['relative'], item['relative'])

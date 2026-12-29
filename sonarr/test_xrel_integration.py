@@ -95,6 +95,77 @@ class XrelPipelineTests(unittest.TestCase):
         self.assertEqual(state['transitName'], self.original_name)
         self.assertIn('Vorrang vor xREL', s.LOG_PATH.read_text(encoding='utf-8'))
 
+    def test_srrdb_crc_names_reach_plan_and_links_without_renaming_sources(self):
+        release = self.plan['release']
+        self.plan['transitFolder'] = release
+        root = Path(self.plan['root'])
+        (root / 'Subs').mkdir(parents=True)
+        extras = {'episode.nfo': ('grp-101.nfo', b'release notes'),
+                  'episode.de.srt': ('grp-101.srt', b'German subtitles'),
+                  'Subs/episode.ifo': ('Subs/grp-101.ifo', b'DVD information'),
+                  'Subs/episode.sup': ('Subs/grp-101.sup', b'PGS subtitles')}
+        details = {'name': release, 'files': [], 'archived-files': [
+            {'name': 'grp-101.mkv', 'crc': f'{zlib.crc32(self.video.read_bytes()):08X}'}]}
+        for original, (target, data) in extras.items():
+            (root / original).write_bytes(data)
+            details['files'].append({'name': target, 'crc': f'{zlib.crc32(data):08X}'})
+        dest = self.base / release
+        with patch.object(xrel_check, 'fetch', return_value=b'{"dirname":"Series.S01E01-WeebPinn"}'), \
+             patch.object(srrdb_check, 'fetch', return_value=json.dumps(details).encode()) as lookup, \
+             patch.object(s, 'http_json', return_value={'status': 'queued'}) as post:
+            s.run(self.config, self.event, self.args)
+        lookup.assert_called_once()
+        post.assert_called_once()
+        self.assertEqual(post.call_args.args[1]['Path'], str(dest))
+        planned = json.loads(next((self.base / '_events').glob('*/plan.json')).read_text())
+        self.assertEqual((planned['transitKind'], planned['transitName']), ('directory', release))
+        self.assertEqual(planned['videos'], [dict(imported=str(self.video), relative='grp-101.mkv')])
+        expected = {'grp-101.mkv'} | {target for target, _ in extras.values()}
+        self.assertEqual({p.relative_to(dest).as_posix() for p in dest.rglob('*') if p.is_file()}, expected)
+        self.assertTrue((dest / 'grp-101.mkv').samefile(self.video))
+        self.assertEqual(self.video.read_bytes(), b'original video bytes')
+        self.assertEqual(list(self.library.iterdir()), [self.video])
+        by_source = {item['original']: item for item in planned['extras']}
+        self.assertEqual({p.relative_to(root).as_posix() for p in root.rglob('*') if p.is_file()}, set(extras))
+        for original, (target, data) in extras.items():
+            item = by_source[str(root / original)]
+            self.assertEqual(item['relative'], target)
+            self.assertTrue((dest / target).samefile(item['snapshot']))
+            self.assertEqual((dest / target).read_bytes(), data)
+            self.assertEqual((root / original).read_bytes(), data)
+
+    def test_loose_episode_ignores_other_cached_ifo_and_sup(self):
+        root = Path(self.plan['root'])
+        (root / 'Other').mkdir(parents=True)
+        for name in ('episode.IFO', 'episode.de.sup', 'other.ifo', 'Other/episode.sup'):
+            (root / name).write_bytes(b'data')
+        spool = self.base / 'saved'
+        spool.mkdir(parents=True)
+        s.capture_extras(root, spool)
+        extras = s.extras_for(self.plan, spool, '', single_video=root / 'episode.mkv')
+        self.assertEqual({item['relative'] for item in extras}, {'episode.IFO', 'episode.de.sup'})
+
+    def test_srrdb_crc_in_different_directory_stops_before_plan_and_post(self):
+        release = self.plan['release']
+        self.plan['transitFolder'] = release
+        root = Path(self.plan['root'])
+        root.mkdir()
+        subtitle = root / 'episode.srt'
+        subtitle.write_bytes(b'subtitles')
+        details = {'name': release, 'files': [
+            {'name': 'Subs/grp-101.srt', 'crc': f'{zlib.crc32(subtitle.read_bytes()):08X}'}],
+            'archived-files': [{'name': self.original_name, 'crc': f'{zlib.crc32(self.video.read_bytes()):08X}'}]}
+        self.config['XREL_CHECK'] = 'false'
+        with patch.object(srrdb_check, 'fetch', return_value=json.dumps(details).encode()), \
+             patch.object(s, 'http_json') as post:
+            with self.assertRaisesRegex(ValueError, 'srrDB:'):
+                s.run(self.config, self.event, self.args)
+            post.assert_not_called()
+        self.assertFalse((self.base / release).exists())
+        self.assertFalse(list((self.base / '_events').glob('*/plan.json')))
+        self.assertFalse(list((self.base / '_state').glob('*.json')))
+        self.assertEqual(subtitle.read_bytes(), b'subtitles')
+
     def test_403_switch_logged_before_srrdb_dry_run(self):
         denied = HTTPError('https://api.xrel.to/', 403, 'Forbidden', {}, io.BytesIO())
         self.args.dry_run = True
