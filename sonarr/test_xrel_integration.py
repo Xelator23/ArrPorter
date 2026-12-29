@@ -7,10 +7,12 @@ from argparse import Namespace
 from pathlib import Path
 import tempfile
 import unittest
+import zlib
 from unittest.mock import patch
 from urllib.error import HTTPError
 
 import sonarr_uppollo as s
+import srrdb_check
 import uppollo_connection_test
 import xrel_check
 
@@ -75,6 +77,23 @@ class XrelPipelineTests(unittest.TestCase):
         state = json.loads(next((self.base / '_state').glob('*.json')).read_text())
         self.assertEqual(state['path'], str(self.base / self.corrected_name))
         self.assertEqual(state['transitName'], self.corrected_name)
+
+    def test_srrdb_lowercase_mkv_wins_for_direct_file(self):
+        details = {'name': self.plan['release'], 'files': [], 'archived-files': [
+            {'name': self.original_name, 'crc': f'{zlib.crc32(self.video.read_bytes()):08X}'}]}
+        with patch.object(xrel_check, 'fetch', return_value=b'{"dirname":"Series.S01E01-WeebPinn"}'), \
+             patch.object(srrdb_check, 'fetch', return_value=json.dumps(details).encode()) as lookup, \
+             patch.object(s, 'http_json', return_value={'status': 'queued'}) as post:
+            s.run(self.config, self.event, self.args)
+        lookup.assert_called_once()
+        dest = self.base / self.original_name
+        self.assertTrue(dest.samefile(self.video))
+        self.assertEqual(post.call_args.args[1]['Path'], str(dest))
+        planned = json.loads(next((self.base / '_events').glob('*/plan.json')).read_text())
+        self.assertEqual(planned['videos'][0]['relative'], self.original_name)
+        state = json.loads(next((self.base / '_state').glob('*.json')).read_text())
+        self.assertEqual(state['transitName'], self.original_name)
+        self.assertIn('Vorrang vor xREL', s.LOG_PATH.read_text(encoding='utf-8'))
 
     def test_403_switch_logged_before_srrdb_dry_run(self):
         denied = HTTPError('https://api.xrel.to/', 403, 'Forbidden', {}, io.BytesIO())

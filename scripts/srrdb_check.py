@@ -193,22 +193,49 @@ def reference(release, read):
     return expected
 
 
-def check(release, folder, files, read=None, *, direct_candidate=False):
-    """files maps final transit-relative names to local files; folder is None for direct MKVs."""
-    report, replacements, _ = check_release(release, folder, files, read, direct_candidate=direct_candidate)
+def check(release, folder, files, read=None, *, direct_candidate=False, mkv_plan=None):
+    """Same validation as check_release for callers that don't need the lookup status."""
+    report, replacements, _ = check_release(release, folder, files, read, direct_candidate=direct_candidate,
+                                            mkv_plan=mkv_plan)
     return report, replacements
 
 
-def check_release(release, folder, files, read=None, *, direct_candidate=False):
-    """Return report, NFO replacements and whether srrDB has a verified entry."""
+def _resolve_mkv_case(actual, expected, mkv_plan, direct):
+    """Only override xREL proposals, never infer paths or rename extras."""
+    overrides = {}
+    for original, proposed in mkv_plan.items():
+        old, new = relative(original), relative(proposed)
+        if (old.parent != new.parent or new.suffix.lower() != '.mkv'
+                or old.name.lower() != new.name.lower()):
+            raise ValueError(f'srrDB: Ungültiger MKV-Namensvorschlag: {proposed}.')
+        path = PurePosixPath(new.name) if direct else new
+        if path not in actual:
+            raise ValueError(f'srrDB: MKV fehlt im Plan: {proposed}.')
+        matches = [p for p in expected if p.parent == path.parent and p.name.lower() == path.name.lower()]
+        if len(matches) > 1:
+            raise ValueError(f'srrDB: Mehrdeutige MKV-Schreibweise: {path}.')
+        if not matches or matches[0] == path:
+            continue
+        target = matches[0]
+        if target in actual or any(target in p.parents or p in target.parents for p in actual):
+            raise ValueError(f'srrDB: Namenskollision bei MKV-Korrektur: {target}.')
+        actual[target] = actual.pop(path)
+        overrides[original] = str(new.with_name(target.name))
+    return overrides
+
+
+def check_release(release, folder, files, read=None, *, direct_candidate=False, mkv_plan=None):
+    """Validate projected paths and CRCs, then finalize the original → transit MKV plan in place."""
     read = read or fetch
     expected = reference(release, read)
     if expected is None:
         return f'srrDB: Kein Eintrag für {release}. Übergabe mit lokalen Prüfungen.', {}, False
     actual = {relative(name): Path(source) for name, source in files.items()}
-    if direct_candidate and not any(path.suffix.lower() == '.nfo' for path in expected):
+    direct = direct_candidate and not any(path.suffix.lower() == '.nfo' for path in expected)
+    if direct:
         folder = None
         actual = {PurePosixPath(path.name): source for path, source in actual.items()}
+    overrides = _resolve_mkv_case(actual, expected, mkv_plan or {}, direct)
     problems = []
     requested_nfos = {}
     if folder is not None and folder != release:
@@ -237,7 +264,8 @@ def check_release(release, folder, files, read=None, *, direct_candidate=False):
     if problems:
         raise ValueError('srrDB: ' + '; '.join(problems) + '. Keine Übergabe an upPollo.')
     replacements = {}
-    messages = []
+    messages = [f'srrDB: MKV-Schreibweise hat Vorrang vor xREL: "{mkv_plan[old]}" -> "{name}".'
+                for old, name in overrides.items()]
     for path, local_crc in requested_nfos.items():
         url = f'https://www.srrdb.com/download/file/{quote(release, safe="")}/{quote(path.as_posix())}'
         try:
@@ -251,5 +279,7 @@ def check_release(release, folder, files, read=None, *, direct_candidate=False):
         replacements[path.as_posix()] = data
         local = 'lokal fehlend' if local_crc is None else f'lokal {local_crc:08X}'
         messages.append(f'srrDB: Original-NFO geladen und geprüft: {path} ({local}, Original {crc:08X}).')
+    if overrides:
+        mkv_plan.update(overrides)
     messages.append(f'srrDB OK: {release}, {len(expected)} Dateinamen, Pfade und CRC32-Prüfsummen stimmen überein.')
     return '\n'.join(messages), replacements, True

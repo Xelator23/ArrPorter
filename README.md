@@ -16,7 +16,7 @@
 
 ## MKV-Schreibweise mit xREL abgleichen
 
-Radarr und Sonarr fragen vor srrDB nach einem passenden Scene- oder P2P-Eintrag bei xREL. Entspricht der MKV-Dateiname ohne Endung dem dortigen Release-Namen bis auf Groß-/Kleinschreibung, übernimmt der geplante Transitname dessen Schreibweise. Bibliotheksdatei, Release-Ordner und Extras werden dadurch nicht umbenannt. Kurze Scene-Dateinamen und Episodennamen eines Packs werden nicht aus einem abweichenden Release-Namen abgeleitet.
+Radarr und Sonarr fragen vor srrDB nach einem passenden Scene- oder P2P-Eintrag bei xREL. Stimmt der MKV-Dateiname ohne Endung bis auf die Groß- und Kleinschreibung mit dem Release-Namen überein, schlägt xREL dessen Schreibweise für den Transit vor. **Bei einem Konflikt hat die eindeutige Schreibweise der MKV in der srrDB-Dateiliste Vorrang.** So kann der Ordner `Film.2020-GROUP` die Datei `film.2020-group.mkv` enthalten. Ohne srrDB-Eintrag gilt der xREL-Vorschlag. Die Bibliotheksdatei behält ihren Namen.
 
 Bei HTTP 403 auf `api.xrel.to` wiederholt ArrPorter die Anfrage automatisch über die [offizielle alternative API](https://www.xrel.to/wiki/1681/API.html?lang=en_US) unter `api-alternate.xrel.top`. Scheitert auch diese Abfrage, stoppt die Übergabe.
 

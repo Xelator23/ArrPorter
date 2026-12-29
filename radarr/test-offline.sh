@@ -35,6 +35,9 @@ class Fixture:
             result = {'name': os.environ['radarr_moviefile_scenename'], 'files': [],
                       'archived-files': [{'name': os.environ['MOCK_XREL_VIDEO'],
                                           'crc': '%08X' % zlib.crc32(b'video fixture\n')}]}
+            if os.getenv('MOCK_XREL_NFO'):
+                result['files'].append({'name': os.environ['MOCK_XREL_NFO'],
+                                        'crc': '%08X' % zlib.crc32(b'matching NFO\n')})
             return io.BytesIO(json.dumps(result).encode())
         if os.getenv('MOCK_SRRDB_NFO'):
             release = os.environ['radarr_moviefile_scenename']
@@ -183,6 +186,32 @@ echo 'PASS: mismatched CRC32 stops before staging or POST'
   grep -Fq 'xREL: Release-Name weicht ab:' "$ROOT/transit-xrel-mismatch/_logs/"*.log
   [[ ! -e "$MOCK_CALLS" && ! -e "$ROOT/transit-xrel-mismatch/$MOCK_XREL_VIDEO" ]]
   echo 'PASS: different xREL release stops before staging or POST'
+  (
+    # The release directory uses mixed case, but the original MKV is lowercase.
+    export radarr_moviefile_scenename='Example.Movie.2020.German.DL.1080p.WEB.x264-Group'
+    export MOCK_XREL_CANONICAL="$radarr_moviefile_scenename"
+    export MOCK_XREL_VIDEO="${radarr_moviefile_scenename,,}.mkv"
+    export radarr_moviefile_sourcefolder="$ROOT/download/$radarr_moviefile_scenename"
+    export radarr_moviefile_sourcepath="$radarr_moviefile_sourcefolder/$MOCK_XREL_VIDEO"
+    mkdir -p "$radarr_moviefile_sourcefolder"
+    printf 'matching NFO\n' > "$radarr_moviefile_sourcefolder/scene.nfo"
+    export MOCK_XREL_NFO='scene.nfo'
+    setup_case srrdb-mkv-case
+    printf 'XREL_CHECK=true\n' >> "$UPPOLLO_CONFIG"
+    MOCK_XREL_REQUESTS="$ROOT/$CASE.requests" bash "$HERE/radarr-import-chain.sh"
+    dest="$ROOT/transit-$CASE/$radarr_moviefile_scenename"
+    grep -Fq 'HTTP 403' "$ROOT/transit-$CASE/_logs/"*.log
+    grep -Fq 'Vorrang vor xREL' "$ROOT/transit-$CASE/_logs/"*.log
+    grep -Fq 'srrDB OK:' "$ROOT/transit-$CASE/_logs/"*.log
+    [[ "$dest/$MOCK_XREL_VIDEO" -ef "$radarr_moviefile_path" && ! -e "$dest/$MOCK_XREL_CANONICAL.mkv" ]]
+    cmp "$dest/scene.nfo" "$radarr_moviefile_sourcefolder/scene.nfo"
+    jq -e --arg path "$dest" '.Path == $path' "$MOCK_CAPTURE" >/dev/null
+    jq -e --arg path "$dest" --arg name "$MOCK_XREL_VIDEO" \
+      '.path == $path and .transitVideoName == $name and .files[0].relative == $name' "$ROOT/transit-$CASE/_state/"*.json >/dev/null
+    [[ $(wc -l < "$MOCK_CALLS") == 1 ]]
+    rm -f -- "$MOCK_CALLS" "$MOCK_CAPTURE"
+    echo 'PASS: srrDB overrides xREL only for the MKV, preserving the release directory and NFO'
+  )
   setup_case xrel-direct
   printf 'XREL_CHECK=true\n' >> "$UPPOLLO_CONFIG"
   run

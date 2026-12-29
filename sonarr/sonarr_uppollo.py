@@ -658,11 +658,13 @@ def run(config, event, args):
         report, corrections = check_xrel(plan['release'], [item['relative'] for item in plan['videos'] + extras],
                                          enabled=config.get('XREL_CHECK', 'true'), log=log)
         log(report)
+        files = {corrections.get(item['relative'], item['relative']): item.get('imported') or item['snapshot']
+                 for item in plan['videos'] + extras}
+        report, replacements = check_srrdb(plan['release'], plan['transitFolder'], files,
+                                           direct_candidate=direct_mkv(plan, extras), mkv_plan=corrections)
+        log(report)
         for video in plan['videos']:
             video['relative'] = corrections.get(video['relative'], video['relative'])
-        files = {item['relative']: item.get('imported') or item['snapshot'] for item in plan['videos'] + extras}
-        report, replacements = check_srrdb(plan['release'], plan['transitFolder'], files, direct_candidate=direct_mkv(plan, extras))
-        log(report)
         by_name = {item['relative']: item for item in extras}
         for rel, data in replacements.items():
             if rel not in by_name:

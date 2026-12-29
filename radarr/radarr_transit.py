@@ -543,13 +543,13 @@ def main():
         report, corrections = check_xrel(s['release'], [item['relative'] for item in s['files']],
                                          enabled=e.get('XREL_CHECK', 'true'))
         print(report, file=sys.stderr)
+        files = {corrections.get(item['relative'], item['relative']): item['source'] for item in s['files']}
+        report, replacements, found = check_release(s['release'], s['transitFolder'], files,
+                                                    direct_candidate=s['transitKind'] == 'file', mkv_plan=corrections)
+        print(report, file=sys.stderr)
         for item in s['files']:
             item['relative'] = corrections.get(item['relative'], item['relative'])
         s['transitVideoName'] = corrections.get(s['transitVideoName'], s['transitVideoName'])
-        files = {item['relative']: item['source'] for item in s['files']}
-        report, replacements, found = check_release(s['release'], s['transitFolder'], files,
-                                                    direct_candidate=s['transitKind'] == 'file')
-        print(report, file=sys.stderr)
         group = e.get('RT_REQUIRED_NFO_GROUP')
         if group and not any(usable_nfo(data) for data in replacements.values()):
             print(json.dumps({'skip': f'Keine brauchbare NFO für {group}'}))

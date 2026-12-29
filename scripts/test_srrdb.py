@@ -81,6 +81,45 @@ class CheckTests(unittest.TestCase):
     def test_all_present(self):
         self.assertIn('4 Dateinamen', self.run_check())
 
+    def test_srrdb_case_wins_after_crc_and_leaves_extras_alone(self):
+        self.files['Movie.mkv'] = self.files.pop('movie.mkv')
+        plan = {'movie.mkv': 'Movie.mkv'}
+        report, replacements = check('Movie-G', 'Movie-G', self.files, self.read, mkv_plan=plan)
+        self.assertIn('Vorrang vor xREL', report)
+        self.assertEqual(plan, {'movie.mkv': 'movie.mkv'})
+        self.assertEqual(replacements, {})
+        self.details['files'][0]['name'] = 'Movie.nfo'
+        with self.assertRaisesRegex(ValueError, 'unerwarteter Name/Pfad: movie.nfo'):
+            check('Movie-G', 'Movie-G', self.files, self.read, mkv_plan={'movie.mkv': 'Movie.mkv'})
+
+    def test_bad_crc_or_missing_crc_never_commits_case_change(self):
+        self.files['Movie.mkv'] = self.files.pop('movie.mkv')
+        for crc in ('00000000', None):
+            with self.subTest(crc=crc):
+                plan = {'movie.mkv': 'Movie.mkv'}
+                self.details['archived-files'][0]['crc'] = crc
+                with self.assertRaisesRegex(ValueError, 'CRC32'):
+                    check('Movie-G', 'Movie-G', self.files, self.read, mkv_plan=plan)
+                self.assertEqual(plan, {'movie.mkv': 'Movie.mkv'})
+
+    def test_case_resolution_rejects_ambiguous_names_and_path_changes(self):
+        self.files['Movie.mkv'] = self.files.pop('movie.mkv')
+        plan = {'movie.mkv': 'Movie.mkv'}
+        self.details['archived-files'].append({'name': 'MOVIE.mkv', 'crc': '352441C2'})
+        with self.assertRaisesRegex(ValueError, 'Mehrdeutige'):
+            check('Movie-G', 'Movie-G', self.files, self.read, mkv_plan=plan)
+        self.details['archived-files'].pop()
+        for other in ('movie.2.mkv', 'Subs/movie.mkv', 'movie.mp4'):
+            with self.subTest(other=other), self.assertRaises(ValueError):
+                self.details['archived-files'][0]['name'] = other
+                check('Movie-G', 'Movie-G', self.files, self.read, mkv_plan=plan)
+        self.assertEqual(plan, {'movie.mkv': 'Movie.mkv'})
+
+    def test_no_xrel_proposal_retains_exact_name_check(self):
+        self.files['Movie.mkv'] = self.files.pop('movie.mkv')
+        with self.assertRaisesRegex(ValueError, 'fehlt: movie.mkv'):
+            self.run_check()
+
     def test_missing_and_wrong_case(self):
         self.files['Subs/MOVIE.idx'] = self.files.pop('Subs/movie.idx')
         del self.files['Subs/movie.sub']
