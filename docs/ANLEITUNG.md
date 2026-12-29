@@ -6,7 +6,9 @@ Die folgenden Mounts und Containerbefehle zeigen die Einrichtung auf **Unraid mi
 
 ## 1. Voraussetzungen und Pfade
 
-Benötigt werden ein bereits funktionierender Radarr- bzw. Sonarr-Import, ein upPollo-Server mit aktivierter API und für den Cleanup qBittorrent mit Web-API. Radarr/Sonarr brauchen Lesezugriff auf den ursprünglichen Download und die importierte Datei. upPollo und qBittorrent müssen Transit und endgültiges Seeding-Ziel unter den erwarteten Pfaden sehen. Für den integrierten Cleanup braucht der jeweilige Dienst zusätzlich Zugriff auf die datierten upPollo-Logs und das Seeding-Ziel. Die Skripte verwenden Bash, Python 3, curl, jq, awk, flock und GNU coreutils unter Linux.
+Für die Übergabe brauchst du einen funktionierenden Radarr- oder Sonarr-Import und einen upPollo-Server mit aktivierter API. Der Cleanup benötigt zusätzlich qBittorrent mit Web-API. Der jeweilige Dienst braucht Lesezugriff auf den ursprünglichen Download und die importierte Datei. upPollo und qBittorrent müssen Transit und endgültiges Seeding-Ziel unter den erwarteten Pfaden sehen. Für den integrierten Cleanup braucht der Dienst zusätzlich Zugriff auf die datierten upPollo-Logs und das Seeding-Ziel.
+
+Wenn Sonarr ausschließlich lokale NFOs und Untertitel kopieren soll, folge der [Anleitung für den Extras-Modus](SONARR.md#nur-extras-in-die-bibliothek-kopieren). Dafür sind keine upPollo-Zugangsdaten erforderlich.
 
 Beispiel für Docker-Pfadzuordnungen. Container-Namen und Hostordner sind Beispiele; die Containerpfade in der mittleren Spalte werden von den Befehlen unten verwendet.
 
@@ -38,7 +40,9 @@ find radarr sonarr upload_cleanup -type f -name '*.sh' -exec chmod 755 {} +
 
 Beide Dienstbenutzer müssen die gemeinsame `arrporter.conf` lesen können. Bei gleicher UID genügt `0600` mit diesem Benutzer als Eigentümer. Bei verschiedenen UIDs verwende eine gemeinsame Gruppe und `0640`. Gib jeder App Leserechte auf ihre eigene Filterdatei. Beide Dienste erhalten Lesezugriff auf die API-Schlüssel in der gemeinsamen Datei. Prüfe die Rechte mit **Test** in beiden Oberflächen.
 
-In beiden Arr-Containern benötigt: Bash, Python 3.10 oder neuer, curl, jq, flock (util-linux), GNU coreutils, find, grep und awk. Auf dem Unraid-Host: Docker-CLI, Bash, jq, awk, flock und GNU date. Auf Debian-basierten Containern lassen sich fehlende Pakete über die Paketverwaltung installieren; für Container-Neuerstellungen ins eigene Image oder dessen dokumentierten Init-Hook übernehmen.
+Für den vollen Funktionsumfang installiere in der Umgebung der Arr-Dienste Bash, **Python 3.11 oder neuer**, curl, jq, flock (util-linux), GNU coreutils, find, grep und awk. Die Radarr-Dateiprüfung verwendet [`hashlib.file_digest`](https://docs.python.org/3/library/hashlib.html#hashlib.file_digest). Bei Containern gehören zusätzliche Pakete ins Image oder dessen dokumentierten Init-Hook, damit sie nach einem Update verfügbar bleiben.
+
+Für den optionalen Unraid-Host-Cleanup werden auf dem Host Docker-CLI, Bash, jq, awk, flock und GNU date benötigt.
 
 ## 3. Private Konfiguration
 
@@ -56,7 +60,7 @@ Bearbeite **nur die lokalen Kopien** `arrporter.conf` im Projektstamm und die zw
 | `BLACKHOLE_BASE` (Sonarr) | Oberordner für abgeschlossene Blackhole-Downloads, aus Sicht von Sonarr. Bei diesem Client ist die ursprüngliche Downloadseite nicht verfügbar. |
 | `RADARR_DRY_RUN` / `SONARR_DRY_RUN` | Zum Start `true`. Erst nach Prüfung auf `false` stellen. |
 | `SONARR_EXTRAS_ONLY` | Standard `false`. Mit `true` übernimmt Sonarr ausschließlich [lokale NFOs und Untertitel](SONARR.md#nur-extras-in-die-bibliothek-kopieren). Der Test bleibt lokal. `SONARR_DRY_RUN=true` zeigt nur die geplanten Kopien. |
-| `XREL_CHECK` | `true` (Standard, auch ohne Eintrag): Schreibweise passender MKV-Namen anhand von xREL korrigieren. `false`: Abgleich für beide Dienste abschalten. Kein API-Key nötig. |
+| `XREL_CHECK` | Standard ist `true`. xREL schlägt die Schreibweise passender MKV-Namen vor. Ein eindeutiger, geprüfter Dateiname in der srrDB-Liste hat Vorrang. `false` deaktiviert nur die xREL-Abfrage für beide Dienste. |
 
 Beispiel-Filter: `EXCLUDED_GROUPS=('FuN' 'FUN-Low')` sperrt **beide** Endungen unabhängig von der Schreibweise. Kein führender Bindestrich; `FuN` allein sperrt `-FUN-Low` nicht. Persönliche Gruppen, die der Encoder separat übergibt, hier ergänzen. Weitere Optionen: gesperrte Quellen (`EXCLUDED_INDEXERS`), NFO-Pflicht je Gruppe, erlaubte Auflösungen und gesperrte Tags. Mindestens eine ausdrücklich erlaubte Auflösung muss erkannt werden. Eigene Filter vor dem Livebetrieb prüfen.
 
@@ -81,7 +85,18 @@ docker exec -e sonarr_eventtype=Test Sonarr bash /scripts/arrporter/sonarr/sonar
 1. Mit aktiviertem Probelauf ein Release importieren. Unter `TRANSIT_BASE/_logs/` nach `DRY RUN OK`, `SKIP` oder einer Fehlerursache sehen. ArrPorter prüft die Radarr-Extras im temporären Verzeichnis. Erst im Livebetrieb gleicht der Hook den NFO-Bestand im Filmordner ab. Ein Fehler beim srrDB-Abgleich lässt die Bibliotheks-NFOs erhalten. Findet die Chain im Download keine NFO, bewahrt sie eine vorhandene NFO mit dem Namen der aktuellen Videodatei im Filmordner. Sonarr speichert Event- und Extras-Kopien auch im Probelauf.
 2. Release-Name, Anzahl, Extras und Ziel prüfen. In Sonarr ist erst die Sammelmeldung für ein Staffelpack maßgeblich. Kein aktuelles Extra aus einem alten Bibliotheksrelease hinzumischen.
 3. Für den gewünschten Dienst `RADARR_DRY_RUN=false` oder `SONARR_DRY_RUN=false` in der gemeinsamen Datei setzen. Bei einem neuen Import bedeutet `HTTP 2xx` (Radarr) bzw. `QUEUED` (Sonarr) nur die Annahme der Anfrage. Den tatsächlichen Erfolg in upPollo und qBittorrent prüfen.
-4. Eine MKV ohne Extras darf bei Radarr für snk, WeebPinn und DRiFTKiNG direkt übergeben werden; bei Sonarr zusätzlich für ToonsHub und Pudding-sama. Andere Releases bekommen einen Release-Ordner. Die Namensregel ersetzt keine Gruppenfreigabe.
+
+### Wann entsteht ein Release-Ordner?
+
+Im Regelfall legt ArrPorter einen Ordner an. Für die direkte Übergabe einer einzelnen Videodatei **ohne Extras** gelten folgende Ausnahmen.
+
+| Dienst | Direkte Übergabe |
+|---|---|
+| Radarr und Sonarr | Genau eine MKV der Gruppe `snk`, `WeebPinn` oder `DRiFTKiNG` |
+| Sonarr | Zusätzlich genau eine MKV von `ToonsHub` oder `Pudding-sama` |
+| Radarr | Eine [lose MKV oder MP4 im gemeinsamen Downloadordner](RADARR.md#einzelne-filme-im-gemeinsamen-downloadordner), falls srrDB ausdrücklich `Kein Eintrag` meldet. Diese Ausnahme gilt unabhängig von der Gruppe. |
+
+Die Groß- und Kleinschreibung der Gruppe spielt dabei keine Rolle. Gruppenfilter und NFO-Pflicht gelten weiter. Sobald eine NFO oder Untertitel mit in den Transit kommen, entsteht ein Release-Ordner. Das gilt auch für eine nachgeladene NFO.
 
 ### xREL-Schreibweise der MKV
 
@@ -204,7 +219,27 @@ docker exec Sonarr bash /scripts/arrporter/sonarr/sonarr-uppollo.sh --replay "$E
 
 ## 7. Updates und bestehende Installationen
 
-**Installation mit `uppollo/common`.** Führe im neuen ArrPorter-Checkout auf dem Host folgenden Befehl für die bisherige gemeinsame Datei aus:
+### Normales Update mit vorhandener `arrporter.conf`
+
+Sichere deine privaten Konfigurationsdateien. Führe im Git-Projektordner `git pull --ff-only` aus. Für den Installationspfad aus dieser Anleitung genügt auf dem Unraid-Host der folgende Befehl.
+
+```bash
+git -C /mnt/user/appdata/scripts/arrporter pull --ff-only
+```
+
+Behalte `arrporter.conf`, die beiden `filters.conf` und die bestehenden Transitpfade. Die Migration entfällt. Vergleiche bei Bedarf die [letzten Änderungen](../CHANGELOG.md) und die [Vorlage](../arrporter.conf.example) mit deinen Einstellungen. Kopiere die Vorlage dabei nicht über deine private Konfiguration.
+
+Mit `bash scripts/test.sh` kannst du im Projektordner unter Linux die Offline-Tests ohne Zugangsdaten ausführen. **Test** in Radarr und Sonarr prüft im Upload-Modus die upPollo-Verbindung. Für einen Test der xREL- und srrDB-Abfragen brauchst du einen [echten Import im Probelauf](#4-arr-verbindungen-und-erster-import).
+
+Ein Update wiederholt abgebrochene Importe nicht automatisch. Bei bereits angenommenen Aufträgen prüfe zuerst den [Cleanup](#5-cleanup-integriert-aktivieren). Lass Transit und `_state` für diese Prüfung bestehen.
+
+### Einmalige Migration von `uppollo.conf`
+
+Sichere die bisherigen Einstellungen und wechsle in den aktuellen ArrPorter-Projektordner. **Lege vor der Migration keine `arrporter.conf` aus der Vorlage an.** Das Skript bricht ab, sobald die Zieldatei vorhanden ist. Verwende nur die Variante, die zu deiner bisherigen Installation passt.
+
+#### Gemeinsame Datei unter `uppollo/common`
+
+Liegt der alte Ordner `uppollo` neben `arrporter`, übernimm die bisherige gemeinsame Datei mit diesem Befehl.
 
 ```bash
 bash scripts/migrate-config.sh --common ../uppollo/common/uppollo.conf
@@ -212,15 +247,15 @@ bash scripts/migrate-config.sh --common ../uppollo/common/uppollo.conf
 
 Ein optionaler letzter Parameter setzt den bisherigen Sonarr-Blackhole-Ordner aus Containersicht, wenn das Feld in der Quelldatei fehlt. Die Migration verwendet die beiden dienstspezifischen Transitpfade und übernimmt den bisherigen Probelauf für beide Dienste. Bei vorhandenem `CLIENT_XELAVIE_BASE` schreibt sie die Kategorie und ihren bisherigen Zielpfad in die neuen Felder. Kopiere die aktive Filterdatei jedes Dienstes in `radarr/filters.conf` bzw. `sonarr/filters.conf`. Nutzt auch Sonarr den gemeinsamen Filter, dient dieselbe Quelle für beide Kopien. Übernimm die Host-Einstellungen des aktiven Cleanups nach `upload_cleanup/settings.conf`. Die Zuordnung von Eigentümern und Leserechten sowie den Test der Hooks beschreibt Abschnitt 2 bzw. 4.
 
-Bei einem vorhandenen Git-Checkout auf dem Unraid-Host zuerst private Konfigurationen sichern. Aktualisiere dann die Skripte und führe die Migration aus dem Projektordner aus. **Beim Umstieg keine leere `arrporter.conf` aus der Vorlage anlegen.**
+#### Getrennte Dateien für Radarr und Sonarr
+
+Liegen `radarr/uppollo.conf` und `sonarr/uppollo.conf` bereits im Projekt, erkennt das Skript beide Dateien automatisch.
 
 ```bash
-cd /mnt/user/appdata/scripts/arrporter
-git pull --ff-only
 bash scripts/migrate-config.sh
 ```
 
-Der Befehl erwartet die bisherigen Dateien `radarr/uppollo.conf` und `sonarr/uppollo.conf` im Projekt. Liegen sie noch an den früheren Unraid-Pfaden, verwende stattdessen:
+Liegen die beiden Dateien noch an den früheren Unraid-Pfaden, verwende stattdessen diese Befehle.
 
 ```bash
 bash scripts/migrate-config.sh /mnt/user/appdata/scripts/radarr/new/uppollo.conf /mnt/user/appdata/scripts/sonarr/uppollo.conf
@@ -229,6 +264,8 @@ cp -n /mnt/user/appdata/scripts/sonarr/filters.conf sonarr/filters.conf
 ```
 
 Beide Eingabedateien sind vertrauenswürdige Bash-Dateien. Die Migration legt `arrporter.conf` mit Modus `0600` neu an und übernimmt die vorhandenen Transitpfade und Probelauf-Schalter. Unterscheiden sich gemeinsame Werte, meldet sie den Feldnamen ohne seinen Inhalt. Entscheide lokal, welcher Wert für beide gelten soll, oder fülle die gemeinsame Vorlage von Hand aus. Prüfe individuell ergänzte Einstellungen separat, insbesondere früher gruppenspezifisch benannte Zielvariablen. Für solche Ziele heißen die aktuellen Felder `SPECIAL_GROUP` und `CLIENT_SPECIAL_BASE`. Ein bisher explizit konfigurierter Radarr-Filterpfad wird als `RADARR_FILTER_CONFIG` übernommen. Kontrolliere diesen Pfad aus Sicht des Dienstes. Bestehende Filterdateien im Zielverzeichnis behalten durch `cp -n` Vorrang.
+
+#### Nach der Migration
 
 Gib beiden Diensten Leserechte wie in Abschnitt 2. Stelle die **vorhandenen** Custom-Script-Verbindungen auf die neuen Skripte um und drücke jeweils **Test**. Ohne `arrporter.conf` funktionieren im Projektlayout weiter die bisherigen dienstlokalen Konfigurationen. Ein ausdrücklich gesetztes `UPPOLLO_CONFIG` wählt beim Import weiterhin eine dienstlokale Datei aus. Entferne diesen Override, wenn die gemeinsame Konfiguration gelten soll.
 

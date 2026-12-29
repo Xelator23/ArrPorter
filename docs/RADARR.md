@@ -23,18 +23,22 @@ radarr_eventtype=Test bash radarr/radarr-import-chain.sh
 
 Mit `RADARR_AUTO_CLEANUP=true` startet ArrPorter beim Liveimport den integrierten Cleanup. Er prüft standardmäßig alle zehn Minuten die bisherigen Aufträge. Dafür muss `UPPOLLO_LOG_DIR` aus Sicht von Radarr lesbar sein. [Automatischen Cleanup aktivieren](ANLEITUNG.md#5-cleanup-integriert-aktivieren)
 
+## Filmdatei oder Release-Ordner?
+
+Bei genau einer MKV ohne Extras übergibt Radarr die Datei für `snk`, `WeebPinn` und `DRiFTKiNG` direkt. Die Schreibweise der Gruppe spielt keine Rolle. Andere Releases erhalten einen Ordner, mit einer Ausnahme für lose Filme.
+
 ### Einzelne Filme im gemeinsamen Downloadordner
 
 Liegt etwa `Film.A.mkv` direkt in `complete/movies/`, prüft ArrPorter nur Dateien daneben. Eine `Film.A.nfo` passt, eine `Film.B.nfo` oder `Film.B/release.nfo` bleibt unberührt. Für Untertitel sind zusätzlich Sprach- und Spurkennzeichen wie `Film.A.de.forced.srt` möglich. Maßgeblich ist der ursprüngliche Videoname vor der Umbenennung durch Radarr.
 
-**Ohne Extras und ohne srrDB-Eintrag** landet die lose Datei direkt im Transit, zum Beispiel als `<Transit>/Film.A.mkv`. Das gilt unabhängig von der Release-Gruppe. Die NFO-Pflicht und alle anderen Filter gelten weiterhin. Bei einem Fehler der srrDB-Abfrage stoppt die Übergabe.
+**Ohne Extras und ohne srrDB-Eintrag** landet die lose MKV oder MP4 direkt im Transit, zum Beispiel als `<Transit>/Film.A.mkv`. Das gilt unabhängig von der Release-Gruppe. Die NFO-Pflicht und alle anderen Filter gelten weiterhin. Bei einem Fehler der srrDB-Abfrage stoppt die Übergabe.
 
 Mit passenden Untertiteln oder einer lokalen bzw. von srrDB nachgeladenen NFO entsteht ein Release-Ordner. Fehlt eine passende NFO, bleiben vorhandene NFOs im Filmordner erhalten und gelangen nicht in den Transit. Bei einem Blackhole-Import ohne Release-Titel verwendet ArrPorter für eine lose Datei den ursprünglichen Videonamen ohne Endung als Release-Namen.
 
 Unterordner durchsucht ArrPorter nur bei einem eigenen Release-Ordner. Dafür muss der Ordnername zum Originalvideo oder einem von Radarr gemeldeten Release-Titel passen. Für Blackhole-Downloads mit kurzen Videonamen kannst du in `arrporter.conf` zusätzlich `RADARR_BLACKHOLE_BASE` auf den gemeinsamen Film-Downloadordner aus Sicht von Radarr setzen. Dann gilt jeder direkte Unterordner dieses Pfads als eigener Release-Ordner. Nutze das nur, wenn dort jeder Unterordner genau einen Download enthält.
 
-### srrDB im Probelauf prüfen
+## srrDB im Probelauf prüfen
 
-Vor srrDB prüft ArrPorter mit `XREL_CHECK=true` (Standard) die MKV-Schreibweise anhand eines vorhandenen xREL-Eintrags. Nur ein bis auf Groß-/Kleinschreibung identischer Dateistamm wird für den Transit korrigiert. Der Probelauf zeigt die geplante Änderung im Joblog. [xREL-Abgleich und Grenzen](ANLEITUNG.md#xrel-schreibweise-der-mkv)
+Mit `XREL_CHECK=true` (Standard) siehst du im Joblog zuerst den Vorschlag von xREL. Steht dort `1 MKV-Namenskorrekturen geplant`, kann srrDB die Schreibweise noch ändern. Führt srrDB die MKV im selben Verzeichnis eindeutig kleingeschrieben und stimmt die CRC32, bleibt zum Beispiel `Film.2020-GROUP/film.2020-group.mkv` erhalten. Das Log meldet dann `MKV-Schreibweise hat Vorrang vor xREL`. [xREL-Abgleich und Grenzen](ANLEITUNG.md#xrel-schreibweise-der-mkv)
 
 Lass `RADARR_DRY_RUN=true` gesetzt und importiere einen Film. Der Verbindungstest prüft die upPollo-API. Erst der Filmimport liefert den Release-Namen für die srrDB-Abfrage. Bei einem bekannten Release bestätigt `srrDB OK` im Joblog, dass Videodatei und Extras unter den erwarteten Namen und Pfaden vorliegen und ihre CRC32 übereinstimmt. Bei `CRC32 weicht ab` findest du den Dateinamen sowie den srrDB-Wert und deinen lokalen Wert in derselben Zeile. [Alle Prüfergebnisse und ihre Bedeutung](../README.md#srrdb-prüfung-vor-dem-upload)

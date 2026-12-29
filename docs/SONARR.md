@@ -48,8 +48,12 @@ sonarr_eventtype=Test bash sonarr/sonarr-uppollo.sh
 
 Mit `SONARR_AUTO_CLEANUP=true` startet ArrPorter beim Liveimport den integrierten Cleanup. Er prüft standardmäßig alle zehn Minuten die bisherigen Aufträge. Dafür muss `UPPOLLO_LOG_DIR` aus Sicht von Sonarr lesbar sein. [Automatischen Cleanup aktivieren](ANLEITUNG.md#5-cleanup-integriert-aktivieren)
 
+### Einzeldatei oder Release-Ordner?
+
+Genau eine MKV ohne Extras geht für `snk`, `WeebPinn`, `DRiFTKiNG`, `ToonsHub` und `Pudding-sama` direkt in den Transit. Die Groß- und Kleinschreibung der Gruppe spielt keine Rolle. Bei anderen Gruppen, mehreren Videos oder Extras verwendet ArrPorter einen Release-Ordner. Die Ausnahme für lose Filme im gemeinsamen Downloadordner gilt nur für Radarr.
+
 ### srrDB im Probelauf prüfen
 
-Vor srrDB prüft ArrPorter mit `XREL_CHECK=true` (Standard) die MKV-Schreibweise anhand eines vorhandenen xREL-Eintrags. Nur ein bis auf Groß-/Kleinschreibung identischer Dateistamm wird für den Transit korrigiert. Aus einem Staffelpack-Eintrag werden keine neuen Namen für einzelne Folgen abgeleitet. [xREL-Abgleich und Grenzen](ANLEITUNG.md#xrel-schreibweise-der-mkv)
+Mit `XREL_CHECK=true` (Standard) schlägt ArrPorter für eine passende MKV die Schreibweise des xREL-Release-Namens vor. Bei einem Konflikt hat der eindeutige MKV-Name aus der srrDB-Dateiliste am selben relativen Pfad nach erfolgreichem CRC32-Abgleich Vorrang. Aus einem Staffelpack-Namen werden keine neuen Namen für einzelne Folgen abgeleitet. [xREL-Abgleich und Grenzen](ANLEITUNG.md#xrel-schreibweise-der-mkv)
 
 Lass `SONARR_DRY_RUN=true` gesetzt und importiere eine Folge oder ein Staffelpack. Die srrDB-Abfrage läuft bei **On Import Complete**. Für ein Pack prüft ArrPorter die geplanten Folgen und Extras gemeinsam anhand des Release-Eintrags. Führt srrDB etwa eine NFO für das gesamte Pack auf, wird genau diese an ihrem ursprünglichen Pfad erwartet. Im Joblog bestätigt `srrDB OK` die Namen, Pfade und CRC32-Prüfsummen. [Alle Prüfergebnisse und ihre Bedeutung](../README.md#srrdb-prüfung-vor-dem-upload)

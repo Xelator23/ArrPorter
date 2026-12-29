@@ -1,0 +1,33 @@
+# ArrPorter – Änderungsverlauf
+
+[Zur Projektübersicht](README.md) · [Bestehende Installation aktualisieren](docs/ANLEITUNG.md#7-updates-und-bestehende-installationen) · [Alle Commits](https://github.com/Xelator23/ArrPorter/commits/main/)
+
+## Dezember 2026
+
+### 29. Dezember – MKV-Schreibweise bei Radarr und Sonarr
+
+Wenn xREL eine andere Groß- und Kleinschreibung vorschlägt, hat der eindeutige Dateiname in der srrDB-Liste Vorrang. So kann im Ordner `Film.2020-GROUP` die Datei `film.2020-group.mkv` liegen. Pfad und CRC32 müssen stimmen. Ohne srrDB-Eintrag bleibt der xREL-Vorschlag bestehen. [Prüfregeln](docs/ANLEITUNG.md#xrel-schreibweise-der-mkv) · [Änderung](https://github.com/Xelator23/ArrPorter/commit/eb875863fc6a687cf8e031f8d6cdca158465cd81)
+
+### 28. Dezember – Lose Filme in Radarr
+
+Bei einem Film direkt im gemeinsamen Downloadordner prüft ArrPorter nur passende Begleitdateien daneben. Fremde NFOs und Untertitel aus anderen Release-Ordnern bleiben unberührt. Ohne passende Extras und bei ausdrücklich fehlendem srrDB-Eintrag geht die Videodatei unabhängig von der Gruppe direkt in den Transit. [Beispiele](docs/RADARR.md#einzelne-filme-im-gemeinsamen-downloadordner) · [Änderung](https://github.com/Xelator23/ArrPorter/commit/17677279d040c6733d9622d6adb60e10456f391c)
+
+### 26. Dezember – Alternative xREL-API
+
+Bei HTTP 403 auf `api.xrel.to` wiederholt ArrPorter die Abfrage über `api-alternate.xrel.top`. Schlägt auch dieser Abruf fehl, stoppt die Übergabe. [Änderung](https://github.com/Xelator23/ArrPorter/commit/d44feeb07b3ebe9df93f60656d9b048f6807d002)
+
+### 13. Dezember – Sonarr nur für Extras
+
+Mit `SONARR_EXTRAS_ONLY=true` kopiert Sonarr lokale NFOs und Untertitel in die Bibliothek, ohne eine externe API aufzurufen oder Videos zu übergeben. `SONARR_DRY_RUN=true` zeigt zuerst die geplanten Kopien. [Einrichtung](docs/SONARR.md#nur-extras-in-die-bibliothek-kopieren) · [Änderung](https://github.com/Xelator23/ArrPorter/commit/dc888da21b26e1d23e6ce06ca8b3e85be6981a3a)
+
+### 11. Dezember – xREL-Abgleich
+
+ArrPorter prüft die Schreibweise passender MKV-Namen für den Transit anhand von xREL. Das Video in der Bibliothek behält seinen Namen. `XREL_CHECK=false` schaltet diesen Abgleich für beide Dienste aus. [Änderung](https://github.com/Xelator23/ArrPorter/commit/5f737f0c594344f50ba45e24caf93098fa989520)
+
+### 9. Dezember – Strukturierte upPollo-Logs
+
+Der Cleanup ordnet die Meldungen von upPollo v1.22.0 anhand der `upload_id` zu. Er unterstützt weiterhin das bisherige Logformat und prüft bereits vorhandene Tageslogs erneut. [Cleanup einrichten](docs/ANLEITUNG.md#5-cleanup-integriert-aktivieren) · [Änderung](https://github.com/Xelator23/ArrPorter/commit/78dfba8413e4db3a344207febc7f4b5b2e961b28)
+
+### 4. Dezember – Screenshots im Hintergrund
+
+Kündigt upPollo nach dem Upload weitere Screenshots an, wartet der Cleanup auf die Bestätigung für die jeweilige Torrent-ID und den Tracker. [Änderung](https://github.com/Xelator23/ArrPorter/commit/894f2ce6175932f504bef361f30bde195024d0f4)
