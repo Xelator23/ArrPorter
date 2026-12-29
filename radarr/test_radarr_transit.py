@@ -179,7 +179,9 @@ class TransitTests(unittest.TestCase):
         transit_nfo = dest / (original + '.nfo')
         saved = next(x['snapshot'] for x in state['files'] if x['relative'] == original + '.nfo')
         self.assertTrue(transit_nfo.samefile(saved))
-        self.assertFalse(transit_nfo.samefile(self.movie / (local + '.nfo')))
+        library_nfo = self.movie / (local + '.nfo')
+        self.assertEqual(transit_nfo.samefile(library_nfo), replace_nfo)
+        self.assertFalse(library_nfo.samefile(download / (local + '.nfo')))
         self.assertEqual({p.relative_to(dest).as_posix(): p.read_bytes()
                           for p in r.inventory(self.base, state)}, expected)
         qbit, torrent, _ = self.fake(state)
@@ -188,6 +190,13 @@ class TransitTests(unittest.TestCase):
         for folder, contents in ((download, extras), (self.movie, library)):
             self.assertEqual({p.relative_to(folder).as_posix(): p.read_bytes()
                               for p in folder.rglob('*') if p.is_file()}, contents)
+        if replace_nfo:
+            (download / (local + '.nfo')).write_bytes(b'Later upgrade')
+            radarr_extras.sync(download, self.movie, manifest)
+            self.assertEqual(library_nfo.read_bytes(), b'Later upgrade')
+            self.assertFalse(library_nfo.samefile(transit_nfo))
+            self.assertEqual(transit_nfo.read_bytes(), expected[original + '.nfo'])
+            self.assertEqual(len(r.inventory(self.base, state)), 6)
 
     def test_other_manifest_nfos_cannot_be_hidden_by_preselection(self):
         self.extra('one.nfo')

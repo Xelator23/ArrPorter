@@ -43,7 +43,9 @@ Radarr plant `.ifo` und `.sup` zusammen mit den anderen Untertiteldateien unter 
 
 Bei einer NFO mit falschem Namen und abweichendem Inhalt übernimmt Radarr die von srrDB geladenen und geprüften Bytes erst im Livebetrieb. Die vorhandene NFO aus dem aktuellen Download behält im Filmordner ihren lokalen Namen. Im Transit erhält sie den srrDB-Namen. Mehrere mögliche NFOs stoppen die automatische Ersetzung.
 
-Die NFO im Filmordner ist eine eigene Datei. Der Hardlink im Transit zeigt auf eine separate Sicherung unter `_events/<Job>/extras/`. Dadurch kann ein Upgrade die NFO in der Bibliothek ersetzen, während der laufende Auftrag seine geprüften Daten behält. Die MKV im Transit ist direkt mit der Bibliotheksdatei verlinkt.
+**Hardlinks bei nachgeladenen NFOs.** Für eine von srrDB geladene und geprüfte NFO nutzen der Filmordner, `_events/<Job>/extras/` und der Transit dieselben Daten über Hardlinks. Die ursprüngliche NFO im Downloadordner bleibt unverändert und ist mit keinem dieser Pfade verlinkt. Auch das Löschen des Transitlinks beim Cleanup lässt die Bibliotheksdatei bestehen.
+
+Bei einem Upgrade ersetzt ArrPorter den Verzeichniseintrag im Filmordner. Der bisherige Auftrag behält seine geprüften Bytes. Eine manuelle Bearbeitung direkt in der verlinkten Datei würde dagegen alle Hardlinks ändern. Ersetze die Datei bei Bedarf durch eine neue Datei. Für lokale NFOs ohne Nachladen bleibt die separate Extras-Sicherung bestehen.
 
 Mit `XREL_CHECK=true` (Standard) siehst du im Joblog zuerst den Vorschlag von xREL. Steht dort `1 MKV-Namenskorrekturen geplant`, kann srrDB die Schreibweise noch ändern. Führt srrDB die MKV im selben Verzeichnis eindeutig kleingeschrieben und stimmt die CRC32, bleibt zum Beispiel `Film.2020-GROUP/film.2020-group.mkv` erhalten. Das Log meldet dann `MKV-Schreibweise hat Vorrang vor xREL`. [xREL-Abgleich und Grenzen](ANLEITUNG.md#xrel-schreibweise-der-mkv)
 

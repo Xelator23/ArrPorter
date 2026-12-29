@@ -4,6 +4,10 @@
 
 ## Dezember 2026
 
+### 29. Dezember – Hardlinks für nachgeladene Radarr-NFOs
+
+Ist eine NFO im Download nicht vorhanden oder weicht sie von srrDB ab, verlinkt ArrPorter die geprüfte Original-NFO zwischen Filmordner, Auftragsverzeichnis und Transit. Eine vorhandene Download-NFO bleibt unberührt. [Verhalten bei Upgrades](docs/RADARR.md#srrdb-im-probelauf-prüfen)
+
 ### 29. Dezember – Originalnamen im Transit und IFO-Dateien
 
 Radarr und Sonarr ordnen umbenannte Videos und Extras anhand eindeutiger CRC32-Werte zu. Endung und relativer Unterordner müssen passen. Bei genau einer verbleibenden lokalen und einer erwarteten NFO im selben Verzeichnis kann ArrPorter auch bei abweichendem Namen und Inhalt das geprüfte Original nachladen. IFO-Dateien werden jetzt zusammen mit den bereits unterstützten SUP-Dateien erfasst und gegen srrDB geprüft. [Regeln und Beispiele](docs/ANLEITUNG.md#srrdb-abgleich-vor-der-übergabe)

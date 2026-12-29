@@ -296,14 +296,14 @@ def check_release(release, folder, files, read=None, *, direct_candidate=False, 
         if source_name in original_names and sum(
                 p.parent == path.parent and p.name.lower() == path.name.lower() for p in expected) > 1:
             raise ValueError(f'srrDB: Mehrdeutige MKV-Schreibweise: {path}.')
-    if folder is not None and folder != release:
-        raise ValueError(f'srrDB: Release-Ordner erwartet {release!r}, geplant {folder!r}. Keine Übergabe an upPollo.')
     local = {path: file_crc(actual[name]) for path, name in projected.items()}
     # Without a writable plan a caller cannot apply a rename. Keep strict validation.
     renames = _match_names(local, expected) if mkv_plan is not None else {}
     checksums = {renames.get(path, path): crc for path, crc in local.items()}
     problems = []
     requested_nfos = {}
+    if folder is not None and folder != release:
+        problems.append(f'Release-Ordner erwartet {release!r}, geplant {folder!r}')
     for path in sorted(expected.keys() - checksums.keys()):
         if expected[path] is None:
             problems.append(f'CRC32-Referenz fehlt: {path}')

@@ -142,7 +142,7 @@ def plan(base, movie, video, name, folder, release, job, manifest, nfo='', extra
                 release=release, transitFolder=folder, transitVideoName=name, transitKind='file' if direct else 'directory',
                 job=job, files=files, submittedAt='', updatedAt=now())
 
-def stage(base, s):
+def stage(base, s, *, srrdb_nfos=()):
     guard(s)
     dest = exact(s['path'])
     require(not dest.exists() and not dest.is_symlink(), 'Transit existiert bereits')
@@ -155,8 +155,16 @@ def stage(base, s):
         if item['kind'] == 'extra':
             backup.mkdir(parents=True, exist_ok=True)
             snap = backup / f'{i:04d}.extra'
-            with open(item['source'], 'rb') as src, open(snap, 'xb') as out:
-                shutil.copyfileobj(src, out)
+            if item['relative'] in srrdb_nfos:
+                # The verified NFO was atomically published in the movie folder.
+                # Link that file, never the download or temporary preview.
+                src = contained(exact(item['source'], True), exact(s['moviePath']))
+                require(src.suffix.lower() == '.nfo', 'Ungültige Quelle für srrDB-NFO')
+                os.link(src, snap)
+                require(exact(snap, True).samefile(src), 'NFO-Hardlink nicht verifiziert')
+            else:
+                with open(item['source'], 'rb') as src, open(snap, 'xb') as out:
+                    shutil.copyfileobj(src, out)
             require(digest(snap) == item['sha256'], 'Extras-Sicherung stimmt nicht überein')
             item['snapshot'] = str(snap)
     write(state, s)
@@ -612,7 +620,7 @@ def main():
                 for item in s['files']:
                     if item['kind'] == 'extra':
                         item['source'] = str(movie / Path(item['source']).relative_to(preview))
-            stage(base, s)
+            stage(base, s, srrdb_nfos=replacements.keys())
         print(json.dumps(s))
     elif mode == 'guard':
         guard(read(base / '_state' / (sys.argv[2] + '.json')))
