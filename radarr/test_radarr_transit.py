@@ -155,10 +155,16 @@ class TransitTests(unittest.TestCase):
             return json.dumps(details).encode()
         config = dict(TRANSIT_BASE=str(self.base), RADARR_EXTRAS_MANIFEST=str(manifest),
                       RADARR_EXTRAS_PREVIEW=str(preview), RT_BASE=str(self.movie),
+                      radarr_moviefile_sourcefolder=str(download), radarr_moviefile_scenename=release,
+                      radarr_moviefile_sourcepath=str(download / (local + '.mkv')),
+                      RT_SOURCE_KIND='usenet', radarr_download_client_type='NZBGet',
                       RT_VIDEO=str(self.video), RT_VIDEO_NAME=local + '.mkv',
                       RT_NFO=str(preview / (local + '.nfo')), RT_FOLDER=release, RT_RELEASE=release,
                       RT_JOB=self.job, RT_HASH='test-download', RT_DRY_RUN='true', XREL_CHECK='true')
         dest = self.base / release
+        source_nfo = download / (local + '.nfo')
+        old_link = self.root / 'before-import.nfo'
+        os.link(source_nfo, old_link)
         with patch.dict(os.environ, config), patch.object(sys, 'argv', ['radarr_transit.py', 'prepare']), \
              patch.object(xrel_check, 'fetch', return_value=json.dumps({'dirname': release}).encode()), \
              patch.object(srrdb_check, 'fetch', side_effect=read) as fetch:
@@ -166,6 +172,8 @@ class TransitTests(unittest.TestCase):
                 r.main()
             self.assertFalse(dest.exists())
             self.assertEqual(list(self.movie.iterdir()), [self.video])
+            self.assertTrue(source_nfo.samefile(old_link))
+            self.assertEqual(source_nfo.read_bytes(), extras[local + '.nfo'])
             os.environ['RT_DRY_RUN'] = 'false'
             with contextlib.redirect_stdout(io.StringIO()) as live:
                 r.main()
@@ -181,13 +189,16 @@ class TransitTests(unittest.TestCase):
         self.assertTrue(transit_nfo.samefile(saved))
         library_nfo = self.movie / (local + '.nfo')
         self.assertEqual(transit_nfo.samefile(library_nfo), replace_nfo)
-        self.assertFalse(library_nfo.samefile(download / (local + '.nfo')))
+        self.assertFalse(library_nfo.samefile(source_nfo))
+        self.assertEqual(old_link.read_bytes(), extras[local + '.nfo'])
+        self.assertEqual(source_nfo.samefile(old_link), not replace_nfo)
         self.assertEqual({p.relative_to(dest).as_posix(): p.read_bytes()
                           for p in r.inventory(self.base, state)}, expected)
         qbit, torrent, _ = self.fake(state)
         self.assertEqual(r.verify_target(qbit, state, r.inventory(self.base, state)), torrent['hash'])
-        library = {**extras, 'renamed.mkv': b'original video bytes', local + '.nfo': expected[original + '.nfo']}
-        for folder, contents in ((download, extras), (self.movie, library)):
+        restored = {**extras, local + '.nfo': expected[original + '.nfo']}
+        library = {**restored, 'renamed.mkv': b'original video bytes'}
+        for folder, contents in ((download, restored), (self.movie, library)):
             self.assertEqual({p.relative_to(folder).as_posix(): p.read_bytes()
                               for p in folder.rglob('*') if p.is_file()}, contents)
         if replace_nfo:

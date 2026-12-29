@@ -4,9 +4,9 @@
 
 ## Dezember 2026
 
-### 29. Dezember – Hardlinks für nachgeladene Radarr-NFOs
+### 29. Dezember – Nachgeladene Radarr-NFOs im Download und in der Bibliothek
 
-Ist eine NFO im Download nicht vorhanden oder weicht sie von srrDB ab, verlinkt ArrPorter die geprüfte Original-NFO zwischen Filmordner, Auftragsverzeichnis und Transit. Eine vorhandene Download-NFO bleibt unberührt. [Verhalten bei Upgrades](docs/RADARR.md#srrdb-im-probelauf-prüfen)
+Bei SABnzbd, NZBGet und Usenet Blackhole ersetzt ArrPorter im Radarr-Livebetrieb eine vorhandene NFO mit abweichender CRC32 am ursprünglichen Downloadpfad. Fehlt die Datei, legt ArrPorter dort keine an. Quell-Torrents bleiben unverändert. Filmordner, Auftragsverzeichnis und Transit teilen sich die geprüfte Original-NFO von srrDB über Hardlinks. [Details und Verhalten bei Upgrades](docs/RADARR.md#srrdb-im-probelauf-prüfen)
 
 ### 29. Dezember – Originalnamen im Transit und IFO-Dateien
 

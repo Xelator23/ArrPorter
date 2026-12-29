@@ -614,7 +614,9 @@ def main():
                 manifest['files'] = list(entries.values())
                 write(Path(e['RADARR_EXTRAS_MANIFEST']), manifest)
             if preview:
-                from radarr_extras import commit
+                from radarr_extras import commit, restore_download_nfo
+                for rel, data in replacements.items():
+                    restore_download_nfo(manifest, Path(items[rel]['source']), data, e)
                 with contextlib.redirect_stdout(sys.stderr):
                     commit(preview, movie, e['RADARR_EXTRAS_MANIFEST'], e['RT_VIDEO'])
                 for item in s['files']:

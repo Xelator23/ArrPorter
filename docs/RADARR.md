@@ -43,7 +43,9 @@ Radarr plant `.ifo` und `.sup` zusammen mit den anderen Untertiteldateien unter 
 
 Bei einer NFO mit falschem Namen und abweichendem Inhalt übernimmt Radarr die von srrDB geladenen und geprüften Bytes erst im Livebetrieb. Die vorhandene NFO aus dem aktuellen Download behält im Filmordner ihren lokalen Namen. Im Transit erhält sie den srrDB-Namen. Mehrere mögliche NFOs stoppen die automatische Ersetzung.
 
-**Hardlinks bei nachgeladenen NFOs.** Für eine von srrDB geladene und geprüfte NFO nutzen der Filmordner, `_events/<Job>/extras/` und der Transit dieselben Daten über Hardlinks. Die ursprüngliche NFO im Downloadordner bleibt unverändert und ist mit keinem dieser Pfade verlinkt. Auch das Löschen des Transitlinks beim Cleanup lässt die Bibliotheksdatei bestehen.
+**Im Downloadordner** ersetzt ArrPorter nur bei SABnzbd, NZBGet und Usenet Blackhole eine NFO mit abweichender CRC32. Dafür muss der Radarr-Dienst in das Verzeichnis der NFO schreiben dürfen. ArrPorter prüft, ob die beim Import erfasste Datei noch unverändert vorliegt, und ersetzt sie dann atomar durch das geprüfte srrDB-Original. Pfad und Dateiname bleiben gleich. Fehlt die NFO, legt ArrPorter im Downloadordner keine an. Bei Quell-Torrents und im Probelauf bleibt der Download unverändert.
+
+**Hardlinks bei nachgeladenen NFOs.** Der Filmordner, `_events/<Job>/extras/` und der Transit teilen sich die geprüfte NFO über Hardlinks. Die ersetzte NFO im Downloadordner ist eine eigenständige Datei. Das Entfernen des Transitlinks beim Cleanup lässt die Bibliotheksdatei bestehen.
 
 Bei einem Upgrade ersetzt ArrPorter den Verzeichniseintrag im Filmordner. Der bisherige Auftrag behält seine geprüften Bytes. Eine manuelle Bearbeitung direkt in der verlinkten Datei würde dagegen alle Hardlinks ändern. Ersetze die Datei bei Bedarf durch eine neue Datei. Für lokale NFOs ohne Nachladen bleibt die separate Extras-Sicherung bestehen.
 

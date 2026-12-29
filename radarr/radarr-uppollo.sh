@@ -87,7 +87,8 @@ if [[ -f "$STATE" ]]; then
 fi
 SOURCE_SCOPE=release
 if [[ -n ${RADARR_EXTRAS_PREVIEW:-} ]]; then
-    RADARR_BLACKHOLE_BASE="${RADARR_BLACKHOLE_BASE:-}" bash "$SCRIPT_DIR/radarr_move_extras.sh"
+    export RADARR_BLACKHOLE_BASE="${RADARR_BLACKHOLE_BASE:-}"
+    bash "$SCRIPT_DIR/radarr_move_extras.sh"
     SOURCE_SCOPE=$(jq -er '.sourceScope' "$RADARR_EXTRAS_MANIFEST")
     if [[ "$SOURCE_SCOPE" != release ]]; then
         log "Extras: Einzeldatei $VIDEO_NAME. Nur passende Begleitdateien direkt daneben, keine Unterordner."
@@ -233,7 +234,7 @@ export CLIENT_UPLOAD_BASE="${CLIENT_UPLOAD_BASE:-/data/torrents/upload}"
 export CLIENT_SPECIAL_BASE="${CLIENT_SPECIAL_BASE:-/data/torrents/special}"
 export RT_BASE="$BASE" RT_VIDEO="$VIDEO" RT_VIDEO_NAME="$VIDEO_NAME"
 export RT_FOLDER="$TRANSIT_FOLDER" RT_RELEASE="$RELEASE" RT_JOB="$JOB" RT_HASH="$HASH"
-export RT_DRY_RUN="$DRY_RUN" RT_NFO=''
+export RT_DRY_RUN="$DRY_RUN" RT_SOURCE_KIND="$SOURCE_KIND" RT_NFO=''
 [[ "$VALID_NFO" != true ]] || export RT_NFO="$NFO"
 python3 -B "$SCRIPT_DIR/radarr_transit.py" prepare > "$TMP/plan.json"
 if jq -e '.skip' "$TMP/plan.json" >/dev/null; then filter_skip "$(jq -r .skip "$TMP/plan.json")"; fi

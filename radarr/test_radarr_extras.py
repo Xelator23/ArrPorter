@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -26,6 +27,72 @@ class LooseVideoTests(unittest.TestCase):
         # The original video has already been moved into the library.
         r.capture(self.src, self.preview, self.manifest, self.video, self.event)
         return json.loads(self.manifest.read_text())
+
+    def captured_nfo(self):
+        source = self.original.with_suffix('.nfo')
+        source.write_bytes(b'local')
+        preview = self.preview / source.name
+        self.event.update(radarr_moviefile_sourcefolder=str(self.src), RADARR_EXTRAS_PREVIEW=str(self.preview),
+                          RT_BASE=str(self.dst), RT_NFO=str(preview), RT_DRY_RUN='false', RT_SOURCE_KIND='blackhole')
+        return source, self.capture(), preview
+
+    def test_restore_download_never_creates_a_missing_source_or_overwrites_a_neighbour(self):
+        source, manifest, preview = self.captured_nfo()
+        other = self.src / 'Another.Movie' / source.name
+        other.write_bytes(b'local')
+        source.unlink()
+        r.restore_download_nfo(manifest, preview, b'verified', self.event)
+        self.assertFalse(source.exists())
+        self.assertEqual(other.read_bytes(), b'local')
+        self.src.rename(self.src.with_name('removed'))
+        r.restore_download_nfo(manifest, preview, b'verified', self.event)
+        self.assertFalse(self.src.exists())
+
+    def test_restore_download_rejects_changed_nfo_and_cleans_up_temporary_copy(self):
+        source, manifest, preview = self.captured_nfo()
+        source.write_bytes(b'other')
+        with self.assertRaisesRegex(ValueError, 'seit der Sicherung verändert'):
+            r.restore_download_nfo(manifest, preview, b'verified', self.event)
+        self.assertEqual(source.read_bytes(), b'other')
+        self.assertFalse(list(self.src.glob('.arrporter-*')))
+
+    def test_restore_download_rejects_foreign_manifest_and_shared_subfolders(self):
+        source, manifest, preview = self.captured_nfo()
+        with self.assertRaisesRegex(ValueError, 'Extras-Liste'):
+            r.restore_download_nfo(dict(manifest, source=str(self.dst)), preview, b'verified', self.event)
+        other = self.src / 'Another.Movie' / source.name
+        other.write_bytes(b'local')
+        preview = self.preview / 'Another.Movie' / source.name
+        self.event['RT_NFO'] = manifest['files'][0]['path'] = str(preview)
+        with self.assertRaisesRegex(ValueError, 'nicht eindeutig'):
+            r.restore_download_nfo(manifest, preview, b'verified', self.event)
+        self.assertEqual(other.read_bytes(), b'local')
+
+    @unittest.skipIf(os.name == 'nt', 'Symlink test requires Linux')
+    def test_restore_download_rejects_symlink_even_for_identical_original_bytes(self):
+        source, manifest, preview = self.captured_nfo()
+        other = self.dst / 'other.nfo'
+        source.rename(other)
+        source.symlink_to(other)
+        with self.assertRaisesRegex(ValueError, 'umgeleitet'):
+            r.restore_download_nfo(manifest, preview, b'verified', self.event)
+        self.assertTrue(source.is_symlink())
+        self.assertEqual(other.read_bytes(), b'local')
+
+    def test_restore_download_requires_live_known_non_torrent_and_selected_nfo(self):
+        source, manifest, preview = self.captured_nfo()
+        for change in ({'RT_SOURCE_KIND': 'torrent'}, {'RT_SOURCE_KIND': 'unknown'},
+                       {'RT_DRY_RUN': 'true'}, {'RT_NFO': ''}):
+            with self.subTest(change=change):
+                r.restore_download_nfo(manifest, preview, b'verified', dict(self.event, **change))
+                self.assertEqual(source.read_bytes(), b'local')
+
+    def test_restore_download_failed_rename_leaves_source_intact(self):
+        source, manifest, preview = self.captured_nfo()
+        with patch.object(r.os, 'replace', side_effect=PermissionError), self.assertRaises(PermissionError):
+            r.restore_download_nfo(manifest, preview, b'verified', self.event)
+        self.assertEqual(source.read_bytes(), b'local')
+        self.assertFalse(list(self.src.glob('.arrporter-*')))
 
     def test_loose_video_does_not_read_only_nfo_in_neighbour_folder(self):
         other = self.src / 'Another.Movie' / 'release.nfo'

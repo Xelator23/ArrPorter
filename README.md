@@ -8,6 +8,7 @@
 
 ## Was ist neu?
 
+- **NFO im Radarr-Downloadordner** – Bei SABnzbd, NZBGet und Usenet Blackhole [ersetzt ArrPorter eine abweichende NFO](docs/RADARR.md#srrdb-im-probelauf-prüfen) im Livebetrieb durch das CRC32-geprüfte srrDB-Original. Quell-Torrents bleiben unverändert.
 - **Originalnamen per CRC32** – Auch bei komplett umbenannten Dateien kann ArrPorter die [srrDB-Namen im Transit wiederherstellen](#srrdb-prüfung-vor-dem-upload). Dazu müssen Prüfsumme, Endung und Unterordner eindeutig passen.
 - **Weitere Begleitdateien** – Radarr und Sonarr übernehmen jetzt auch `.ifo`. Die Prüfung umfasst sowohl `.ifo` als auch `.sup`, einschließlich Einträgen in der Subs-SRR.
 - **Lose Filme in Radarr** – ArrPorter lässt Extras anderer Downloads im gemeinsamen Ordner liegen. Ohne passende Extras und ohne srrDB-Eintrag geht das Video [direkt in den Transit](docs/RADARR.md#einzelne-filme-im-gemeinsamen-downloadordner).

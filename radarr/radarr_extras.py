@@ -3,6 +3,7 @@ import json
 import hashlib
 from pathlib import Path
 import shutil
+import stat
 import sys
 import tempfile
 
@@ -153,6 +154,49 @@ def capture(source, dest, manifest, video, event):
     scope = source_scope(source, event)
     original = Path(event['radarr_moviefile_sourcepath']) if scope != 'release' else None
     sync(source, dest, manifest, video, scope=scope, single_video=original)
+
+def restore_download_nfo(manifest, preview_nfo, data, event):
+    """Replace only the selected, captured source of a CRC-verified NFO repair."""
+    if event.get('RT_DRY_RUN') != 'false' or event.get('RT_SOURCE_KIND') not in ('usenet', 'blackhole'):
+        return
+    if str(preview_nfo) != event.get('RT_NFO'):
+        return  # A missing NFO was supplied by srrDB. Never create it in the download.
+    entries = [item for item in manifest['files'] if item['path'] == str(preview_nfo)]
+    source = Path(event['radarr_moviefile_sourcefolder'])
+    preview = Path(event['RADARR_EXTRAS_PREVIEW'])
+    require(len(entries) == 1 and manifest['source'] == str(source) and manifest['destination'] == str(preview),
+            'Download-NFO passt nicht zur Extras-Liste')
+    rel = preview_nfo.relative_to(preview)
+    require(rel.suffix.lower() == '.nfo' and not any(part.startswith('.') for part in rel.parts),
+            'Unsicherer NFO-Pfad')
+    scope = source_scope(source, event)
+    require(scope == manifest['sourceScope'] and (scope == 'release' or
+            (len(rel.parts) == 1 and matches_video(rel, Path(event['radarr_moviefile_sourcepath'])))),
+            'Download-NFO gehört nicht eindeutig zum Film')
+    target = source / rel
+    require(target.resolve() == target, 'Download-NFO wird umgeleitet')
+    try:
+        before = target.lstat()
+    except FileNotFoundError:
+        print(f'srrDB: Download-NFO nicht mehr vorhanden. Keine Neuanlage unter {target}', file=sys.stderr)
+        return
+    validate_roots(source, Path(event['RT_BASE']))
+    require(stat.S_ISREG(before.st_mode), 'Download-NFO ist keine reguläre Datei')
+    # Publish a separate inode so old hardlinks and the movie/Transit copy are independent.
+    stream = tempfile.NamedTemporaryFile(dir=target.parent, prefix='.arrporter-', delete=False)
+    temp = Path(stream.name)
+    try:
+        with stream:
+            stream.write(data)
+        temp.chmod(before.st_mode & 0o666)
+        require(digest(temp) == hashlib.sha256(data).hexdigest(), 'Kopie der Original-NFO beschädigt')
+        require(target.resolve() == target and target.is_file() and not target.is_symlink()
+                and digest(target) == entries[0]['sha256'] and os.path.samestat(before, target.lstat()),
+                f'Download-NFO seit der Sicherung verändert: {target}')
+        os.replace(temp, target)
+    finally:
+        temp.unlink(missing_ok=True)
+    print(f'srrDB: Download-NFO durch geprüftes Original ersetzt: {target}', file=sys.stderr)
 
 if __name__ == '__main__':
     try:

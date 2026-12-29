@@ -43,7 +43,7 @@ class Fixture:
             release = os.environ['radarr_moviefile_scenename']
             original = b'original\n'
             if url == f'https://www.srrdb.com/download/file/{release}/release.nfo':
-                return io.BytesIO(original)
+                return io.BytesIO(b'invalid' if os.getenv('MOCK_BAD_NFO') else original)
             assert url == f'https://api.srrdb.com/v1/details/{release}', url
             result = {'name': release, 'files': [{'name': 'release.nfo', 'crc': '%08X' % zlib.crc32(original)}],
                       'archived-files': [{'name': 'Original.Download.Name.mkv', 'crc': '%08X' % zlib.crc32(b'video fixture\n')}]}
@@ -345,14 +345,39 @@ sed -i 's/^DRY_RUN=false$/DRY_RUN=true/' "$UPPOLLO_CONFIG"
 MOCK_SRRDB_NFO=true bash "$HERE/radarr-import-chain.sh"
 grep -Fq 'Original-NFO geladen und geprüft' "$ROOT/transit-repaired_dry/_logs/"*.log
 [[ ! -e "$ROOT/media/release.nfo" && ! -e "$ROOT/transit-repaired_dry/$radarr_moviefile_scenename" ]]
+cmp <(printf 'original\r\n') "$radarr_moviefile_sourcefolder/release.nfo"
+setup_case bad_nfo
+if MOCK_SRRDB_NFO=true MOCK_BAD_NFO=true bash "$HERE/radarr-import-chain.sh"; then exit 1; fi
+grep -Fq 'CRC32 der geladenen NFO weicht ab' "$ROOT/transit-bad_nfo/_logs/"*.log
+cmp <(printf 'original\r\n') "$radarr_moviefile_sourcefolder/release.nfo"
+[[ ! -e "$ROOT/media/release.nfo" && ! -e "$ROOT/transit-bad_nfo/$radarr_moviefile_scenename" ]]
 setup_case repaired_live
 MOCK_SRRDB_NFO=true bash "$HERE/radarr-import-chain.sh"
 cmp "$ROOT/expected.nfo" "$ROOT/media/release.nfo"
 cmp "$ROOT/expected.nfo" "$ROOT/transit-repaired_live/$radarr_moviefile_scenename/release.nfo"
 [[ "$ROOT/media/release.nfo" -ef "$ROOT/transit-repaired_live/$radarr_moviefile_scenename/release.nfo" ]]
 [[ ! "$ROOT/media/release.nfo" -ef "$radarr_moviefile_sourcefolder/release.nfo" ]]
-cmp <(printf 'original\r\n') "$radarr_moviefile_sourcefolder/release.nfo"
-echo 'PASS: library and transit share the verified replacement NFO, download is unchanged'
+cmp "$ROOT/expected.nfo" "$radarr_moviefile_sourcefolder/release.nfo"
+grep -Fq 'Download-NFO durch geprüftes Original ersetzt' "$ROOT/transit-repaired_live/_logs/"*.log
+echo 'PASS: SABnzbd source repaired separately from library and transit only after live CRC verification'
+(
+  export radarr_download_client_type='Usenet Blackhole'
+  setup_case repaired_blackhole
+  printf 'original\r\n' > "$radarr_moviefile_sourcefolder/release.nfo"
+  MOCK_SRRDB_NFO=true bash "$HERE/radarr-import-chain.sh"
+  cmp "$ROOT/expected.nfo" "$radarr_moviefile_sourcefolder/release.nfo"
+  [[ ! "$ROOT/media/release.nfo" -ef "$radarr_moviefile_sourcefolder/release.nfo" ]]
+  export radarr_download_client_type=QBittorrent radarr_download_id=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  setup_case repaired_torrent
+  printf 'original\r\n' > "$radarr_moviefile_sourcefolder/release.nfo"
+  ln "$radarr_moviefile_sourcefolder/release.nfo" "$ROOT/torrent-original.nfo"
+  MOCK_SRRDB_NFO=true bash "$HERE/radarr-import-chain.sh"
+  cmp <(printf 'original\r\n') "$radarr_moviefile_sourcefolder/release.nfo"
+  [[ "$ROOT/torrent-original.nfo" -ef "$radarr_moviefile_sourcefolder/release.nfo" ]]
+  cmp "$ROOT/expected.nfo" "$ROOT/media/release.nfo"
+  [[ "$ROOT/media/release.nfo" -ef "$ROOT/transit-repaired_torrent/$radarr_moviefile_scenename/release.nfo" ]]
+  echo 'PASS: Blackhole source repaired, qBittorrent source untouched'
+)
 export radarr_moviefile_scenename='Movie.1080p-snk'
 export radarr_moviefile_sourcefolder="$ROOT/download/$radarr_moviefile_scenename"
 export radarr_moviefile_sourcepath="$radarr_moviefile_sourcefolder/Original.Download.Name.mkv"
