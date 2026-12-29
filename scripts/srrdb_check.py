@@ -105,6 +105,7 @@ def subs_members(data):
         raise ValueError('srrDB: Ungültige Subs-SRR.')
     offset = 0
     members = {}
+    recovery_removed = False
     while offset < len(data):
         if offset + 7 > len(data):
             raise ValueError('srrDB: Abgeschnittener SRR-Block.')
@@ -126,19 +127,39 @@ def subs_members(data):
             if path.suffix.lower() in SUBS:
                 record_crc(members, path, zlib.crc32(memoryview(data)[offset:end]))
             offset = end
-        elif kind == 0x74:
+        elif kind == 0x71:  # Each SRR volume declares whether recovery data was stripped.
+            if length < 9 or not 0 < int.from_bytes(header[7:9], 'little') <= length - 9:
+                raise ValueError('srrDB: Ungültiger SRR-Volumenkopf.')
+            recovery_removed = bool(flags & 0x0001)
+        elif kind in {0x74, 0x7A}:  # Packed file and NEWSUB share the RAR4 file header.
             if length < 32 or flags & 0x0200:
                 raise ValueError('srrDB: Unlesbarer oder nicht unterstützter RAR-Dateiname.')
-            start = 40 if flags & 0x100 else 32
+            large = flags & 0x0100
+            start = 40 if large else 32
             end = start + int.from_bytes(header[26:28], 'little')
             if end <= start or end > length:
                 raise ValueError('srrDB: Unvollständiger RAR-Dateiname.')
-            path = relative(header[start:end].decode('utf-8'))
+            name = header[start:end]
+            if kind == 0x7A:
+                # NEWSUB is metadata, never a subtitle. Only stripped RR lacks its
+                # advertised body. Other records (e.g. CMT) can omit LONG_BLOCK.
+                if name == b'RR' and recovery_removed:
+                    continue
+                packed = int.from_bytes(header[7:11], 'little')
+                if large:
+                    packed |= int.from_bytes(header[32:36], 'little') << 32
+                if packed > len(data) - offset:
+                    raise ValueError('srrDB: Unvollständige RAR-Metadaten in der Subs-SRR.')
+                offset += packed
+                continue
+            path = relative(name.decode('utf-8'))
             if path.suffix.lower() in SUBS:
                 # Only the last volume carries the CRC of the full unpacked file.
                 crc = None if flags & 0x0002 else int.from_bytes(header[16:20], 'little')
                 record_crc(members, path, crc)
-        elif kind not in {0x69, 0x71, 0x72, 0x73, 0x7B}:
+        elif kind == 0x7B:
+            recovery_removed = False
+        elif kind not in {0x69, 0x72, 0x73}:
             raise ValueError(f'srrDB: Unbekannter Block in der Subs-SRR ({kind:#x}).')
     if not members:
         raise ValueError('srrDB: Subs-SRR ohne lesbare Untertitelliste.')

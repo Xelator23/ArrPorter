@@ -4,6 +4,10 @@
 
 ## Dezember 2026
 
+### 29. Dezember – Untertitel in Subs-SRR mit Wiederherstellungsdaten
+
+Radarr und Sonarr können Subs-SRR-Dateien mit RAR-Metadaten vom Typ `0x7a` auswerten. Der bisherige Abbruch bei einem solchen Wiederherstellungseintrag entfällt. ArrPorter prüft weiterhin Namen, Pfade und CRC32 aller aufgeführten Untertitel, einschließlich separater IDX/SUB-Paare für erzwungene Untertitel. [So funktioniert der Abgleich](docs/ANLEITUNG.md#srrdb-abgleich-vor-der-übergabe)
+
 ### 29. Dezember – MKV-Schreibweise bei Radarr und Sonarr
 
 Wenn xREL eine andere Groß- und Kleinschreibung vorschlägt, hat der eindeutige Dateiname in der srrDB-Liste Vorrang. So kann im Ordner `Film.2020-GROUP` die Datei `film.2020-group.mkv` liegen. Pfad und CRC32 müssen stimmen. Ohne srrDB-Eintrag bleibt der xREL-Vorschlag bestehen. [Prüfregeln](docs/ANLEITUNG.md#xrel-schreibweise-der-mkv) · [Änderung](https://github.com/Xelator23/ArrPorter/commit/eb875863fc6a687cf8e031f8d6cdca158465cd81)

@@ -52,6 +52,18 @@ def archive_member(name, crc=0x352441C2, flags=0x8000):
     return block(0x74, header + raw, flags)
 
 
+def srr_volume(name, removed):
+    return block(0x71, struct.pack('<H', len(name)) + name, int(removed))
+
+
+def newsub(name, size, flags=0xC000):
+    header = struct.pack('<IIBIIBBHI', size & 0xFFFFFFFF, 0, 2, 0, 0, 29, 48, len(name), 0)
+    if flags & 0x0100:
+        header += struct.pack('<II', size >> 32, 0)
+    extra = b'Protect+' + struct.pack('<IQ', 1, 100) if name == b'RR' else b''
+    return block(0x7A, header + name + extra, flags)
+
+
 class CheckTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -209,6 +221,49 @@ class CheckTests(unittest.TestCase):
         self.assertEqual({str(p): crc for p, crc in members.items()},
                          {'movie.idx': 0x352441C2, 'movie.sub': 0x352441C2})
         self.assertEqual(list(subs_members(block(0x69) + first).values()), [None])
+
+    def test_removed_recovery_after_two_vobsub_pairs(self):
+        names = ('movie-forced.sub', 'movie.idx', 'movie.sub', 'movie-forced.idx')
+        self.srr = (block(0x69) + srr_volume(b'movie.rar', True)
+                    + b''.join(archive_member(name) for name in names)
+                    + newsub(b'RR', 514) + block(0x7B))
+        meta = self.details['files'][2]
+        meta.update(size=len(self.srr), crc=f'{zlib.crc32(self.srr):08X}')
+        for name in names:
+            self.files['Subs/' + name] = self.files['movie.mkv']
+        self.assertIn('6 Dateinamen', self.run_check())
+        wrong = self.files['movie.mkv'].with_name('wrong.sub')
+        wrong.write_bytes(b'wrong')
+        self.files['Subs/movie-forced.sub'] = wrong
+        with self.assertRaisesRegex(ValueError, 'CRC32 weicht ab: Subs/movie-forced.sub'):
+            self.run_check()
+        del self.files['Subs/movie-forced.sub']
+        with self.assertRaisesRegex(ValueError, 'fehlt: Subs/movie-forced.sub'):
+            self.run_check()
+        meta['crc'] = '00000000'
+        with self.assertRaisesRegex(ValueError, 'CRC32 der Metadaten'):
+            self.run_check()
+
+    def test_newsub_payloads_and_per_volume_recovery_flags(self):
+        payload = archive_member('not-a-subtitle.sub')
+        data = (block(0x69) + srr_volume(b'movie.rar', True)
+                + archive_member('movie.idx') + newsub(b'RR', 514)
+                + srr_volume(b'movie.r00', False)
+                + newsub(b'RR', len(payload)) + payload
+                + newsub(b'CMT', len(payload), flags=0) + payload
+                + archive_member('movie.sub') + block(0x7B))
+        self.assertEqual({str(path) for path in subs_members(data)}, {'movie.idx', 'movie.sub'})
+
+    def test_newsub_invalid_headers_and_truncated_data_stop(self):
+        for invalid in (block(0x7A), newsub(b'RR', 514), newsub(b'CMT', 3) + b'ab',
+                        newsub(b'CMT', 1 << 32, flags=0x8100),
+                        srr_volume(b'movie.rar', True) + newsub(b'RRX', 100),
+                        block(0x7A, bytes(25)), block(0x7A, bytes(25), flags=0x0100),
+                        block(0x71), block(0x71, b'\x05\x00x', flags=1),
+                        srr_volume(b'movie.rar', True) + block(0x7B) + newsub(b'RR', 514),
+                        block(0x7F)):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                subs_members(self.srr + invalid)
 
     def test_unknown_release_and_errors(self):
         self.details = []
