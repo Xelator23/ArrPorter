@@ -168,7 +168,7 @@ def subs_members(data):
     return members
 
 
-def reference(release, read):
+def reference(release, read, *, ignored_samples=None):
     part = quote(release, safe='')
     try:
         details = json.loads(read('https://api.srrdb.com/v1/details/' + part))
@@ -190,9 +190,15 @@ def reference(release, read):
             if not isinstance(row, dict):
                 raise ValueError('srrDB: Ungültiger Dateieintrag.')
             path = relative(row.get('name'))
-            if any(x.lower() in {'sample', 'proof'} for x in path.parts[:-1]):
+            if any(x.lower() in {'sample', 'samples', 'proof'} for x in path.parts[:-1]):
                 continue
             suffix = path.suffix.lower()
+            # Some releases list the preview beside the feature, outside Sample/.
+            # Exclude it before CRC matching, never by a substring of the title.
+            if suffix in VIDEOS and re.search(r'(?:^|[._ -])sample$', path.stem, re.I):
+                if ignored_samples is not None:
+                    ignored_samples.add(path)
+                continue
             subtitle_area = (any(x.lower() in {'subs', 'subtitles', 'vobsubs'} for x in path.parts[:-1])
                              or re.search(r'[._-](?:vob)?subs?\.(?:srr|sfv|rar)$', path.name, re.I))
             if subtitle_area and suffix in {'.sfv', '.srr', '.rar'}:
@@ -268,7 +274,8 @@ def _match_names(local, expected):
 def check_release(release, folder, files, read=None, *, direct_candidate=False, mkv_plan=None):
     """Publish original → transit names in mkv_plan only after every check succeeds."""
     read = read or fetch
-    expected = reference(release, read)
+    ignored_samples = set()
+    expected = reference(release, read, ignored_samples=ignored_samples)
     if expected is None:
         return f'srrDB: Kein Eintrag für {release}. Übergabe mit lokalen Prüfungen.', {}, False
     actual = {relative(name): Path(source) for name, source in files.items()}
@@ -326,7 +333,7 @@ def check_release(release, folder, files, read=None, *, direct_candidate=False, 
     if problems:
         raise ValueError('srrDB: ' + '; '.join(problems) + '. Keine Übergabe an upPollo.')
     replacements = {}
-    messages = []
+    messages = [f'srrDB: Sample übersprungen: {path}' for path in sorted(ignored_samples)]
     overrides = {}
     for path, target in renames.items():
         name = projected[path]

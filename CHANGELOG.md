@@ -4,6 +4,10 @@
 
 ## Dezember 2026
 
+### 30. Dezember – Lose Sample-Videos beim srrDB-Abgleich
+
+Radarr und Sonarr verlangen keine separat gelisteten Sample-Videos wie `film-1080p-sample.mkv` mehr. Das Joblog nennt übersprungene Dateien. Die Prüfung des Hauptvideos und der Begleitdateien bleibt aktiv. [Erkennungsregeln](docs/ANLEITUNG.md#srrdb-abgleich-vor-der-übergabe)
+
 ### 30. Dezember – Sonarr verlinkt Extras im Staffelordner
 
 Sonarr verlinkt NFOs, Untertitel und IFO-Dateien jetzt auch im Upload-Modus im Ordner der importierten Folgen. Beide Modi verwenden Hardlinks für lokale Extras. Download, Transit und Bibliothek müssen auf demselben Dateisystem liegen. [Einstellungen und Beispiel](docs/SONARR.md#extras-im-staffelordner)

@@ -93,6 +93,47 @@ class CheckTests(unittest.TestCase):
     def test_all_present(self):
         self.assertIn('4 Dateinamen', self.run_check())
 
+    def test_loose_sample_is_not_required_or_a_crc_rename_candidate(self):
+        self.details['files'] = [
+            {'name': 'grp-title-1080p-sample.mkv', 'crc': '352441C2'},
+            {'name': 'grp-title-1080p.nfo', 'crc': '352441C2'}]
+        self.details['archived-files'] = [{'name': 'Title.1080p.mkv', 'crc': '352441C2'}]
+        files = {'renamed.mkv': self.files['movie.mkv'], 'grp-title-1080p.nfo': self.files['movie.nfo']}
+        plan = {}
+        report, replacements = check('Movie-G', 'Movie-G', files, self.read, mkv_plan=plan)
+        self.assertIn('2 Dateinamen', report)
+        self.assertIn('grp-title-1080p-sample.mkv', report)
+        self.assertEqual(plan, {'renamed.mkv': 'Title.1080p.mkv'})
+        self.assertFalse(replacements)
+
+    def test_sample_markers_in_both_lists_and_direct_mode(self):
+        self.files = {'movie.mkv': self.files['movie.mkv']}
+        self.details['files'] = [{'name': 'sample.MKV'}, {'name': 'film.Sample.mp4'},
+                                 {'name': 'Samples/unmarked.mkv'}]
+        self.details['archived-files'] += [{'name': 'film_SaMpLe.mkv'}, {'name': 'film sample.mkv'}]
+        report, _ = check('Movie-G', None, self.files, self.read, direct_candidate=True)
+        self.assertIn('1 Dateinamen', report)
+
+    def test_sample_cannot_hide_missing_or_corrupt_main_video(self):
+        self.details['files'].append({'name': 'movie-sample.mkv', 'crc': '00000000'})
+        self.details['archived-files'][0]['crc'] = 'FFFFFFFF'
+        with self.assertRaisesRegex(ValueError, 'CRC32 weicht ab: movie.mkv'):
+            self.run_check()
+        del self.files['movie.mkv']
+        with self.assertRaisesRegex(ValueError, 'fehlt: movie.mkv'):
+            self.run_check()
+        self.details['archived-files'].clear()
+        with self.assertRaisesRegex(ValueError, 'Keine prüfbare Videodatei'):
+            self.run_check()
+
+    def test_sample_substring_or_non_video_does_not_exempt_a_file(self):
+        for name in ('Sample.Story.1080p.mkv', 'film-resample.mkv', 'film-sample.srt', 'Sampled.mp4'):
+            with self.subTest(name=name):
+                self.details['files'].append({'name': name, 'crc': '12345678'})
+                with self.assertRaisesRegex(ValueError, 'fehlt: ' + name):
+                    self.run_check()
+                self.details['files'].pop()
+
     def test_srrdb_case_wins_after_crc_and_renames_matching_extras(self):
         self.files['Movie.mkv'] = self.files.pop('movie.mkv')
         plan = {'movie.mkv': 'Movie.mkv'}
