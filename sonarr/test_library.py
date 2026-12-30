@@ -197,6 +197,7 @@ class LibraryTests(unittest.TestCase):
         self.config['DRY_RUN'] = 'true'
         self.invoke()
         self.assertFalse((self.dest / 'release.nfo').exists())
+        self.assertIn('1 Hardlink geplant', s.LOG_PATH.read_text(encoding='utf-8'))
         self.config['DRY_RUN'] = 'false'
         self.args.dry_run = True
         self.invoke()
@@ -205,6 +206,7 @@ class LibraryTests(unittest.TestCase):
         shutil.rmtree(self.src)
         self.invoke()
         self.assertEqual((self.dest / 'release.nfo').read_bytes(), b'original')
+        self.assertIn('1 Hardlink angelegt', s.LOG_PATH.read_text(encoding='utf-8'))
 
     def test_conflict_blocks_whole_batch(self):
         (self.src / 'one.srt').write_bytes(b'sub')

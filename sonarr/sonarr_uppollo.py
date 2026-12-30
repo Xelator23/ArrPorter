@@ -536,7 +536,8 @@ def library_import(config, event, spool, dry_run):
 
 def publish_extras(dest, files, dry_run, *, extras_only=False):
     count = publish(dest, files, dry_run)
-    action = f'DRY RUN OK: {count} Hardlinks geplant' if dry_run else f'EXTRAS OK: {count} Hardlinks angelegt'
+    links = '1 Hardlink' if count == 1 else f'{count} Hardlinks'
+    action = f'DRY RUN OK: {links} geplant' if dry_run else f'EXTRAS OK: {links} angelegt'
     suffix = ' Kein Upload.' if extras_only else ''
     log(f'{action}, {len(files) - count} bereits identisch. Ziel: {dest}.{suffix}')
 
