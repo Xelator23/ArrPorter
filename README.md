@@ -8,6 +8,7 @@
 
 ## Was ist neu?
 
+- **Sonarr-Extras im Staffelordner** – ArrPorter [verlinkt NFOs und Untertitel](docs/SONARR.md#extras-im-staffelordner) jetzt auch beim Upload in der Bibliothek. Für die Hardlinks müssen Download, Transit und Serienordner auf demselben Dateisystem liegen.
 - **NFO im Radarr-Downloadordner** – Bei SABnzbd, NZBGet und Usenet Blackhole [ersetzt ArrPorter eine abweichende NFO](docs/RADARR.md#srrdb-im-probelauf-prüfen) im Livebetrieb durch das CRC32-geprüfte srrDB-Original. Quell-Torrents bleiben unverändert.
 - **Originalnamen per CRC32** – Auch bei komplett umbenannten Dateien kann ArrPorter die [srrDB-Namen im Transit wiederherstellen](#srrdb-prüfung-vor-dem-upload). Dazu müssen Prüfsumme, Endung und Unterordner eindeutig passen.
 - **Weitere Begleitdateien** – Radarr und Sonarr übernehmen jetzt auch `.ifo`. Die Prüfung umfasst sowohl `.ifo` als auch `.sup`, einschließlich Einträgen in der Subs-SRR.
@@ -20,7 +21,7 @@
 |---|---|
 | Filmimport oder Upgrade | Aktuelle Extras übernehmen, Release prüfen und einen Auftrag übergeben. Untertitel und Begleitdateien wie IDX, SUB, IFO und SUP liegen im Transit unter `Subs/`. SFV bleibt außen vor. |
 | Einzelne Folge | Ursprünglichen Namen über die Sonarr-Historie rekonstruieren. Für [bestimmte Gruppen](docs/ANLEITUNG.md#wann-entsteht-ein-release-ordner) kann genau eine MKV ohne Extras direkt übergeben werden. |
-| [Sonarr nur für Extras](docs/SONARR.md#nur-extras-in-die-bibliothek-kopieren) | Mit `SONARR_EXTRAS_ONLY=true` lokale NFOs, Untertitel und IFOs in den Ordner der importierten Folgen kopieren. Der Hook arbeitet dann ohne Netzwerkzugriff und ohne Upload. |
+| [Sonarr nur für Extras](docs/SONARR.md#nur-extras-ohne-upload) | Mit `SONARR_EXTRAS_ONLY=true` lokale NFOs, Untertitel und IFOs im Ordner der importierten Folgen per Hardlink verknüpfen. Der Hook arbeitet dann ohne Netzwerkzugriff und ohne Upload. |
 | Staffelpack | Einzelmeldungen sammeln, Vollständigkeit prüfen und das Pack einmal übergeben. Echte Episoden-Unterordner bleiben erhalten. Zwei gleichnamige äußere Ordner werden zu einem zusammengefasst. |
 | Integrierter automatischer Cleanup | Startet bei aktivierter Automatik mit dem Liveimport und prüft regelmäßig Tageslogs, Jobstatus und qBittorrent vor der Bereinigung. Läuft unter Linux und in Linux-Containern. |
 

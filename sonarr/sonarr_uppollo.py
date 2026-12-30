@@ -8,13 +8,14 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import re
-import shutil
 import sys
 import tempfile
 from datetime import datetime, timezone
 import urllib.request
 import urllib.parse
 import urllib.error
+
+from sonarr_library import VIDEO_EXTS, checksum, destination, link_extra, publish
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 from srrdb_check import check as check_srrdb, store_nfo, usable_nfo
@@ -336,6 +337,19 @@ def pack_capture_root(config, event, grab):
 def capture_marker(root, spool):
     return spool / (hashlib.sha256(str(Path(root)).encode()).hexdigest() + '.capture')
 
+def saved_extra(spool, key):
+    """Derive the trusted path from the job, including for old/replayed captures."""
+    require(re.fullmatch(r'[a-f0-9]{64}', key), 'Ungültige Extras-Sicherungsreferenz')
+    record = spool / (key + '.json')
+    snapshot = spool / (key + '.extra')
+    require(record.is_file() and record.resolve() == record and snapshot.is_file() and snapshot.resolve() == snapshot,
+            'Extras-Sicherung fehlt oder wird umgeleitet')
+    item = json.loads(record.read_text(encoding='utf-8'))
+    require(hashlib.sha256(item['original'].encode()).hexdigest() == key and item['snapshot'] == str(snapshot),
+            'Falsche Extras-Zuordnung')
+    require(checksum(snapshot) == item['sha256'], 'Extras-Sicherung wurde verändert')
+    return {field: item[field] for field in ('original', 'snapshot', 'sha256')}
+
 def capture_records(root, spool):
     """Only records referenced by the successful scan of this exact source are valid."""
     marker = capture_marker(root, spool)
@@ -347,26 +361,21 @@ def capture_records(root, spool):
         return None
     records = []
     for key in saved['files']:
-        require(re.fullmatch(r'[a-f0-9]{64}', key), 'Ungültige Extras-Sicherungsreferenz')
-        record = spool / (key + '.json')
-        snapshot = spool / (key + '.extra')
-        require(record.is_file() and not record.is_symlink() and snapshot.is_file() and not snapshot.is_symlink(),
-                'Extras-Sicherung fehlt oder wird umgeleitet')
-        item = json.loads(record.read_text(encoding='utf-8'))
-        require(hashlib.sha256(item['original'].encode()).hexdigest() == key, 'Falsche Extras-Zuordnung')
-        require(hashlib.sha256(snapshot.read_bytes()).hexdigest() == item['sha256'], 'Extras-Sicherung wurde verändert')
-        records.append((Path(item['original']), snapshot, item['sha256']))
+        item = saved_extra(spool, key)
+        records.append((Path(item['original']), Path(item['snapshot']), item['sha256']))
     return records
 
 def capture_available(root, spool):
     return capture_records(root, spool) is not None
 
 def capture_extras(root, spool, *, single_video=None):
-    """Persist extras while the download folder is still available; no library scan."""
+    """Keep hardlinks while the download is still available, even if Sonarr later unlinks it."""
     root = Path(root)
     if not root.is_dir():
         return False
     require(root.is_absolute() and not root.is_symlink() and root.resolve() == root.absolute(), 'Extras-Quellordner wird umgeleitet')
+    require(root != root.parent and root != spool and root not in spool.parents and spool not in root.parents,
+            'Ungültige oder überlappende Extras-Quelle')
     # Invalidate an earlier success before a fresh scan, so a failed scan cannot
     # leave a stale complete marker usable at the next aggregate event.
     scope = single_video or root
@@ -376,6 +385,7 @@ def capture_extras(root, spool, *, single_video=None):
     def walk_error(error):
         raise error
     for directory, dirs, names in os.walk(root, onerror=walk_error, followlinks=False):
+        dirs[:] = [d for d in dirs if d.casefold() not in {'sample', 'samples'}]
         if single_video:
             dirs.clear()
             prefix = single_video.stem.casefold() + '.'
@@ -389,22 +399,18 @@ def capture_extras(root, spool, *, single_video=None):
         require(file.is_file() and not file.is_symlink() and file.resolve() == file.absolute(), 'Extra ist umgeleitet')
         key = hashlib.sha256(str(file).encode()).hexdigest()
         target = spool / (key + '.extra')
-        digest = hashlib.sha256(file.read_bytes()).hexdigest()
+        digest = checksum(file)
         record = spool / (key + '.json')
         require(not record.is_symlink() and not target.is_symlink(), 'Umgeleitete Extras-Sicherung')
         captured_keys.append(key)
         if record.exists():
-            require(json.loads(record.read_text())['sha256'] == digest, 'Extra wurde während des Imports verändert')
-            require(target.is_file() and hashlib.sha256(target.read_bytes()).hexdigest() == digest, 'Extras-Sicherung fehlt oder wurde verändert')
+            require(saved_extra(spool, key)['sha256'] == digest, 'Extra wurde während des Imports verändert')
             continue
-        with tempfile.NamedTemporaryFile(dir=spool, delete=False) as stream:
-            temp = Path(stream.name)
-        try:
-            shutil.copyfile(file, temp)
-            temp.chmod(file.stat().st_mode & 0o777)
-            os.replace(temp, target)
-        finally:
-            temp.unlink(missing_ok=True)
+        if target.exists():
+            # A previous process may have stopped after link() but before write_json().
+            require(target.samefile(file), 'Unbekannte Datei am Ziel der Extras-Sicherung')
+        else:
+            link_extra(file, target, digest)
         write_json(record, {'original': str(file), 'snapshot': str(target), 'sha256': digest})
     # Zero extras is a valid result, but only after a successful directory scan.
     write_json(marker, {'root': str(scope), 'complete': True, 'files': captured_keys, 'capturedAt': now()})
@@ -414,7 +420,7 @@ def extras_for(plan, spool, imdb, *, single_video=None):
     extras = []
     root = Path(plan['root'])
     for record in sorted(spool.glob('*.json')):
-        item = json.loads(record.read_text())
+        item = saved_extra(spool, record.stem)
         try:
             rel = Path(item['original']).relative_to(root)
         except ValueError:
@@ -424,6 +430,9 @@ def extras_for(plan, spool, imdb, *, single_video=None):
             continue
         for part in rel.parts:
             safe_part(part)
+        require(rel.suffix.lower() in EXTRA_EXTS, 'Unzulässige Extras-Datei')
+        if any(part.casefold() in {'sample', 'samples'} for part in rel.parts[:-1]):
+            continue
         item['relative'] = rel.as_posix()
         item['validNfo'] = False
         if rel.suffix.lower() == '.nfo':
@@ -481,7 +490,6 @@ def library_records(source, spool, single):
 
 def library_import(config, event, spool, dry_run):
     """Capture on per-file callbacks and publish once the actual season folder is known."""
-    from sonarr_library import VIDEO_EXTS, destination, publish
     source = library_source(config, event, spool)
     require(source.is_absolute() and '..' not in source.parts and source != source.parent
             and source.resolve() == source, 'Unsicherer Extras-Quellpfad')
@@ -523,9 +531,14 @@ def library_import(config, event, spool, dry_run):
         if rel.suffix.lower() == '.nfo' and not usable_nfo(snapshot.read_bytes()):
             continue
         files.append((rel, snapshot, digest))
+    publish_extras(dest, files, dry_run, extras_only=True)
+
+
+def publish_extras(dest, files, dry_run, *, extras_only=False):
     count = publish(dest, files, dry_run)
-    action = f'DRY RUN OK: {count} Kopien geplant' if dry_run else f'EXTRAS OK: {count} kopiert'
-    log(f'{action}, {len(files) - count} bereits identisch. Ziel: {dest}. Kein Upload.')
+    action = f'DRY RUN OK: {count} Hardlinks geplant' if dry_run else f'EXTRAS OK: {count} Hardlinks angelegt'
+    suffix = ' Kein Upload.' if extras_only else ''
+    log(f'{action}, {len(files) - count} bereits identisch. Ziel: {dest}.{suffix}')
 
 
 def payload_for(plan, event, dest, config):
@@ -552,7 +565,7 @@ def run(config, event, args):
         require(config.get('XREL_CHECK', 'true') in {'true', 'false'}, 'XREL_CHECK muss true oder false sein')
     if event.get('sonarr_eventtype') == 'Test' or args.check:
         if extras_only:
-            action = 'Probelauf' if config.get('DRY_RUN', 'true') == 'true' or args.dry_run else 'Kopieren aktiv'
+            action = 'Probelauf' if config.get('DRY_RUN', 'true') == 'true' or args.dry_run else 'Hardlinks aktiv'
             log(f'CHECK OK: Sonarr übernimmt nur lokale Extras ({action}). Kein Netzwerkzugriff, kein Upload.')
             return
         from uppollo_connection_test import check_connection
@@ -620,8 +633,13 @@ def run(config, event, args):
                 except (ValueError, OSError, KeyError) as error:
                     log('WARNING: Frühe Pack-Sicherung nicht möglich: ' + str(error))
             if folder:
-                if capture_extras(folder, extras_spool):
-                    log('Extras: Quellordner vollständig geprüft und Sicherung bestätigt: ' + folder)
+                # Never retain hardlinks to unrelated jobs under the shared Blackhole root.
+                shared = is_blackhole and Path(folder) == Path(config.get('BLACKHOLE_BASE') or '/data/downloads/complete/tv')
+                original = Path(event.get('sonarr_episodefile_sourcepath', '')) if shared else None
+                if shared and (original.parent != Path(folder) or original.suffix.lower() not in VIDEO_EXTS):
+                    log('Extras: Gemeinsamer Blackhole-Ordner. Warte auf eindeutigen Videopfad.')
+                elif capture_extras(folder, extras_spool, single_video=original):
+                    log('Extras: Sicherung bestätigt für ' + str(original or folder))
                 else:
                     log('WARNING: Extras-Quellordner bereits bei Einzelmeldung nicht verfügbar: ' + folder)
             log('Einzelmeldung gespeichert; warte auf On Import Complete: ' + job)
@@ -633,11 +651,21 @@ def run(config, event, args):
         records = history(config, download)
         expected = blackhole_expected(config, event) if event.get('sonarr_download_client_type', '').lower() == 'usenet blackhole' else None
         plan = make_plan(event, records, expected)
+        root = Path(plan['root'])
+        require(series_path and Path(series_path) == series_root and series_root != series_root.parent,
+                'Unsicherer Serienordner')
+        require(root.is_absolute() and root != root.parent and root.resolve() == root
+                and all(root != other and root not in other.parents and other not in root.parents
+                        for other in (series_root, base)), 'Quelle, Serie und Transit müssen getrennt sein')
         source = event.get('sonarr_sourcepath')
         single = (Path(source) if source and len(plan['videos']) == 1
                   and source == plan['videos'][0].get('original') else None)
+        if not single and event.get('sonarr_download_client_type', '').lower() == 'usenet blackhole':
+            require(root != Path(config.get('BLACKHOLE_BASE') or '/data/downloads/complete/tv'),
+                    'Gemeinsamer Blackhole-Ordner ist kein Release')
         captured = capture_extras(plan['root'], extras_spool, single_video=single)
-        secured = captured or capture_available(plan['root'], extras_spool)
+        secured = captured or capture_available(single or root, extras_spool) or (
+            single is not None and capture_available(root, extras_spool))
         confirmed_snapshot = bool(getattr(args, 'saved_extras_confirmed', False))
         require(secured or args.no_extras_confirmed or confirmed_snapshot,
                 'Originalordner nicht mehr verfügbar: Vollständigkeit der Extras unbekannt. Kein Upload. Für bestätigte extrasfreie Replay-Aufträge --no-extras-confirmed nutzen.')
@@ -646,8 +674,6 @@ def run(config, event, args):
         extras = extras_for(plan, extras_spool, event.get('sonarr_series_imdbid', ''), single_video=single)
         if confirmed_snapshot:
             require(bool(extras), 'Bestätigte Extras-Sicherung ist leer')
-            for extra in extras:
-                require(hashlib.sha256(Path(extra['snapshot']).read_bytes()).hexdigest() == extra['sha256'], 'Extras-Sicherung wurde verändert')
             log('Extras: Vollständigkeit der vorhandenen Sicherung vom Betreiber für diesen Replay bestätigt.')
         filters = json.loads(config['FILTERS_JSON'])
         check_indexer(event, config, filters)
@@ -677,9 +703,9 @@ def run(config, event, args):
                 item = dict(relative=rel)
                 extras.append(item)
                 by_name[rel] = item
-            checksum = hashlib.sha256(data).hexdigest()
-            snapshot = extras_spool / ('srrdb-' + checksum + '.extra')
-            by_name[rel].update(validNfo=usable_nfo(data), sha256=checksum, snapshot=str(snapshot))
+            digest = hashlib.sha256(data).hexdigest()
+            snapshot = extras_spool / ('srrdb-' + digest + '.extra')
+            by_name[rel].update(validNfo=usable_nfo(data), sha256=digest, snapshot=str(snapshot))
         filter_nfo(plan, filters, extras)
         select_transit_layout(plan, extras)
         kind, transit_name = transit_spec(plan)
@@ -687,7 +713,12 @@ def run(config, event, args):
         require_empty_upload_target(config, plan)
         payload = payload_for(plan, event, dest, config)
         for rel, data in replacements.items():
-            store_nfo(Path(by_name[rel]['snapshot']), data)
+            snapshot = Path(by_name[rel]['snapshot'])
+            if snapshot.exists() or snapshot.is_symlink():
+                require(snapshot.is_file() and snapshot.resolve() == snapshot
+                        and checksum(snapshot) == by_name[rel]['sha256'], 'srrDB-NFO-Sicherung wurde verändert')
+            else:
+                store_nfo(snapshot, data)
         plan['extras'] = extras
         write_json(spool / 'plan.json', plan)
         with transit_locks(base, plan):
@@ -696,8 +727,18 @@ def run(config, event, args):
                 legacy = base / plan['transitFolder']
                 require(not legacy.exists() and not legacy.is_symlink(), 'Alter Release-Transit existiert noch; keine parallele Dateiübergabe')
                 log('Transit: Einzelne MKV ohne Extras wird direkt übergeben: ' + transit_name)
+            dry_run = config.get('DRY_RUN', 'true') == 'true' or args.dry_run
+            if extras:
+                # Only the transit uses corrected scene names. New srrDB NFOs have no local name.
+                library = destination(series_root, event)
+                sidecars = []
+                for item in extras:
+                    rel = (Path(item['original']).relative_to(root) if 'original' in item
+                           else Path(item['relative']))
+                    sidecars.append((rel, Path(item['snapshot']), item['sha256']))
+                publish_extras(library, sidecars, dry_run)
             log(f"PLAN OK: {plan['releaseType']}; {len(plan['videos'])} Videos; {len(extras)} Extras; Job={job}; Path={dest}")
-            if config.get('DRY_RUN', 'true') == 'true' or args.dry_run:
+            if dry_run:
                 log('DRY RUN OK: Kein Video-Transit und kein Upload; Plan/Extras-Sicherung gespeichert.')
                 return
             state = {'application': 'sonarr', 'release': plan['release'], 'transitFolder': plan['transitFolder'],
@@ -719,8 +760,11 @@ def run(config, event, args):
                     while parent != dest:
                         parent.chmod(0o755)
                         parent = parent.parent
-                os.link(original, target)
-                require(os.path.samefile(original, target), 'Hardlink-Verifizierung fehlgeschlagen')
+                if 'snapshot' in item:
+                    link_extra(original, target, item['sha256'])
+                else:
+                    os.link(original, target)
+                    require(os.path.samefile(original, target), 'Hardlink-Verifizierung fehlgeschlagen')
             require_empty_upload_target(config, plan)
             state['submittedAt'] = now()
             status('submitting')

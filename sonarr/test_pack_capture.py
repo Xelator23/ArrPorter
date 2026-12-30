@@ -1,4 +1,5 @@
 import json
+import shutil
 from pathlib import Path
 import tempfile
 import unittest
@@ -23,7 +24,7 @@ class PackCaptureTests(unittest.TestCase):
             with patch.object(s, 'http_json', return_value={'records':[row,row], 'totalRecords':2}):
                 self.assertEqual(s.pack_capture_root(config,event,grab),root)
             self.assertTrue(s.capture_extras(root,spool))
-            s.shutil.rmtree(root)
+            shutil.rmtree(root)
             self.assertTrue(s.capture_available(root,spool))
             names = {Path(json.loads(p.read_text())['original']).relative_to(root).as_posix()
                      for p in spool.glob('*.json')}

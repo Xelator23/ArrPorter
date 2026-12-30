@@ -1,6 +1,9 @@
 """Extras-only callbacks must reach neither the upload pipeline nor the network."""
 from argparse import Namespace
 import contextlib
+import errno
+import json
+import os
 from pathlib import Path
 import shutil
 import tempfile
@@ -8,6 +11,7 @@ import unittest
 from unittest.mock import patch, Mock
 
 import sonarr_uppollo as s
+import sonarr_library as library
 
 
 class LibraryTests(unittest.TestCase):
@@ -53,7 +57,7 @@ class LibraryTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'SONARR_EXTRAS_ONLY'):
             self.invoke()
 
-    def test_copy_only_current_extras_and_repeat(self):
+    def test_hardlink_only_current_extras_and_repeat(self):
         (self.src.parent / 'other.nfo').write_bytes(b'unrelated')
         (self.dest / 'older.nfo').write_bytes(b'other episode')
         (self.src / 'original.NFO').write_bytes(b'release')
@@ -64,16 +68,22 @@ class LibraryTests(unittest.TestCase):
             (self.src / name).write_bytes(b'excluded')
         (self.src / 'Sample').mkdir()
         (self.src / 'Sample' / 'sample.nfo').write_bytes(b'sample')
-        self.invoke()
-        self.invoke()
+        with patch.object(shutil, 'copyfile', side_effect=AssertionError('unexpected copy')):
+            self.invoke()
+            self.invoke()
         self.assertEqual({p.name for p in self.dest.iterdir()},
                          {self.video.name, 'older.nfo', 'original.NFO', 'Subs'})
         self.assertEqual((self.dest / 'older.nfo').read_bytes(), b'other episode')
         self.assertEqual(self.video.read_bytes(), b'video')
         self.assertEqual((self.dest / 'original.NFO').read_bytes(), b'release')
-        self.assertFalse((self.dest / 'original.NFO').samefile(self.src / 'original.NFO'))
+        self.assertTrue((self.dest / 'original.NFO').samefile(self.src / 'original.NFO'))
         self.assertEqual(len(list((self.dest / 'Subs').iterdir())), 8)
         self.assertEqual((self.dest / 'Subs/original.de.IFO').read_bytes(), b'sub')
+        snapshots = list(self.base.rglob('*.extra'))
+        self.assertEqual(len(snapshots), 9)
+        for path in [self.dest / 'original.NFO', *(self.dest / 'Subs').iterdir()]:
+            self.assertTrue(path.samefile(self.src / path.relative_to(self.dest)))
+            self.assertEqual(sum(path.samefile(snap) for snap in snapshots), 1)
         self.assertEqual({p.name for p in self.base.iterdir()}, {'_state', '_events', '_logs'})
         self.assertFalse(list((self.base / '_state').glob('*.json')))
 
@@ -88,10 +98,62 @@ class LibraryTests(unittest.TestCase):
         self.invoke(sonarr_episodefile_paths='', sonarr_episodefile_sourcefolder=str(episode),
                     sonarr_episodefile_sourcepath=str(episode / 'video.mkv'))
         self.assertFalse((self.dest / 'release.nfo').exists())
+        snapshots = list(self.base.rglob('*.extra'))
+        self.assertEqual(len(snapshots), 2)
         shutil.rmtree(self.src)
         self.invoke(sonarr_episodefile_paths=f'{self.video}|{second}', sonarr_episodefile_count='2')
         self.assertEqual((self.dest / 'release.nfo').read_bytes(), b'pack')
         self.assertEqual((self.dest / 'Episode01' / 'original.srt').read_bytes(), b'episode')
+        for snapshot in snapshots:
+            self.assertTrue(any(snapshot.samefile(p) for p in self.dest.rglob('*') if p.is_file()))
+
+    def test_cross_device_capture_never_copies(self):
+        source = self.src / 'release.nfo'
+        source.write_bytes(b'notes')
+        with patch.object(os, 'link', side_effect=OSError(errno.EXDEV, 'cross device')), \
+             self.assertRaisesRegex(ValueError, 'Hardlink.*Dateisysteme'):
+            self.invoke()
+        self.assertFalse(list(self.base.rglob('*.extra')))
+        self.assertFalse((self.dest / source.name).exists())
+        self.assertEqual(source.read_bytes(), b'notes')
+
+    def test_second_link_failure_undoes_only_own_links(self):
+        files = []
+        for name in ('existing.nfo', 'episode.idx', 'episode.sub'):
+            source = self.src / name
+            source.write_bytes(name.encode())
+            files.append((Path(name), source, library.checksum(source)))
+        existing = self.dest / 'existing.nfo'
+        existing.write_bytes(b'existing.nfo')
+        original = existing.stat()
+        real_link = os.link
+        def link(source, target, **kwargs):
+            if target.suffix == '.sub':
+                raise OSError(errno.EXDEV, 'cross device')
+            real_link(source, target, **kwargs)
+        with patch.object(os, 'link', side_effect=link), self.assertRaisesRegex(ValueError, 'Hardlink'):
+            library.publish(self.dest, files, False)
+        self.assertTrue(os.path.samestat(existing.stat(), original))
+        self.assertFalse((self.dest / 'episode.idx').exists())
+        self.assertFalse((self.dest / 'episode.sub').exists())
+
+    def test_changed_hardlink_or_redirected_record_stops_before_library(self):
+        source = self.src / 'episode.srt'
+        source.write_bytes(b'initial')
+        self.args.dry_run = True
+        self.invoke()
+        self.args.dry_run = False
+        source.write_bytes(b'changed')
+        with self.assertRaisesRegex(ValueError, 'Sicherung'):
+            self.invoke()
+        source.write_bytes(b'initial')
+        record = next(self.base.glob('_events/*/library-extras/*.json'))
+        data = json.loads(record.read_text())
+        data['snapshot'] = str(source)
+        record.write_text(json.dumps(data))
+        with self.assertRaisesRegex(ValueError, 'Zuordnung'):
+            self.invoke()
+        self.assertFalse((self.dest / source.name).exists())
 
     def test_single_file_does_not_import_other_downloads(self):
         for name in ('one.mkv', 'one.de.srt', 'one.nfo', 'one.ifo', 'one.de.sup',

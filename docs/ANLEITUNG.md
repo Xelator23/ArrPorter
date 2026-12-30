@@ -8,7 +8,7 @@ Die folgenden Mounts und Containerbefehle zeigen die Einrichtung auf **Unraid mi
 
 Für die Übergabe brauchst du einen funktionierenden Radarr- oder Sonarr-Import und einen upPollo-Server mit aktivierter API. Der Cleanup benötigt zusätzlich qBittorrent mit Web-API. Der jeweilige Dienst braucht Lesezugriff auf den ursprünglichen Download und die importierte Datei. upPollo und qBittorrent müssen Transit und endgültiges Seeding-Ziel unter den erwarteten Pfaden sehen. Für den integrierten Cleanup braucht der Dienst zusätzlich Zugriff auf die datierten upPollo-Logs und das Seeding-Ziel.
 
-Wenn Sonarr ausschließlich lokale NFOs und Untertitel kopieren soll, folge der [Anleitung für den Extras-Modus](SONARR.md#nur-extras-in-die-bibliothek-kopieren). Dafür sind keine upPollo-Zugangsdaten erforderlich.
+Wenn Sonarr ausschließlich lokale NFOs und Untertitel verlinken soll, folge der [Anleitung für den Extras-Modus](SONARR.md#nur-extras-ohne-upload). Dafür sind keine upPollo-Zugangsdaten erforderlich.
 
 Beispiel für Docker-Pfadzuordnungen. Container-Namen und Hostordner sind Beispiele; die Containerpfade in der mittleren Spalte werden von den Befehlen unten verwendet.
 
@@ -18,7 +18,9 @@ Beispiel für Docker-Pfadzuordnungen. Container-Namen und Hostordner sind Beispi
 | Ein gemeinsamer Datenordner, z. B. `/mnt/user/data` | `/data` | Download-Client, Arr, upPollo und qBittorrent. Rechte passend zur jeweiligen Aufgabe. |
 | upPollo-Logverzeichnis, z. B. `/mnt/user/appdata/uppollo/logs` | `/uppollo-logs` | Radarr und Sonarr, nur lesbar. Tagesdateien `upPollo_api_YYYY-MM-DD.log`. |
 
-Lege Bibliothek, Transit und Seeding-Ziel als **getrennte** Verzeichnisse an. Bibliothek und Transit müssen Hardlinks erlauben: am besten ein gemeinsames `/data`-Mount statt separater Docker-Mounts für Unterordner. Verschiedene Dateisysteme oder Mounts können `Invalid cross-device link` verursachen. Dieselben Containerpfade allein reichen nicht. Verzeichnisse vorab anlegen; die Arr-Dienstbenutzer brauchen passende Rechte. Keine Dateien aus einem produktiven Transit löschen, um einen Test zu wiederholen.
+Lege Bibliothek, Transit und Seeding-Ziel als **getrennte** Verzeichnisse an. Bibliothek und Transit müssen Hardlinks erlauben. Für [Sonarr-Extras](SONARR.md#extras-im-staffelordner) muss auch der Downloadordner auf demselben Dateisystem liegen. Sonarr benötigt die Berechtigung, Hardlinks auf die Quelldateien anzulegen, sowie Schreibzugriff auf das Auftragsverzeichnis und den Staffelordner. Bei einem Fehler bricht ArrPorter ab, ohne auf Kopien auszuweichen.
+
+Verwende in Docker möglichst einen gemeinsamen `/data`-Mount. Verschiedene Dateisysteme oder Mounts können `Invalid cross-device link` verursachen. Dieselben Containerpfade allein reichen nicht. Lege die Verzeichnisse vorab mit den passenden Rechten an. Lösche keine Dateien aus einem produktiven Transit, um einen Test zu wiederholen.
 
 ## 2. Skripte installieren
 
@@ -59,7 +61,7 @@ Bearbeite **nur die lokalen Kopien** `arrporter.conf` im Projektstamm und die zw
 | `RADARR_BLACKHOLE_BASE` (Radarr) | Optionaler gemeinsamer Ordner für Film-Downloads. [Lose Videos und eigene Release-Ordner unterscheiden](RADARR.md#einzelne-filme-im-gemeinsamen-downloadordner). |
 | `BLACKHOLE_BASE` (Sonarr) | Oberordner für abgeschlossene Blackhole-Downloads, aus Sicht von Sonarr. Bei diesem Client ist die ursprüngliche Downloadseite nicht verfügbar. |
 | `RADARR_DRY_RUN` / `SONARR_DRY_RUN` | Zum Start `true`. Erst nach Prüfung auf `false` stellen. |
-| `SONARR_EXTRAS_ONLY` | Standard `false`. Mit `true` übernimmt Sonarr ausschließlich [lokale NFOs und Untertitel](SONARR.md#nur-extras-in-die-bibliothek-kopieren). Der Test bleibt lokal. `SONARR_DRY_RUN=true` zeigt nur die geplanten Kopien. |
+| `SONARR_EXTRAS_ONLY` | Mit `false` (Standard) verlinkt ArrPorter die geprüften Extras im Staffelordner und übergibt das Release an upPollo. Mit `true` verlinkt es ausschließlich [lokale Extras](SONARR.md#nur-extras-ohne-upload). Der Test bleibt dann lokal. |
 | `XREL_CHECK` | Standard ist `true`. xREL schlägt die Schreibweise passender MKV-Namen vor. Ein eindeutiger, geprüfter Dateiname in der srrDB-Liste hat Vorrang. `false` deaktiviert nur die xREL-Abfrage für beide Dienste. |
 
 Beispiel-Filter: `EXCLUDED_GROUPS=('FuN' 'FUN-Low')` sperrt **beide** Endungen unabhängig von der Schreibweise. Kein führender Bindestrich; `FuN` allein sperrt `-FUN-Low` nicht. Persönliche Gruppen, die der Encoder separat übergibt, hier ergänzen. Weitere Optionen: gesperrte Quellen (`EXCLUDED_INDEXERS`), NFO-Pflicht je Gruppe, erlaubte Auflösungen und gesperrte Tags. Mindestens eine ausdrücklich erlaubte Auflösung muss erkannt werden. Eigene Filter vor dem Livebetrieb prüfen.
@@ -82,7 +84,7 @@ docker exec -e radarr_eventtype=Test Radarr bash /scripts/arrporter/radarr/radar
 docker exec -e sonarr_eventtype=Test Sonarr bash /scripts/arrporter/sonarr/sonarr-uppollo.sh
 ```
 
-1. Mit aktiviertem Probelauf ein Release importieren. Unter `TRANSIT_BASE/_logs/` nach `DRY RUN OK`, `SKIP` oder einer Fehlerursache sehen. ArrPorter prüft die Radarr-Extras im temporären Verzeichnis. Erst im Livebetrieb gleicht der Hook den NFO-Bestand im Filmordner ab. Ein Fehler beim srrDB-Abgleich lässt die Bibliotheks-NFOs erhalten. Findet die Chain im Download keine NFO, bewahrt sie eine vorhandene NFO mit dem Namen der aktuellen Videodatei im Filmordner. Sonarr speichert Event- und Extras-Kopien auch im Probelauf.
+1. Mit aktiviertem Probelauf ein Release importieren. Unter `TRANSIT_BASE/_logs/` nach `DRY RUN OK`, `SKIP` oder einer Fehlerursache sehen. ArrPorter prüft die Radarr-Extras im temporären Verzeichnis. Erst im Livebetrieb gleicht der Hook den NFO-Bestand im Filmordner ab. Ein Fehler beim srrDB-Abgleich lässt die Bibliotheks-NFOs erhalten. Findet die Chain im Download keine NFO, bewahrt sie eine vorhandene NFO mit dem Namen der aktuellen Videodatei im Filmordner. Sonarr speichert auch im Probelauf Ereignisse und sichert Extras unter `_events/`. Dabei entstehen keine neuen Extras im Staffelordner und kein Video-Transit.
 2. Release-Name, Anzahl, Extras und Ziel prüfen. In Sonarr ist erst die Sammelmeldung für ein Staffelpack maßgeblich. Kein aktuelles Extra aus einem alten Bibliotheksrelease hinzumischen.
 3. Für den gewünschten Dienst `RADARR_DRY_RUN=false` oder `SONARR_DRY_RUN=false` in der gemeinsamen Datei setzen. Bei einem neuen Import bedeutet `HTTP 2xx` (Radarr) bzw. `QUEUED` (Sonarr) nur die Annahme der Anfrage. Den tatsächlichen Erfolg in upPollo und qBittorrent prüfen.
 
@@ -132,7 +134,7 @@ Für separat archivierte Untertitel liest ArrPorter zusätzlich die Subs-SRR-Met
 
 Im Radarr-Livebetrieb teilen sich Filmordner, Auftragsverzeichnis und Transit die nachgeladene NFO über [Hardlinks](RADARR.md#srrdb-im-probelauf-prüfen). Bei SABnzbd, NZBGet und Usenet Blackhole ersetzt ArrPorter zusätzlich eine vorhandene Download-NFO mit abweichender CRC32 unter ihrem bisherigen Namen. Dafür braucht der Radarr-Dienst Schreibzugriff auf das Verzeichnis der NFO. Fehlt sie, legt ArrPorter dort keine Datei an. Quell-Torrents bleiben unverändert.
 
-Sonarr speichert die NFO bei den Extras des Auftrags und verwendet diese Sicherung für den Transit. Im Probelauf testen beide Dienste den Abruf und die Prüfsumme, ohne die Download-NFO zu ändern. Bei einer ergänzten Datei steht im Joblog `lokal fehlend` zusammen mit der CRC32 des Originals.
+Sonarr speichert die nachgeladene NFO bei den Extras des Auftrags und verlinkt sie im Livebetrieb im Staffelordner und im Transit. Die ursprüngliche Download-NFO bleibt in Sonarr unverändert. Im Probelauf testen beide Dienste den Abruf und die Prüfsumme, ohne die Download-NFO zu ändern. Bei einer ergänzten Datei steht im Joblog `lokal fehlend` zusammen mit der CRC32 des Originals.
 
 Bei „Kein Eintrag“ laufen die lokalen Prüfungen wie bisher weiter. Bei einem Timeout während des Verbindungsaufbaus oder Lesens wiederholt ArrPorter den betroffenen srrDB-Abruf nach zwei Sekunden einmal. Das Socket-Timeout beträgt beim ersten Versuch 15 Sekunden, beim zweiten 30 Sekunden. Scheitert auch dieser Versuch, nennt die Fehlermeldung die betroffene URL. Netzwerkfehler, unlesbare Metadaten und angekündigte Subs ohne auswertbare Dateiliste brechen die Übergabe ab. Prüfe das Joblog, behebe die Ursache und stoße den Import-Hook erneut an. Bereits vorhandene Jobstatus werden weiterhin gegen doppelte Übergaben geschützt.
 

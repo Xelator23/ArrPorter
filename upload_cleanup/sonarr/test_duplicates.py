@@ -142,6 +142,8 @@ class CleanupTests(unittest.TestCase):
         return d.cleanup_job(self.config, self.job, self.attempts, BEFORE, apply)
 
     def test_check_and_apply_preserve_library_snapshots_other_jobs_and_prevent_replay(self):
+        library_nfo = self.library / 'original.nfo'
+        os.link(self.snapshot, library_nfo)
         initial = self.state_path.read_bytes()
         self.cleanup(False)
         self.assertEqual(self.state_path.read_bytes(), initial)
@@ -150,6 +152,7 @@ class CleanupTests(unittest.TestCase):
         self.assertFalse(self.dest.exists())
         self.assertEqual(self.video.read_bytes(), b'video-content')
         self.assertEqual(self.snapshot.read_bytes(), b'original nfo')
+        self.assertTrue(library_nfo.samefile(self.snapshot))
         self.assertEqual(self.other.read_bytes(), self.other_before)
         state = d.read_json(self.state_path)
         self.assertEqual(state['status'], 'skipped_duplicate')

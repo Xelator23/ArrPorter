@@ -22,8 +22,9 @@ class XrelPipelineTests(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name).resolve()
-        self.library = self.root / 'library'
-        self.library.mkdir()
+        self.series = self.root / 'library'
+        self.library = self.series / 'Season 01'
+        self.library.mkdir(parents=True)
         self.video = self.library / 'Renamed by Sonarr.mkv'
         self.video.write_bytes(b'original video bytes')
         self.upload = self.root / 'upload'
@@ -33,7 +34,8 @@ class XrelPipelineTests(unittest.TestCase):
                            TRANSIT_BASE=str(self.base), DRY_RUN='false', FILTERS_JSON='[]',
                            CLIENT_UPLOAD_BASE=str(self.upload))
         self.event = dict(sonarr_eventtype='Download', sonarr_download_id='test-download', sonarr_series_id='1',
-                          sonarr_series_path=str(self.library), sonarr_episodefile_paths=str(self.video),
+                          sonarr_series_path=str(self.series), sonarr_episodefile_paths=str(self.video),
+                          sonarr_episodefile_count='1', sonarr_sourcepath=str(self.root / 'download'),
                           sonarr_series_tmdbid='61178')
         self.original_name = 'series.s01e01-weebpinn.mkv'
         self.corrected_name = 'Series.S01E01-WeebPinn.mkv'
@@ -102,6 +104,8 @@ class XrelPipelineTests(unittest.TestCase):
         (root / 'Subs').mkdir(parents=True)
         extras = {'episode.nfo': ('grp-101.nfo', b'release notes'),
                   'episode.de.srt': ('grp-101.srt', b'German subtitles'),
+                  'Subs/episode.idx': ('Subs/grp-101.idx', b'VobSub index'),
+                  'Subs/episode.sub': ('Subs/grp-101.sub', b'VobSub subtitles'),
                   'Subs/episode.ifo': ('Subs/grp-101.ifo', b'DVD information'),
                   'Subs/episode.sup': ('Subs/grp-101.sup', b'PGS subtitles')}
         details = {'name': release, 'files': [], 'archived-files': [
@@ -124,15 +128,151 @@ class XrelPipelineTests(unittest.TestCase):
         self.assertEqual({p.relative_to(dest).as_posix() for p in dest.rglob('*') if p.is_file()}, expected)
         self.assertTrue((dest / 'grp-101.mkv').samefile(self.video))
         self.assertEqual(self.video.read_bytes(), b'original video bytes')
-        self.assertEqual(list(self.library.iterdir()), [self.video])
+        self.assertEqual({p.relative_to(self.library).as_posix() for p in self.library.rglob('*') if p.is_file()},
+                         set(extras) | {self.video.name})
         by_source = {item['original']: item for item in planned['extras']}
         self.assertEqual({p.relative_to(root).as_posix() for p in root.rglob('*') if p.is_file()}, set(extras))
         for original, (target, data) in extras.items():
             item = by_source[str(root / original)]
             self.assertEqual(item['relative'], target)
             self.assertTrue((dest / target).samefile(item['snapshot']))
+            self.assertTrue((self.library / original).samefile(item['snapshot']))
+            self.assertTrue((root / original).samefile(item['snapshot']))
             self.assertEqual((dest / target).read_bytes(), data)
             self.assertEqual((root / original).read_bytes(), data)
+
+    def test_corrected_nfo_links_verified_bytes_without_changing_the_download(self):
+        release = self.plan['release']
+        self.plan['transitFolder'] = release
+        self.config['XREL_CHECK'] = 'false'
+        root = Path(self.plan['root'])
+        root.mkdir()
+        source = root / 'local.nfo'
+        source.write_bytes(b'local version\r\n')
+        original = b'original notes\n'
+        details = {'name': release, 'files': [
+            {'name': 'grp-101.nfo', 'crc': f'{zlib.crc32(original):08X}'}],
+            'archived-files': [{'name': self.original_name, 'crc': f'{zlib.crc32(self.video.read_bytes()):08X}'}]}
+        def fetch(url):
+            return original if url.endswith('/grp-101.nfo') else json.dumps(details).encode()
+        with patch.object(srrdb_check, 'fetch', side_effect=fetch), \
+             patch.object(s, 'http_json', return_value={'status': 'queued'}) as post:
+            self.args.dry_run = True
+            s.run(self.config, self.event, self.args)
+            self.assertEqual(list(self.library.iterdir()), [self.video])
+            self.assertFalse((self.base / release).exists())
+            self.assertEqual(source.read_bytes(), b'local version\r\n')
+            post.assert_not_called()
+            self.args.dry_run = False
+            s.run(self.config, self.event, self.args)
+            post.assert_called_once()
+        snapshot = json.loads(next((self.base / '_events').glob('*/plan.json')).read_text())['extras'][0]['snapshot']
+        nfo = self.library / source.name
+        self.assertTrue(nfo.samefile(snapshot))
+        self.assertTrue(nfo.samefile(self.base / release / 'grp-101.nfo'))
+        self.assertEqual(nfo.read_bytes(), original)
+        self.assertFalse((self.library / 'grp-101.nfo').exists())
+        self.assertFalse(nfo.samefile(source))
+        self.assertEqual(source.read_bytes(), b'local version\r\n')
+
+    def test_early_hardlink_survives_download_removal_and_transit_unlink(self):
+        self.args.no_extras_confirmed = False
+        self.config['XREL_CHECK'] = 'false'
+        root = Path(self.plan['root'])
+        root.mkdir()
+        source = root / 'episode.srt'
+        source.write_bytes(b'subtitles')
+        early = dict(self.event, sonarr_episodefile_paths='', sonarr_episodefile_sourcefolder=str(root))
+        with patch.object(srrdb_check, 'fetch', return_value=b'[]'), \
+             patch.object(s, 'http_json', return_value={'status': 'queued'}) as post:
+            s.run(self.config, early, self.args)
+            post.assert_not_called()
+            snapshot = next((self.base / '_events').glob('*/extras/*.extra'))
+            self.assertTrue(source.samefile(snapshot))
+            self.assertFalse((self.library / source.name).exists())
+            source.unlink()
+            root.rmdir()
+            s.run(self.config, self.event, self.args)
+            post.assert_called_once()
+        target = self.library / source.name
+        transit = self.base / self.plan['transitFolder'] / source.name
+        self.assertTrue(target.samefile(snapshot))
+        self.assertTrue(target.samefile(transit))
+        transit.unlink()
+        self.assertEqual(target.read_bytes(), b'subtitles')
+
+    def test_library_conflict_blocks_both_subtitle_files_and_upload(self):
+        self.config['XREL_CHECK'] = 'false'
+        root = Path(self.plan['root'])
+        root.mkdir()
+        (root / 'episode.idx').write_bytes(b'index')
+        (root / 'episode.sub').write_bytes(b'current subtitles')
+        old = self.library / 'episode.sub'
+        old.write_bytes(b'previous subtitles')
+        with patch.object(srrdb_check, 'fetch', return_value=b'[]'), patch.object(s, 'http_json') as post:
+            with self.assertRaisesRegex(ValueError, 'Namenskonflikt'):
+                s.run(self.config, self.event, self.args)
+            post.assert_not_called()
+        self.assertFalse((self.library / 'episode.idx').exists())
+        self.assertEqual(old.read_bytes(), b'previous subtitles')
+        self.assertFalse((self.base / self.plan['transitFolder']).exists())
+        self.assertFalse(list((self.base / '_state').glob('*.json')))
+
+    def test_loose_blackhole_links_only_the_current_episode_even_at_first_callback(self):
+        root = Path(self.plan['root'])
+        (root / 'Other').mkdir(parents=True)
+        video = root / 'episode.mkv'
+        sub = root / 'episode.de.srt'
+        sub.write_bytes(b'current')
+        (root / 'other.nfo').write_bytes(b'unrelated')
+        (root / 'Other' / 'episode.nfo').write_bytes(b'unrelated')
+        self.plan['videos'][0]['original'] = str(video)
+        self.config.update(BLACKHOLE_BASE=str(root), XREL_CHECK='false')
+        self.event.update(sonarr_download_client_type='Usenet Blackhole', sonarr_sourcepath=str(video))
+        early = dict(self.event, sonarr_episodefile_paths='', sonarr_episodefile_sourcefolder=str(root),
+                     sonarr_episodefile_sourcepath=str(video))
+        with patch.object(s, 'blackhole_expected', return_value={'1'}), \
+             patch.object(s, 'pack_capture_root', return_value=None), \
+             patch.object(srrdb_check, 'fetch', return_value=b'[]'), \
+             patch.object(s, 'http_json', return_value={'status': 'queued'}) as post:
+            s.run(self.config, early, self.args)
+            saved = list(self.base.rglob('*.extra'))
+            self.assertEqual(len(saved), 1)
+            self.assertTrue(saved[0].samefile(sub))
+            s.run(self.config, self.event, self.args)
+            post.assert_called_once()
+        self.assertTrue((self.library / sub.name).samefile(sub))
+        self.assertFalse(list(self.library.rglob('*.nfo')))
+
+    def test_filter_stops_before_library_and_transit_links(self):
+        root = Path(self.plan['root'])
+        root.mkdir()
+        (root / 'episode.srt').write_bytes(b'current')
+        with patch.object(s, 'filter_plan', side_effect=ValueError('FILTER: blocked')), \
+             patch.object(s, 'http_json') as post, self.assertRaisesRegex(ValueError, 'FILTER'):
+            s.run(self.config, self.event, self.args)
+        post.assert_not_called()
+        self.assertFalse((self.library / 'episode.srt').exists())
+        self.assertFalse((self.base / self.plan['transitFolder']).exists())
+
+    def test_pack_with_multiple_season_targets_does_not_guess_where_to_link_extras(self):
+        self.config['XREL_CHECK'] = 'false'
+        root = Path(self.plan['root'])
+        root.mkdir()
+        (root / 'pack.nfo').write_bytes(b'pack details')
+        second = self.series / 'Season 02' / 'another.mkv'
+        second.parent.mkdir()
+        second.write_bytes(b'video')
+        self.plan['releaseType'] = 'SeasonPack'
+        self.plan['videos'].append(dict(imported=str(second), relative='series.s02e01-weebpinn.mkv'))
+        self.event.update(sonarr_episodefile_paths=f'{self.video}|{second}', sonarr_episodefile_count='2')
+        with patch.object(srrdb_check, 'fetch', return_value=b'[]'), patch.object(s, 'http_json') as post:
+            with self.assertRaisesRegex(ValueError, 'Mehrere Zielordner'):
+                s.run(self.config, self.event, self.args)
+            post.assert_not_called()
+        self.assertFalse(list(self.series.rglob('*.nfo')))
+        self.assertFalse((self.base / self.plan['transitFolder']).exists())
+        self.assertFalse(list((self.base / '_state').glob('*.json')))
 
     def test_loose_episode_ignores_other_cached_ifo_and_sup(self):
         root = Path(self.plan['root'])
@@ -165,6 +305,7 @@ class XrelPipelineTests(unittest.TestCase):
         self.assertFalse(list((self.base / '_events').glob('*/plan.json')))
         self.assertFalse(list((self.base / '_state').glob('*.json')))
         self.assertEqual(subtitle.read_bytes(), b'subtitles')
+        self.assertEqual(list(self.library.iterdir()), [self.video])
 
     def test_403_switch_logged_before_srrdb_dry_run(self):
         denied = HTTPError('https://api.xrel.to/', 403, 'Forbidden', {}, io.BytesIO())

@@ -4,6 +4,10 @@
 
 ## Dezember 2026
 
+### 30. Dezember – Sonarr verlinkt Extras im Staffelordner
+
+Sonarr verlinkt NFOs, Untertitel und IFO-Dateien jetzt auch im Upload-Modus im Ordner der importierten Folgen. Beide Modi verwenden Hardlinks für lokale Extras. Download, Transit und Bibliothek müssen auf demselben Dateisystem liegen. [Einstellungen und Beispiel](docs/SONARR.md#extras-im-staffelordner)
+
 ### 29. Dezember – Nachgeladene Radarr-NFOs im Download und in der Bibliothek
 
 Bei SABnzbd, NZBGet und Usenet Blackhole ersetzt ArrPorter im Radarr-Livebetrieb eine vorhandene NFO mit abweichender CRC32 am ursprünglichen Downloadpfad. Fehlt die Datei, legt ArrPorter dort keine an. Quell-Torrents bleiben unverändert. Filmordner, Auftragsverzeichnis und Transit teilen sich die geprüfte Original-NFO von srrDB über Hardlinks. [Details und Verhalten bei Upgrades](docs/RADARR.md#srrdb-im-probelauf-prüfen)
@@ -30,7 +34,7 @@ Bei HTTP 403 auf `api.xrel.to` wiederholt ArrPorter die Abfrage über `api-alter
 
 ### 13. Dezember – Sonarr nur für Extras
 
-Mit `SONARR_EXTRAS_ONLY=true` kopiert Sonarr lokale NFOs und Untertitel in die Bibliothek, ohne eine externe API aufzurufen oder Videos zu übergeben. `SONARR_DRY_RUN=true` zeigt zuerst die geplanten Kopien. [Einrichtung](docs/SONARR.md#nur-extras-in-die-bibliothek-kopieren) · [Änderung](https://github.com/Xelator23/ArrPorter/commit/dc888da21b26e1d23e6ce06ca8b3e85be6981a3a)
+Mit `SONARR_EXTRAS_ONLY=true` übernimmt Sonarr lokale NFOs und Untertitel in die Bibliothek, ohne eine externe API aufzurufen oder Videos zu übergeben. `SONARR_DRY_RUN=true` zeigt zuerst die geplanten Änderungen. [Einrichtung](docs/SONARR.md#nur-extras-ohne-upload) · [Änderung](https://github.com/Xelator23/ArrPorter/commit/dc888da21b26e1d23e6ce06ca8b3e85be6981a3a)
 
 ### 11. Dezember – xREL-Abgleich
 

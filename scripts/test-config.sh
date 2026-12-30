@@ -80,7 +80,7 @@ printf 'original' > download/Episode.nfo
 sonarr_eventtype=Download sonarr_series_id=1 sonarr_download_id=test sonarr_series_path="$PWD/series" \
     sonarr_episodefile_paths="$PWD/series/Season 01/Renamed.mkv" sonarr_sourcepath="$PWD/download" \
     bash sonarr/sonarr-uppollo.sh
-cmp download/Episode.nfo 'series/Season 01/Episode.nfo'
+[[ download/Episode.nfo -ef 'series/Season 01/Episode.nfo' ]]
 [[ ! -e work/download ]]
 echo 'SONARR_EXTRAS_ONLY=invalid' >> arrporter.conf
 if sonarr_eventtype=Test bash sonarr/sonarr-uppollo.sh; then exit 1; fi

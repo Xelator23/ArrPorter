@@ -15,8 +15,10 @@ SPECIAL_GROUP=''
 CLIENT_SPECIAL_BASE='/data/torrents/special'
 RADARR_DRY_RUN=true
 SONARR_DRY_RUN=true
-# Nur lokale NFOs und Untertitel zur Serie kopieren. Keine Übergabe an upPollo.
-# SONARR_DRY_RUN=true zeigt dabei nur die geplanten Änderungen.
+# false übergibt das Release an upPollo und verlinkt Extras im Staffelordner.
+# true verlinkt nur lokale Extras im Staffelordner, ohne Upload.
+# Beide Modi brauchen Hardlinks zwischen Download, Transit und Bibliothek.
+# SONARR_DRY_RUN=true prüft den Import ohne neue Links in der Bibliothek oder Upload.
 SONARR_EXTRAS_ONLY=false
 # MKV-Schreibweise vor srrDB anhand eines vorhandenen xREL-Eintrags korrigieren.
 # Gilt fuer beide Dienste; ohne Eintrag weiter. Keine Zugangsdaten erforderlich.

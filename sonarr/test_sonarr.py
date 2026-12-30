@@ -166,6 +166,7 @@ class PipelineTests(unittest.TestCase):
                 s.run(config, event, args)
                 post.assert_not_called()
                 self.assertFalse((base / release).exists())
+                self.assertFalse((library / 'original.nfo').exists())
                 if local_present:
                     self.assertEqual(local.read_bytes(), b'Original\r\n')
                     local.unlink()
@@ -178,6 +179,8 @@ class PipelineTests(unittest.TestCase):
                 post.assert_called_once()
             extra = json.loads(next((base / '_events').glob('*/plan.json')).read_text())['extras'][0]
             self.assertTrue((base / release / 'original.nfo').samefile(extra['snapshot']))
+            self.assertTrue((library / 'original.nfo').samefile(extra['snapshot']))
+            self.assertFalse(local.exists())
             self.assertEqual((base / release / 'original.nfo').read_bytes(), original)
             self.assertEqual(extra['sha256'], hashlib.sha256(original).hexdigest())
 
