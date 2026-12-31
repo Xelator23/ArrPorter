@@ -39,6 +39,22 @@ class SourceTests(unittest.TestCase):
         self.assertEqual(jobs[0]['source'], 'Blackhole')
         self.assertEqual(jobs[0]['client'], 'JDOWNLOADER')
 
+    def test_legacy_types_only_match_the_same_application_without_overriding_rules(self):
+        rules = [dict(kind='client', name=app, match=app) for app in ('qBittorrent', 'SABnzbd', 'NZBGet')]
+        jobs = [dict(clientType='qbittorrent', source='Torrent'),
+                dict(clientType='sabnzbd', source='Usenet', client=''),
+                dict(clientType='NZBGET', source='Usenet'),
+                dict(clientType='usenet blackhole', source='Blackhole'),
+                dict(clientType='SABnzbd', client='SAB Büro', source='Usenet'),
+                dict(source='Usenet'), dict(clientType='qbittorrent', source='Blackhole')]
+        ui.assign(jobs, rules + [JD, FTP])
+        self.assertEqual([j['sourceIndex'] for j in jobs], [0, 1, 2, -1, -1, -1, -1])
+        self.assertTrue(all(j.get('sourceViaType') for j in jobs[:3]))
+        self.assertEqual(jobs[1]['client'], '')
+        ui.assign(jobs, rules + [dict(TYPE, match='sabnzbd'), *ui.DEFAULTS])
+        self.assertEqual([j['sourceIndex'] for j in jobs], [4, 3, 5, 6, 3, 5, 6])
+        self.assertFalse(any(j.get('sourceViaType') for j in jobs))
+
     def test_defaults_are_read_only_until_first_save(self):
         current = ui.read_sources(self.root)
         self.assertEqual(current['items'], current['defaults'])

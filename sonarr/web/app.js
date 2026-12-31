@@ -11,6 +11,7 @@ const statuses = {
   error: ['Fehler', 'danger'], blocked: ['Blockiert', 'warn'], waiting: ['Wartend', 'warn'],
   pending: ['Offen', 'warn'], ready: ['Bereit', 'ok'], tested: ['Geprüft', 'ok'],
   queued: ['Übergeben', 'on'], transit: ['Im Transit', 'on'], ignored: ['Ignoriert', ''],
+  absent: ['Kein Transit', ''], unverified: ['Nicht prüfbar', 'warn'], superseded: ['Abgelöst', ''],
   cleaned: ['Bereinigt', 'ok'], duplicate: ['Duplikat', ''], skipped: ['Übersprungen', '']
 };
 const modes = {off: 'Aus', manual: 'Manuell', auto: 'Automatisch'};
@@ -224,10 +225,10 @@ function mergedJobs() {
     const key = 'sonarr/' + report.job;
     const existing = all.get(key);
     // A previous log error may still have an actionable recovery report.
-    const resolved = ['cleaned', 'duplicate'].includes(existing?.status)
+    const resolved = ['cleaned', 'duplicate', 'transit', 'absent', 'unverified', 'superseded'].includes(existing?.status)
       || (existing?.status === 'error' && report.status === 'queued');
     const row = {...existing, ...report, service: 'sonarr', recovery: !resolved};
-    if (resolved) Object.assign(row, existing);
+    if (resolved) Object.assign(row, existing, {message: existing.message});
     all.set(key, row);
   }
   return Array.from(all.values()).sort((a, b) => (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0));
@@ -376,7 +377,7 @@ function diagram() {
   graph.querySelector('.to-transit').onclick = () => go('jobs');
   drawInputs(graph);
   for (const [key, label] of Object.entries({...services, uppollo: 'upPollo'})) {
-    const item = button(label, () => go('jobs', key === 'uppollo' ? {status: 'active'} : {service: key}), 'arr to-' + key);
+    const item = button(label, () => go('jobs', key === 'uppollo' ? {status: 'transit'} : {service: key}), 'arr to-' + key);
     item.prepend(icon(label, true));
     item.title = key === 'uppollo' ? 'Aufträge im Transit' : 'Aufträge von ' + label;
     graph.append(item);
@@ -384,12 +385,8 @@ function diagram() {
   return div('illustration', graph);
 }
 
-function inTransit(job) {
-  return ['transit', 'queued'].includes(job.status);
-}
-
 function transit() {
-  const active = jobs.filter(inTransit);
+  const active = jobs.filter(job => job.status === 'transit');
   const available = Object.values(data.activity?.services || {}).some(service => service.available);
   const sum = key => (!active.length && !available) || active.some(job => !Number.isFinite(job[key]))
     ? null : active.reduce((total, job) => total + job[key], 0);
@@ -479,14 +476,14 @@ function list() {
   }
   selector('service', 'Alle Dienste', services);
   selector('source', 'Alle Quellen', Object.fromEntries(visibleSources().map(({name}) => [name, name])));
-  selector('status', 'Alle Status', {recovery: 'Staffelprüfung', active: 'Im Transit inkl. Übergaben',
+  selector('status', 'Alle Status', {recovery: 'Staffelprüfung',
     ...Object.fromEntries(Object.entries(statuses).map(([v, item]) => [v, item[0]]))});
 
   function showResults() {
     const {source, service, status} = tableFilter;
     const search = tableFilter.query.trim().toLowerCase();
     const matches = jobs.filter(job => (!source || origin(job) === source) && (!service || service === job.service)
-      && (!status || status === job.status || (status === 'recovery' && job.recovery) || (status === 'active' && inTransit(job)))
+      && (!status || status === job.status || (status === 'recovery' && job.recovery))
       && [job.title, job.release, season(job), job.job, origin(job), job.client, job.clientType]
         .some(value => value?.toLowerCase().includes(search)));
     if (tableFilter.offset >= matches.length) tableFilter.offset = 0;
@@ -605,6 +602,7 @@ function detail() {
   }
   add('Dienst', services[job.service]);
   add('Quelle', origin(job));
+  if (job.sourceViaType) add('Zuordnung', 'Über den Client-Typ, da kein Name gespeichert ist');
   if (job.client) add('Client-Name', job.client);
   if (job.clientType) add('Client-Typ', job.clientType);
   add('Aktualisiert', timestamp(job.updatedAt));
@@ -643,10 +641,16 @@ function detail() {
   }
   const showLog = button('Protokoll anzeigen', () => openLog(job), 'action outline', 'log');
   showLog.setAttribute('aria-haspopup', 'dialog');
+  const message = {
+    absent: 'Keine der erwarteten Dateien liegt mehr im Transit. Der Upload-Abschluss ist nicht bestätigt.',
+    unverified: 'Der Transitbestand lässt sich nicht sicher prüfen. Dieser Auftrag zählt nicht zur Summe.',
+    superseded: 'Ein neuerer Auftrag hat diesen Auftrag abgelöst. Die Dateien werden nur einmal gezählt.',
+    transit: job.partial ? 'Nur ein Teil der erwarteten Dateien liegt noch im Transit. Die Angaben zeigen den aktuellen Bestand.' : ''
+  }[job.status] || job.message;
   return div('', div('surface ap-pad ap-gap',
     div('spread detail-heading', node('h2', '', [title(job), season(job)].filter(Boolean).join(' · ')), badge(job)),
     job.release ? node('code', 'release', job.release) : null,
-    job.message ? notice(job.message, ['blocked', 'error'].includes(job.status) ? 'block' : 'info') : null, facts,
+    message ? notice(message, ['blocked', 'error', 'unverified'].includes(job.status) ? 'block' : 'info') : null, facts,
     div('identity-bar', jobId(job.job), showLog),
     actions.childElementCount ? actions : null), job.recovery ? div('spaced', recovery()) : null);
 }
@@ -655,7 +659,7 @@ function sourcePayload(items) {
   return {action: 'sources', version: data.sources.version, items};
 }
 
-function editSource(index, suggested = '') {
+function editSource(index, suggested = '', suggestionKind = 'client') {
   const {items} = data.sources;
   const initial = items[index];
   const form = node('form', 'ap-gap');
@@ -667,7 +671,7 @@ function editSource(index, suggested = '') {
   name.placeholder = 'z. B. JDownloader oder FTP';
   const kind = node('select');
   for (const [key, title] of Object.entries(sourceKinds)) kind.add(new Option(title, key));
-  kind.value = initial?.kind || 'client';
+  kind.value = initial?.kind || suggestionKind;
   const match = div('');
   const hint = note('');
   const label = (title, input) => node('label', 'origin-field', title, input);
@@ -695,7 +699,7 @@ function editSource(index, suggested = '') {
         : 'Verwende den vollständigen Client-Typ aus den Auftragsdetails.';
     }
     if (initial?.kind === kind.value) value.value = initial.match;
-    else if (client && suggested) value.value = suggested;
+    else if (kind.value === suggestionKind && suggested) value.value = suggested;
     match.replaceChildren(label(sourceKinds[kind.value], value), choices);
   }
   kind.onchange = pickKind;
@@ -740,9 +744,14 @@ function origins() {
     sourcePayload(config.defaults)), 'link', 'rotate');
   reset.disabled = !config?.editable || !config.defaults?.length;
   const rows = div('surface');
+  const unmatched = jobs.filter(job => !sourceRule(job));
+  const byService = Object.entries(services).map(([id, label]) => {
+    const total = unmatched.filter(job => job.service === id).length;
+    return total ? label + ' · ' + total : '';
+  }).filter(Boolean).join('  /  ');
   for (const [index, {rule, name, total}] of visibleSources().entries()) {
     const description = rule ? sourceKinds[rule.kind] + ' · ' +
-      (rule.kind === 'group' ? sourceGroups[rule.match] : rule.match) : 'Diese Aufträge passen zu keiner Quelle.';
+      (rule.kind === 'group' ? sourceGroups[rule.match] : rule.match) : byService;
     const controls = div('ap-flex',
       button(count(total, 'Auftrag', 'Aufträge'), () => go('jobs', {source: name}), 'link', 'arrow'));
     if (rule && config.editable) {
@@ -755,6 +764,7 @@ function origins() {
   }
   if (!rows.childElementCount) rows.append(node('p', 'empty', 'Noch keine Quellen eingerichtet.'));
   const suggestions = div('ap-flex ap-wrap');
+  const typeSuggestions = div('ap-flex ap-wrap');
   if (!add.disabled) {
     const seen = new Set(items.filter(r => r.kind === 'client').map(r => r.match.toLowerCase()));
     for (const {client} of jobs) {
@@ -762,14 +772,30 @@ function origins() {
       seen.add(client.toLowerCase());
       suggestions.append(button(span('ellipsis', client), () => editSource(items.length, client), 'capsule', 'plus'));
     }
+    const types = new Map();
+    for (const {clientType, client} of unmatched) {
+      if (!client && clientType) {
+        const key = clientType.toLowerCase();
+        const entry = types.get(key) || {name: clientType, total: 0};
+        entry.total++;
+        types.set(key, entry);
+      }
+    }
+    for (const {name, total} of types.values()) {
+      typeSuggestions.append(button(span('ellipsis', name + ' · ' + total),
+        () => editSource(items.length, name, 'type'), 'capsule', 'plus'));
+    }
   }
   return div('ap-gap origin-list',
     div('spread', node('h2', '', 'Downloadquellen · ' + items.length + ' / 32'), add),
     config?.message || !config?.editable ? notice(config?.message || 'Quellen sind schreibgeschützt.', 'info') : null,
     rows, div('spread', note('Die Namen gelten für alle Nutzer der Weboberfläche.'), reset),
     suggestions.childElementCount ? div('surface ap-pad ap-gap', node('h3', '', 'Erkannte Clients hinzufügen'), suggestions) : null,
+    typeSuggestions.childElementCount ? div('surface ap-pad ap-gap', node('h3', '', 'Aufträge ohne Client-Namen'),
+      note('Für diese Aufträge ist nur der Typ bekannt. Klicke auf einen Typ, um eine gemeinsame Quelle anzulegen. Einzelne Client-Namen haben weiter Vorrang.'), typeSuggestions) : null,
     div('surface ap-pad ap-gap', node('h3', '', 'Wie werden Aufträge zugeordnet?'),
       note('Der exakte Client-Name hat Vorrang vor dem Client-Typ. Danach greift die Quellgruppe. Groß- und Kleinschreibung spielen keine Rolle.'),
+      note('Fehlt der Name und greift keine Regel, ordnet ArrPorter die Typen qBittorrent, SABnzbd und NZBGet einer gleichnamigen Client-Regel zu.'),
       note('Für mehrere Blackholes trägst du die verschiedenen Client-Namen aus Radarr oder Sonarr ein, etwa JDownloader und FTP. Behalte die Gruppe Blackhole für ältere Aufträge ohne Client-Namen.'),
       note('Hier änderst du die Anzeige vorhandener Aufträge. Download-Clients richtest du in Radarr oder Sonarr ein.')));
 }
@@ -1027,7 +1053,10 @@ function render() {
   const views = {home, jobs: list, detail, settings, clean: cleanup, filters, origins, test};
   const warnings = (data?.warnings || []).map(text => notice(text, 'block'));
   if (data?.activity?.truncated && ['home', 'jobs', 'origins'].includes(page)) {
-    warnings.push(note('Aufträge und Summen beziehen sich auf die zuletzt geladenen Einträge.'));
+    warnings.push(note('Pro Dienst werden bis zu 64 aktuelle Aufträge geladen. Die Summen beziehen sich auf die geladenen Einträge.'));
+  }
+  if (['home', 'jobs'].includes(page) && jobs.some(job => job.status === 'unverified')) {
+    warnings.push(note('Aufträge mit dem Status „Nicht prüfbar“ sind in der Transitsumme nicht enthalten.'));
   }
   $('warnings').replaceChildren(...warnings);
   $('content').replaceChildren(data ? views[page]() :

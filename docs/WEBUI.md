@@ -1,4 +1,4 @@
-# ArrPorter v1.2.0 · Optionale Weboberfläche
+# ArrPorter v1.2.1 · Optionale Weboberfläche
 
 Die [Skriptinstallation](ANLEITUNG.md) genügt für Importe, Extras, Cleanup und die [Wiederherstellung von Staffeln](PACK-RECOVERY.md). Radarr startet weiter `radarr/radarr-import-chain.sh`, Sonarr `sonarr/sonarr-uppollo.sh`. Ergänze bei Bedarf **eine** der drei Varianten unten. Die Oberfläche arbeitet mit deinen echten Aufträgen und Einstellungen.
 
@@ -71,19 +71,34 @@ uv run --no-project --python 3.12 sonarr/recovery_ui.py --bind 127.0.0.1
 
 Wenn ein Bereich nur lesbar ist, prüfe Eigentümer, Schreibrechte der Datei und des Elternordners sowie die Schreibweise laut Vorlage. Mehrfache oder dynamische Zuweisungen können die Bearbeitung sperren. Bei gleichzeitig geänderten Einstellungen lade die Ansicht neu.
 
+## Transitbestand
+
+Beim Aktualisieren prüft ArrPorter die geplanten Dateien der zuletzt geladenen Aufträge direkt im Transit. Die Aktivitätsliste lädt bis zu 64 Aufträge pro Dienst. Die Übersicht und der Filter **Im Transit** zählen vorhandene Dateien und ihre aktuellen Größen. Sie zeigen das logische Datenvolumen der Hardlinks, keinen zusätzlich belegten Speicherplatz. Bei einem teilweise geleerten Ordner siehst du die verbleibenden Dateien und einen Hinweis im Auftrag.
+
+| Status | Bedeutung |
+|---|---|
+| Im Transit | Mindestens eine zum Auftrag gehörende Datei ist noch vorhanden. |
+| Kein Transit | Alle erwarteten Dateien fehlen. Der Verlauf bleibt sichtbar. Ein erfolgreicher Upload ist damit nicht belegt. |
+| Abgelöst | Ein neuerer Auftrag belegt denselben Transitpfad. ArrPorter zählt den Bestand nur einmal. |
+| Nicht prüfbar | Ein Pfad ist unsicher, die Leserechte fehlen oder das Prüflimit wurde erreicht. Der Auftrag zählt nicht zur Summe. |
+| Übergeben | Eine Sonarr-Übergabemeldung allein belegt keinen aktuellen Transitbestand. |
+| Bereinigt | Der Cleanup hat die Bereinigung im Auftragsstatus dokumentiert. |
+
+Diese Prüfung liest nur Metadaten. Sie entfernt weder Dateien noch Aufträge und ändert den Cleanup nicht.
+
 ## Auftragsprotokoll
 
 Öffne **Aufträge → Auftrag auswählen → Protokoll anzeigen** neben der Auftrags-ID. Das Kopiersymbol kopiert die ID oder markiert sie zum manuellen Kopieren, wenn der Browser unter HTTP den Zugriff auf die Zwischenablage sperrt. **Aktualisieren** lädt neue Meldungen nach. Mit **Esc** schließt du die Ansicht.
 
 Die UI liest beim Öffnen ausschließlich `_logs/<Auftrags-ID>.log` aus dem Transit des gewählten Dienstes. Du siehst bekannte Meldungen, etwa Filterentscheidungen, Extras und den HTTP-Status. Private Pfade, vertrauliche Felder und unbekannte Diagnoseausgaben werden ausgeblendet. Lange Logs zeigen bis zu 200 Zeilen aus dem Anfang und dem neuesten Abschnitt. Das vollständige Original bleibt auf dem Server. Fehlt das Protokoll, prüfe den Transitpfad und die Leserechte der UI. Das allgemeine Cleanup-Log und die Logs von upPollo gehören nicht zur Auftragsansicht.
 
-![Auftragsprotokoll mit Beispieldaten](https://raw.githubusercontent.com/Xelator23/ArrPorter/v1.2.0/assets/job-log.png)
+![Auftragsprotokoll mit Beispieldaten](https://raw.githubusercontent.com/Xelator23/ArrPorter/v1.2.1/assets/job-log.png)
 
 ## Quellen verwalten
 
 Unter **Quellen** siehst du die zuletzt erkannten Clients. Klicke einen davon an oder wähle **Quelle hinzufügen**. Das Stiftsymbol ändert Anzeigename und Zuordnung. Der Papierkorb entfernt den Eintrag nach Bestätigung. Dabei bleiben Aufträge, Dateien, Importfilter und die Download-Clients selbst unverändert. **Standard wiederherstellen** setzt die Liste auf Torrent, Usenet, Blackhole und Sonstige zurück.
 
-![Quellenverwaltung mit Beispielaufträgen](https://raw.githubusercontent.com/Xelator23/ArrPorter/v1.2.0/assets/sources.png)
+![Quellenverwaltung mit Beispielaufträgen](https://raw.githubusercontent.com/Xelator23/ArrPorter/v1.2.1/assets/sources.png)
 
 ### Mehrere Blackholes unterscheiden
 
@@ -98,6 +113,8 @@ Gib den Blackholes unter **Settings → Download Clients** in Radarr oder Sonarr
 Der konkrete Clientname hat Vorrang vor dem Clienttyp. Danach greift die allgemeine Quellgruppe. Bei Namen und Typen zählt der vollständige Wert, die Groß- und Kleinschreibung ist egal. Lässt du beim Anlegen den Clientnamen leer, übernimmt ArrPorter den Anzeigenamen als Zuordnung. Anschließend kannst du beide getrennt ändern. Gleiche Clientnamen in Radarr und Sonarr teilen sich dieselbe Zuordnung.
 
 In den Auftragsdetails siehst du den verfügbaren Clientnamen und Typ. Sonarr verwendet die gespeicherte Importmeldung. Bei Radarr steht der Clientname ab v1.1.0 in neuen Auftragslogs. Ältere Aufträge ohne Namen bleiben beispielsweise unter **Blackhole**. Entfernst du eine Regel, greift die nächste passende Zuordnung. Ohne Treffer bleiben die Aufträge unter **Ohne Zuordnung** sichtbar. Die ursprüngliche Downloadseite wird nicht ermittelt. Ein Eintrag für FTP benennt einen vorhandenen Importweg und richtet keinen FTP-Client ein.
+
+**Ohne Zuordnung** zeigt die Zahl der noch offenen Zuordnungen je Dienst. Wenn älteren Einträgen der Clientname fehlt und keine Regel passt, kann ArrPorter den bekannten Typ `qBittorrent`, `SABnzbd` oder `NZBGet` einer gleichnamigen Client-Regel zuordnen. In den Details steht dann, dass die Zuordnung auf dem Typ beruht. Bei einem Blackhole lässt sich der einzelne Client allein aus dem Typ nicht ermitteln. Du kannst unter **Aufträge ohne Client-Namen** den Typ auswählen und eine gemeinsame Quelle anlegen.
 
 Die Liste enthält bis zu 32 Quellen. Ab fünf Einträgen erreichst du alle Quellen in der Übersicht über **Weitere**. Unter **Aufträge** kannst du nach Quelle und Client suchen. Die Auswahl verändert ausschließlich die Anzeige. Zugelassene Indexer und Tracker bearbeitest du weiter unter **Filter → Quellen**.
 
@@ -146,7 +163,7 @@ Beim Containerstart erscheint im Docker-Log **ArrPorter-Hooks bereit unter confi
 
 ArrPorter legt vollständige Skriptversionen in `config/versions/` ab und schaltet `config/live` erst nach der Prüfung um. Laufende Importe behalten ihre Version. Der integrierte Cleanup wechselt zwischen Durchläufen. Der Git-Checkout und die Einstellungen bleiben unverändert. Bei einem Fehler bleibt die vorherige Skriptversion erhalten. Prüfe bei einer Warnung im Containerlog die beiden Versionsausgaben und die Dateirechte. Ändere die Dateien unter `versions/` nicht von Hand. Die bisherigen Versionen bleiben für laufende Prozesse und einen Wechsel zurück erhalten.
 
-**Feste Version** – Wähle ab v1.2.0 beispielsweise `ghcr.io/xelator23/arrporter:1.2.0` als Repository oder als `ARRPORTER_IMAGE` in der Compose-Datei `.env`. Erstelle den Container neu. Die bisherigen Versionen v1.0 und v1.1 kennen den Pfad `config/live` noch nicht.
+**Feste Version** – Wähle ab v1.2.0 beispielsweise `ghcr.io/xelator23/arrporter:1.2.1` als Repository oder als `ARRPORTER_IMAGE` in der Compose-Datei `.env`. Erstelle den Container neu. Die bisherigen Versionen v1.0 und v1.1 kennen den Pfad `config/live` noch nicht.
 
 ### Lokal bauen
 

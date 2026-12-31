@@ -126,6 +126,23 @@ for service in ('radarr','sonarr'):
     assert json.loads(urlopen(url).read())['lines'][-1].endswith('123.')
 print('PASS: Radarr and Sonarr logs by ID, redaction, refresh, absent logs')
 print('PASS: independent Blackholes, legacy logs, durable source settings, jobs retained')
+transit = base / 'radarr' / 'Demo'
+state = base / 'radarr' / '_state' / ('e' * 64 + '.json')
+state.write_text(json.dumps(dict(status='accepted_unverified', transitFolder='Demo', transitKind='directory',
+                                path='/data/arrporter-transit/radarr/Demo', files=[dict(relative='video.mkv', size=999)])))
+def inventory():
+    response = json.loads(urlopen(origin + '/api/jobs').read())
+    row, = [r for r in response['activity']['jobs'] if r['job'] == state.stem]
+    return row['status'], row['files'], row['sizeBytes']
+assert inventory() == ('absent', None, None)
+transit.mkdir()
+assert inventory() == ('absent', None, None)
+(transit / 'video.mkv').write_bytes(b'video')
+assert inventory() == ('transit', 1, 5)
+(transit / 'video.mkv').unlink()
+assert inventory() == ('absent', None, None)
+assert json.loads(state.read_text())['status'] == 'accepted_unverified'
+print('PASS: current transit inventory follows files, leaves job history untouched')
 print('PASS: isolated HTTP UI, shared config, recovery modes, filters and packaged scripts')
 PY
 test -L config/live

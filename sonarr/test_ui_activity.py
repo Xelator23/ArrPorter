@@ -31,6 +31,182 @@ class ActivityTests(unittest.TestCase):
     def save(self, destination, **fields):
         destination.write_text(json.dumps(fields), encoding='utf-8')
 
+    def radarr_state(self, path, *, job=JOB, **changes):
+        release = 'Movie.2025.1080p-G'
+        direct = path.suffix == '.mkv'
+        video = path.name if direct else 'movie.mkv'
+        state = dict(application='radarr', job=job, status='accepted_unverified', submittedAt=NOW,
+                     release=release, transitFolder=release if direct else path.name,
+                     transitKind='file' if direct else 'directory', transitVideoName=video, path=str(path),
+                     files=[dict(relative=video, kind='video', source='/secret/library.mkv', size=999)])
+        self.save(self.radarr / '_state' / (job + '.json'), **{**state, **changes})
+
+    def assert_inventory(self, status, files=None, size=None):
+        result = activity.snapshot(self.bases)
+        row, = result['jobs']
+        self.assertEqual((row['status'], row['files'], row['sizeBytes']), (status, files, size))
+        public = json.dumps(result)
+        self.assertNotIn('secret', public)
+        self.assertNotIn(json.dumps(str(self.root))[1:-1], public)
+        self.assertNotIn('path', row)
+
+    def test_missing_and_empty_transit_ignores_stored_sizes(self):
+        video = self.radarr / 'movie.mkv'
+        folder = self.radarr / 'Movie.2025.1080p-G'
+        for status in ('accepted_unverified', 'cleanup_started', 'duplicate_cleanup_started', 'dupe_cleanup_started'):
+            with self.subTest(status=status):
+                self.radarr_state(video, status=status)
+                self.assert_inventory('absent')
+                self.radarr_state(folder, status=status)
+                self.assert_inventory('absent')
+                self.assertFalse(folder.exists())
+                folder.mkdir()
+                self.assert_inventory('absent')
+                folder.rmdir()
+        self.assertFalse(video.exists())
+
+    def test_sonarr_direct_file_follows_plan_and_disappearance(self):
+        video = self.sonarr / 'Series.S01E02-snk.mkv'
+        self.save(self.folder / 'plan.json', videos=[dict(relative=video.name, size=999)], extras=[])
+        self.save(self.sonarr / '_state' / (JOB + '.json'), application='sonarr', status='accepted_unverified',
+                  transitKind='file', transitName=video.name, transitFolder=video.stem, path=str(video))
+        video.write_bytes(b'episode')
+        self.assert_inventory('transit', 1, 7)
+        video.unlink()
+        self.assert_inventory('absent')
+        self.assertFalse(video.exists())
+
+    def test_radarr_counts_real_files_and_hardlinks_without_mutating_anything(self):
+        original = self.root / 'secret.mkv'
+        original.write_bytes(b'video')
+        video = self.radarr / 'movie.mkv'
+        os.link(original, video)
+        self.radarr_state(video)
+        self.assert_inventory('transit', 1, 5)
+        folder = self.radarr / 'Movie.2025.1080p-G'
+        (folder / 'Subs').mkdir(parents=True)
+        video.rename(folder / video.name)
+        (folder / 'Subs' / 'de.srt').write_bytes(b'text')
+        self.radarr_state(folder, files=[dict(relative=video.name, kind='video', size=998),
+                                         dict(relative='Subs/de.srt', kind='extra', size=997)])
+        def contents():
+            return {p: (p.stat().st_mtime_ns, p.read_bytes()) for p in self.root.rglob('*') if p.is_file()}
+        before = contents()
+        self.assert_inventory('transit', 2, 9)
+        self.assertEqual(contents(), before)
+        self.assertTrue(original.samefile(folder / video.name))
+
+    def test_unsafe_or_ambiguous_names_and_manifests_do_not_count(self):
+        video = self.radarr / 'movie.mkv'
+        video.write_bytes(b'video')
+        for changes in (dict(transitKind='unknown'), dict(transitVideoName='other.mkv'),
+                        dict(transitVideoName='../secret.mkv'), dict(transitVideoName=''),
+                        dict(files=[]), dict(files='invalid'), dict(files=[None]),
+                        dict(files=[dict(relative='other.mkv', size=17)]),
+                        dict(files=[dict(relative=video.name, size=20)] * 2)):
+            with self.subTest(changes=changes):
+                self.radarr_state(video, **changes)
+                self.assert_inventory('unverified')
+        outside = self.root / video.name
+        outside.write_bytes(b'secret')
+        self.radarr_state(outside)
+        self.assert_inventory('unverified')
+
+    def test_stat_budget_exhaustion_cannot_reuse_manifest_totals(self):
+        video = self.radarr / 'movie.mkv'
+        video.write_bytes(b'video')
+        self.radarr_state(video)
+        with patch.object(activity, 'MAX_STATS', 0):
+            self.assert_inventory('unverified')
+
+    def test_validate_directory_manifest_even_when_folder_is_missing(self):
+        folder = self.radarr / 'Movie'
+        self.radarr_state(folder, files=[dict(relative='../secret.mkv')])
+        self.assert_inventory('unverified')
+        self.radarr_state(folder, files=[dict(relative='movie.mkv')] * 2)
+        self.assert_inventory('unverified')
+        self.radarr_state(folder, status='superseded')
+        self.assert_inventory('superseded')
+
+    def test_unreadable_transit_file_is_not_absent(self):
+        video = self.radarr / 'movie.mkv'
+        video.write_bytes(b'video')
+        self.radarr_state(video)
+        check = os.access
+        with patch.object(activity.os, 'access', side_effect=lambda p, m: p != video and check(p, m)):
+            self.assert_inventory('unverified')
+
+    def test_partial_cleanup_only_counts_remaining_files_in_manifest(self):
+        folder = self.radarr / 'Movie'
+        folder.mkdir()
+        (folder / 'movie.mkv').write_bytes(b'actual video')
+        (folder / 'other.txt').write_bytes(b'unrelated')
+        self.radarr_state(folder, files=[dict(relative='movie.mkv'), dict(relative='Subs/text.srt')])
+        self.assert_inventory('transit', 1, 12)
+        self.assertTrue(activity.snapshot(self.bases)['jobs'][0]['partial'])
+        (folder / 'movie.mkv').unlink()
+        self.assert_inventory('absent')
+
+    def test_distinct_paths_with_same_release_stay_separate(self):
+        for i, folder in enumerate(('Movie', 'Movie2')):
+            path = self.radarr / folder
+            path.mkdir()
+            (path / 'movie.mkv').write_bytes(b'x')
+            self.radarr_state(path, job=str(i) * 64)
+        rows = activity.snapshot(self.bases)['jobs']
+        self.assertEqual([r['status'] for r in rows], ['transit', 'transit'])
+
+    def test_legacy_folder_and_reserved_metadata(self):
+        folder = self.radarr / 'Movie'
+        folder.mkdir()
+        (folder / 'movie.mkv').write_bytes(b'video')
+        record = self.radarr / '_state' / (JOB + '.json')
+        self.save(record, path=str(folder), files=[dict(relative='movie.mkv')], status='accepted_unverified')
+        self.assert_inventory('transit', 1, 5)
+        self.save(record, path=str(record.parent), files=[dict(relative=record.name)], status='accepted_unverified')
+        self.assert_inventory('unverified')
+
+    @unittest.skipUnless(os.name == 'posix', 'Unix symlinks')
+    def test_redirected_transit_and_nested_extras_do_not_count(self):
+        outside = self.root / 'secret.mkv'
+        outside.write_bytes(b'video')
+        video = self.radarr / 'movie.mkv'
+        video.symlink_to(outside)
+        self.radarr_state(video)
+        self.assert_inventory('unverified')
+        root = self.radarr / 'Movie.2025.1080p-G'
+        root.mkdir()
+        (root / video.name).write_bytes(b'video')
+        (root / 'Subs').symlink_to(self.root, target_is_directory=True)
+        self.radarr_state(root, files=[dict(relative=video.name, size=22),
+                                       dict(relative='Subs/secret.mkv', size=22)])
+        self.assert_inventory('unverified')
+        self.assertTrue((root / 'Subs').is_symlink())
+
+    @unittest.skipUnless(os.name == 'posix' and os.geteuid() != 0, 'Unix permissions as non-root')
+    def test_unreadable_directory_does_not_count_as_absent(self):
+        root = self.radarr / 'Movie.2025.1080p-G'
+        root.mkdir()
+        (root / 'movie.mkv').write_bytes(b'video')
+        self.radarr_state(root)
+        root.chmod(0)
+        try:
+            self.assert_inventory('unverified')
+        finally:
+            root.chmod(0o700)
+
+    def test_latest_submission_counts_once_with_older_state_updated_later(self):
+        video = self.radarr / 'movie.mkv'
+        video.write_bytes(b'video')
+        newer = 'b' * 64
+        history = 'c' * 64
+        self.radarr_state(video, job=newer, submittedAt=NOW, updatedAt=NOW)
+        self.radarr_state(video, submittedAt='2026-03-10T10:00:00Z', updatedAt='2026-03-10T14:00:00Z')
+        self.radarr_state(video, job=history, status='cleaned', submittedAt='2026-03-10T15:00:00Z')
+        rows = {r['job']: (r['status'], r['files'], r['sizeBytes']) for r in activity.snapshot(self.bases)['jobs']}
+        self.assertEqual(rows, {JOB: ('superseded', None, None), newer: ('transit', 1, 5),
+                                history: ('cleaned', 1, 999)})
+
     def test_radarr_manifest_status_source_and_cleanup(self):
         self.save(self.radarr / '_state' / (JOB + '.json'), status='cleaned', job=JOB,
                   source='/private/secret', release='Example.Movie.2021.German.DL.1080p-G',
@@ -64,8 +240,8 @@ class ActivityTests(unittest.TestCase):
         (root / 'Subs').mkdir()
         (root / 'Subs' / 'text.srt').write_bytes(b'sub')
         self.save(self.folder / 'plan.json', release=root.name,
-                  videos=[dict(relative='episode.mkv', imported='secret')],
-                  extras=[dict(relative='Subs/text.srt', snapshot='secret')])
+                  videos=[dict(relative='episode.mkv', imported='secret', size=50)],
+                  extras=[dict(relative='Subs/text.srt', snapshot='secret', size=30)])
         self.save(self.sonarr / '_state' / (JOB + '.json'), application='sonarr', status='accepted_unverified',
                   transitKind='directory', transitName=root.name, path=str(root))
         result = activity.snapshot(self.bases)
@@ -76,7 +252,7 @@ class ActivityTests(unittest.TestCase):
                          (2, 8, 'Blackhole', 'transit'))
         self.assertEqual((row['client'], row['clientType']), ('', 'Usenet Blackhole'))
         self.save(self.folder / 'plan.json', videos=[dict(relative='../_logs/job.log')])
-        self.assertIsNone(activity.snapshot(self.bases)['jobs'][0]['sizeBytes'])
+        self.assert_inventory('unverified')
 
     def test_recent_jobs_distinct_by_service_and_log_only_filter(self):
         log = self.radarr / '_logs' / (JOB + '.log')
@@ -126,6 +302,29 @@ class ActivityTests(unittest.TestCase):
                         'Some other line\nClient-Name: unrelated\n', encoding='utf-8')
         row, = activity.snapshot(self.bases)['jobs']
         self.assertEqual((row['clientType'], row['client']), ('usenet blackhole', ''))
+
+    def test_legacy_repeated_radarr_job_recovers_type_only_for_same_job(self):
+        path = self.radarr / '_logs' / (JOB + '.log')
+        start = 'START: Modus=false (true=Test), Job=' + JOB + '\n'
+        first = start + 'Quelle: usenet; Client-Typ: sabnzbd\n'
+        skip = 'SKIP: Vorgang bereits angelegt. Vor erneutem Upload Status prüfen: /secret'
+        for last, expected in [(start + skip, 'sabnzbd'), (start + 'SKIP: Gesperrt', ''),
+                               (start.replace(JOB, 'z' * 64) + skip, '')]:
+            path.write_text(first + last, encoding='utf-8')
+            row, = activity.snapshot(self.bases)['jobs']
+            self.assertEqual(row['clientType'], expected)
+            self.assertEqual(row['client'], '')
+
+    def test_sonarr_uses_grab_name_only_for_matching_download_series_and_type(self):
+        event = dict(sonarr_series_id='112', sonarr_download_id='abc',
+                     sonarr_download_client_type='Usenet Blackhole')
+        self.save(self.folder / 'latest-event.json', sonarr_eventtype='Download', **event)
+        for changes in ({}, {'sonarr_series_id': '113'}, {'sonarr_download_id': 'other'},
+                        {'sonarr_download_client_type': 'SABnzbd'}):
+            self.save(self.folder / 'grab.json', sonarr_eventtype='Grab', sonarr_download_client='FTP',
+                      **{**event, **changes})
+            row, = activity.snapshot(self.bases)['jobs']
+            self.assertEqual(row['client'], '' if changes else 'FTP')
 
     def test_reject_unsafe_client_fields_entirely(self):
         for raw in [None, [], 3, '  ', 'a' * 81, 'FTP\nfake', 'FTP\rname', 'FTP\tname',

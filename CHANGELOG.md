@@ -2,6 +2,12 @@
 
 [Zur Projektübersicht](README.md) · [Bestehende Installation aktualisieren](docs/ANLEITUNG.md#7-updates-und-bestehende-installationen) · [Alle Commits](https://github.com/Xelator23/ArrPorter/commits/main/)
 
+## v1.2.1
+
+- **Im Transit** zählt vorhandene Dateien anhand der Radarr- und Sonarr-Aufträge. Historische Größenangaben, wiederverwendete Pfade und alte Sonarr-Übergabemeldungen verfälschen die Summe nicht mehr. Die Auftragsdetails erklären fehlende oder nicht prüfbare Dateien.
+- **Ohne Zuordnung** zeigt die Aufteilung nach Dienst. Bei fehlenden Namen helfen der gespeicherte Client-Typ und passende ältere Importmeldungen. Blackholes mit unbekanntem Client bleiben getrennt von namentlich erkannten Quellen.
+- Das P2-Logo sitzt direkt auf der Seitenleiste und passt sich dem hellen und dunklen Design an.
+
 ## v1.2.0
 
 - Für Unraid und Compose gibt es das Linux-Image `ghcr.io/xelator23/arrporter:latest` und einen festen Tag pro Version. Das lokale Bauen bleibt möglich.

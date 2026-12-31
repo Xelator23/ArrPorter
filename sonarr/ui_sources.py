@@ -58,9 +58,18 @@ def assign(jobs, items):
     """A specific download client wins over its type, then the importer's source family."""
     lookup = {(item['kind'], key(item['match'])): i for i, item in enumerate(items)}
     for job in jobs:
-        pairs = (('client', key(job.get('client') or '')), ('type', key(job.get('clientType') or '')),
-                 ('group', GROUP_FOR_SOURCE.get(job.get('source'), 'unknown')))
+        client = key(job.get('client') or '')
+        kind = key(job.get('clientType') or '')
+        group = GROUP_FOR_SOURCE.get(job.get('source'), 'unknown')
+        pairs = (('client', client), ('type', kind), ('group', group))
         job['sourceIndex'] = next((lookup[p] for p in pairs if p in lookup), -1)
+        job.pop('sourceViaType', None)
+        # Older logs often only identify the application. Never guess a Blackhole's
+        # client or override an explicit type/group rule or a different instance name.
+        if (job['sourceIndex'] == -1 and not client and kind in ('qbittorrent', 'sabnzbd', 'nzbget')
+                and ui_activity.CLIENTS[kind] == job.get('source') and ('client', kind) in lookup):
+            job['sourceIndex'] = lookup['client', kind]
+            job['sourceViaType'] = True
 
 
 def _snapshot(directory):

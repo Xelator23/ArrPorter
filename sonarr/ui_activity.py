@@ -21,7 +21,7 @@ STATUS = {
     'preparing': 'pending', 'submitting': 'pending', 'accepted_unverified': 'transit',
     'cleanup_started': 'transit', 'duplicate_cleanup_started': 'transit', 'dupe_cleanup_started': 'transit',
     'cleaned': 'cleaned', 'skipped_duplicate': 'duplicate', 'archived': 'skipped',
-    'outcome_unknown': 'error', 'http_error': 'error',
+    'superseded': 'superseded', 'outcome_unknown': 'error', 'http_error': 'error',
 }
 CLIENTS = {'sabnzbd': 'Usenet', 'nzbget': 'Usenet', 'qbittorrent': 'Torrent',
            'usenet blackhole': 'Blackhole', 'usenetblackhole': 'Blackhole'}
@@ -66,11 +66,38 @@ def _directory(path):
         return False
 
 
+def _transit_root(base, state):
+    """Derive only a direct child of the configured base, also for older states."""
+    raw = state.get('path')
+    kind = state.get('transitKind', 'directory')
+    if not isinstance(raw, str) or kind not in ('file', 'directory'):
+        raise ValueError
+    name = Path(raw).name
+    if (not name or name.startswith(('.', '_')) or not name.isprintable()
+            or '\\' in name or raw != str(base / name)):
+        raise ValueError
+    field = 'transitVideoName' if kind == 'file' else 'transitFolder'
+    if state.get('transitName', name) != name or state.get(field, name) != name:
+        raise ValueError
+    return base / name, kind
+
+
+def _relative_parts(item):
+    rel = item.get('relative')
+    if not isinstance(rel, str) or len(rel) > 1024 or not rel.isprintable() or '\\' in rel:
+        raise ValueError
+    parts = rel.split('/')
+    if len(parts) > 12 or any(not p or p.startswith('.') or Path(p).anchor for p in parts):
+        raise ValueError
+    return parts
+
+
 class _Reader:
     def __init__(self):
         self.budget = MAX_BYTES
         self.stats = MAX_STATS
         self.truncated = False
+        self.active = {}
 
     def read(self, path, tail=0):
         """Read only regular files in place. Never parse truncated JSON or a partial first log line."""
@@ -139,48 +166,85 @@ class _Reader:
         self.truncated |= len(latest) > MAX_JOBS
         return sorted(latest.items(), key=lambda pair: pair[1], reverse=True)[:MAX_JOBS]
 
-    def inventory(self, base, state, plan, status):
+    def _stat(self, path, *, directory=False):
+        if self.stats <= 0:
+            self.truncated = True
+            raise ValueError
+        self.stats -= 1
+        meta = path.lstat()
+        if not (stat.S_ISDIR if directory else stat.S_ISREG)(meta.st_mode):
+            raise ValueError  # Includes symlinks, even dangling ones.
+        if not os.access(path, os.R_OK | os.X_OK if directory else os.R_OK):
+            raise PermissionError
+        return meta
+
+    def _present(self, root, kind, items):
+        """Only inspect manifest entries in transit, never the download or library."""
+        if kind == 'file':
+            if len(items) != 1 or _relative_parts(items[0]) != [root.name]:
+                raise ValueError
+            return 1, self._stat(root).st_size
+        paths = [root.joinpath(*_relative_parts(item)) for item in items]
+        if len(set(paths)) != len(paths):
+            raise ValueError
+        self._stat(root, directory=True)
+        checked = {root}
+        count = size = 0
+        for path in paths:
+            try:
+                parent = root
+                for part in path.relative_to(root).parts[:-1]:
+                    parent = parent / part
+                    if parent not in checked:
+                        self._stat(parent, directory=True)
+                        checked.add(parent)
+                size += self._stat(path).st_size
+                count += 1
+            except FileNotFoundError:
+                continue  # Cleanup may already have removed some files.
+        return count, size
+
+    def inventory(self, base, state, plan, row):
+        if row['status'] == 'superseded':
+            return
         items = state.get('files')
-        if not isinstance(items, list):
-            if not isinstance(plan.get('videos'), list) or not isinstance(plan.get('extras', []), list):
-                return None, None
+        if 'files' not in state and isinstance(plan.get('videos'), list) and isinstance(plan.get('extras', []), list):
             items = plan['videos'] + plan.get('extras', [])
-        count = len(items)
-        if not count or not all(isinstance(item, dict) for item in items):
-            return None, None
-        sizes = [item.get('size') for item in items]
-        if all(type(size) is int and 0 <= size < 2**63 for size in sizes):
-            return count, sum(sizes)
-        # Sonarr plans carry relative names. Never stat library paths, snapshots or download folders.
-        if status != 'transit' or count > self.stats:
-            return count, None
-        name = state.get('transitName') or state.get('transitFolder')
-        if not _text(name) or name.startswith('.') or name.startswith('_'):
-            return count, None
-        root = base / name
-        if state.get('path') != str(root):
-            return count, None
-        self.stats -= count
-        paths = set()
-        size = 0
+        valid = isinstance(items, list) and bool(items) and all(isinstance(item, dict) for item in items)
+        if row['status'] != 'transit':
+            # Stored sizes are historical information only.
+            if valid:
+                row['files'] = len(items)
+                sizes = [item.get('size') for item in items]
+                if all(type(size) is int and 0 <= size < 2**63 for size in sizes):
+                    row['sizeBytes'] = sum(sizes)
+            return
         try:
-            for item in items:
-                rel = item.get('relative')
-                if not isinstance(rel, str) or len(rel) > 1024 or len(rel.split('/')) > 12:
-                    return count, None
-                if any(not _text(part) or part.startswith('.') for part in rel.split('/')):
-                    return count, None
-                path = root if state.get('transitKind') == 'file' else root / rel
-                if path in paths or path.resolve(strict=True) != path:
-                    return count, None
-                paths.add(path)
-                meta = path.lstat()
-                if not stat.S_ISREG(meta.st_mode):
-                    return count, None
-                size += meta.st_size
-            return count, size
+            root, kind = _transit_root(base, state)
+            if not valid:
+                raise ValueError
+            count, size = self._present(root, kind, items)
+        except FileNotFoundError:
+            count = 0
         except (OSError, ValueError, RuntimeError):
-            return count, None
+            row['status'] = 'unverified'
+            return
+        if not count:
+            row['status'] = 'absent'
+            return
+        # A retry may reuse a previous job's path. Only one job owns its inventory.
+        order = (row['submittedAt'] or row['updatedAt'] or '', row['updatedAt'] or '', row['job'])
+        if root in self.active:
+            previous, other = self.active[root]
+            if previous >= order:
+                row['status'] = 'superseded'
+                return
+            other.update(status='superseded', files=None, sizeBytes=None)
+            other.pop('partial', None)
+        self.active[root] = (order, row)
+        row.update(files=count, sizeBytes=size)
+        if count < len(items):
+            row['partial'] = True
 
 
 def _cleanup(reader, path):
@@ -201,9 +265,11 @@ def _cleanup(reader, path):
     return None, 'unknown'
 
 
-def _log_fields(log):
+def _log_fields(log, job):
     source, release, status = 'Unbekannt', '', 'pending'
     client = client_type = ''
+    previous_source = None
+    same_job = False
     expect_name = False
     for line in log.split('\n'):
         line = re.sub('^' + STAMP + ' ', '', line.removesuffix('\r'))
@@ -211,6 +277,9 @@ def _log_fields(log):
             client = client_text(line.removeprefix('Client-Name: '))
         expect_name = False
         if line.startswith('START:'):
+            # Before v1.1.0 a repeated Radarr invocation could exit before logging its client.
+            previous_source = (source, client, client_type) if same_job and client_type else None
+            same_job = line.endswith(', Job=' + job)
             source, release, status = 'Unbekannt', '', 'pending'
             client = client_type = ''
         elif line.startswith('Quelle: '):
@@ -227,6 +296,8 @@ def _log_fields(log):
         elif line.startswith('DRY RUN OK:'):
             status = 'tested'
         elif line.startswith(('SKIP:', 'EXTRAS OK:')):
+            if same_job and previous_source and not client_type and line.startswith('SKIP: Vorgang bereits angelegt.'):
+                source, client, client_type = previous_source
             status = 'skipped'
     return source, release, status, client, client_type
 
@@ -243,10 +314,20 @@ def _job(reader, service, base, job, mtime):
         return None
     if state.get('job', job) != job or state.get('application', service) != service:
         return None
-    source, release, status, client, client_type = _log_fields(log)
+    source, release, status, client, client_type = _log_fields(log, job)
     if service == 'sonarr':
         client = client_text(event.get('sonarr_download_client'))
         client_type = client_text(event.get('sonarr_download_client_type'))
+        if (not client or not client_type) and event.get('sonarr_eventtype') == 'Download':
+            grab = reader.record(folder / 'grab.json')
+            grab_client = client_text(grab.get('sonarr_download_client'))
+            grab_type = client_text(grab.get('sonarr_download_client_type'))
+            if (all(event.get(field) and event[field] == grab.get(field)
+                    for field in ('sonarr_series_id', 'sonarr_download_id'))
+                    and (not client_type or client_type.casefold() == grab_type.casefold())
+                    and (not client or client.casefold() == grab_client.casefold())):
+                client = client or grab_client
+                client_type = client_type or grab_type
         source = CLIENTS.get(client_type.lower(), 'Unbekannt')
     if state:
         status = STATUS.get(_text(state.get('status')), 'error')
@@ -254,13 +335,14 @@ def _job(reader, service, base, job, mtime):
                or _text(event.get('sonarr_release_title')) or release)
     title = _text(event.get('sonarr_series_title')) or _title(release) or ('Film' if service == 'radarr' else 'Serie')
     season = str(event.get('sonarr_episodefile_seasonnumber') or event.get('sonarr_release_seasonnumber') or '')
-    files, size = reader.inventory(base, state, plan, status)
     updated = next((stamp for key in ('archivedAt', 'cleanupUpdatedAt', 'updatedAt')
                     if (stamp := _utc(state.get(key)))), None)
-    return dict(job=job, service=service, title=title, release=release, source=source,
-                client=client, clientType=client_type,
-                status=status, updatedAt=updated or _utc(mtime), submittedAt=_utc(state.get('submittedAt')),
-                files=files, sizeBytes=size, season=int(season) if re.fullmatch('[0-9]{1,3}', season) else None)
+    row = dict(job=job, service=service, title=title, release=release, source=source,
+               client=client, clientType=client_type,
+               status=status, updatedAt=updated or _utc(mtime), submittedAt=_utc(state.get('submittedAt')),
+               files=None, sizeBytes=None, season=int(season) if re.fullmatch('[0-9]{1,3}', season) else None)
+    reader.inventory(base, state, plan, row)
+    return row
 
 
 def snapshot(bases: dict[str, Path]) -> dict:
