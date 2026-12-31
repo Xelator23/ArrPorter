@@ -1,0 +1,92 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 540 208" fill="none">
+  <title>Sonarr über ArrPorter zu upPollo</title>
+  <defs>
+    <linearGradient id="wire"><stop stop-color="#348cea"/><stop offset=".45" stop-color="#79eaff"/><stop offset="1" stop-color="#52ffcb"/></linearGradient>
+    <linearGradient id="arc" x1="0" y1="0" x2="1" y2=".6">
+      <stop stop-color="#edffff"/><stop offset=".23" stop-color="#1cd8e4"/><stop offset=".63" stop-color="#93ffd2"/>
+      <stop offset=".87" stop-color="#00b6d2"/><stop offset="1" stop-color="#6bffeb"/>
+    </linearGradient>
+    <radialGradient id="iris" fx=".42" fy=".53">
+      <stop stop-color="#03152b"/><stop offset=".46" stop-color="#032038"/><stop offset=".73" stop-color="#054058"/>
+      <stop offset=".92" stop-color="#0e888d"/><stop offset="1" stop-color="#4be7df"/>
+    </radialGradient>
+    <radialGradient id="aura">
+      <stop offset=".44" stop-color="#00ece1" stop-opacity=".42"/>
+      <stop offset=".83" stop-color="#06bfce" stop-opacity=".1"/><stop offset="1" stop-color="#03b6dc" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="beam"><stop stop-color="#70fee4" stop-opacity="0"/><stop offset=".48" stop-color="white"/><stop offset="1" stop-color="#7ff2fc" stop-opacity="0"/></linearGradient>
+    <filter id="light" x="-.5" y="-.5" width="2" height="2"><feGaussianBlur stdDeviation="3"/></filter>
+    <path id="lines" d="M37 0h9M40-6l6-1M31 6l12 2M42 13l-2-.7M27 8l3 .9M32 13l2 1m5 3 2 1"/>
+    <path id="frame" d="M-9-66h18l3 5-7 6H-5l-7-6Z"/>
+    <path id="sparks" d="m0-7 1 6 8 1-8 1-1 6-1-6-8-1 8-1z" fill="#fff"/>
+    <path id="streams" d="M78 83V71l-28-28H4M78 125v12l28 28h55l28-28h7M140 96h30l18-18h10M63 195h110l20-20h35l8-8M90 13h78l17 17h20l14 14M118 83V66h33l6 6h21"/>
+    <path id="pipes" d="M125 104h63m169 0h59M88 85V68l19-19h59l34 34h17M88 123v17l19 19h59l34-34h17M452 85V68l-19-19h-59l-34 34h-17M452 123v17l-19 19h-59l-34-34h-17"/>
+    <linearGradient id="node" x2="0" y2="1"><stop stop-color="#1b364c"/><stop offset="1" stop-color="#102231"/></linearGradient>
+  </defs>
+
+  <g stroke="#48a3bc" stroke-width=".8" opacity=".28">
+    <use href="#streams"/><use href="#streams" transform="translate(540 208) rotate(180)"/>
+    <circle cx="4" cy="43" r="2"/><circle cx="536" cy="165" r="2"/>
+    <circle cx="178" cy="72" r="2"/><circle cx="362" cy="136" r="2"/>
+    <circle cx="63" cy="195" r="2"/><circle cx="477" cy="13" r="2"/>
+  </g>
+  <g stroke="url(#wire)" stroke-linecap="round">
+    <use href="#pipes" opacity=".44" filter="url(#light)" stroke-width="4"/>
+    <use href="#pipes" opacity=".72"/>
+    <path d="M129 104h57m166 0h56" stroke-width="2.4"/>
+    <path d="M168 98l6 6-6 6m218-12 6 6-6 6m10-12 6 6-6 6" stroke-width="2"/>
+  </g>
+  <g fill="#9cf9ff">
+    <circle cx="133" cy="49" r="2"/><circle cx="148" cy="159" r="1.5"/><circle cx="396" cy="49" r="1.5"/><circle cx="377" cy="159" r="2.2"/>
+  </g>
+
+  <g transform="translate(270 104) scale(1.23)">
+    <circle r="84" fill="url(#aura)"/>
+    <circle r="61" fill="#08263a" stroke="#217484" stroke-width="2"/>
+    <circle r="66" stroke="#0799a9" stroke-dasharray="89 28 8 7 11 8 62 12 27 9 54 18 2 5 54 23"/>
+    <circle r="65" stroke="#7de8ff" stroke-width="2" stroke-dasharray="1 7.5" opacity=".75"/>
+    <circle r="69" stroke="url(#arc)" stroke-dasharray="19 14 2 9 4 36 42 17 3 71" stroke-width="1.5"/>
+    <circle r="58.5" stroke="url(#arc)" stroke-width="3" stroke-dasharray="44 13 3 6 22 4" transform="rotate(-20)"/>
+    <circle r="54.7" stroke="#62e8f4" stroke-dasharray="1 2.45" stroke-width="2.5"/>
+    <circle r="50" stroke="#00fdd6" stroke-width="9" filter="url(#light)"/>
+    <circle r="49" fill="url(#iris)" stroke="#daffff" stroke-width="2.5"/>
+    <g stroke="url(#arc)" opacity=".73" stroke-linecap="round">
+      <use href="#lines"/><use href="#lines" transform="rotate(39)"/><use href="#lines" transform="rotate(69)"/>
+      <use href="#lines" transform="rotate(110)"/><use href="#lines" transform="rotate(142)"/><use href="#lines" transform="rotate(174)"/>
+      <use href="#lines" transform="rotate(208)"/><use href="#lines" transform="rotate(241)"/><use href="#lines" transform="rotate(275)"/>
+      <use href="#lines" transform="rotate(315)"/>
+    </g>
+    <g fill="#12394b" stroke="#62f3e5" stroke-width=".7">
+      <use href="#frame"/><use href="#frame" transform="rotate(90)"/><use href="#frame" transform="rotate(180)"/><use href="#frame" transform="rotate(270)"/>
+    </g>
+    <path d="m-4-62 4 4 4-4zM-4 62l4-4 4 4ZM62-4l-4 4 4 4ZM-62-4l4 4-4 4Z" fill="#bcffff"/>
+    <g stroke="#77fcf8">
+      <ellipse rx="47" ry="43" transform="rotate(-46)" stroke-dasharray="39 69 21 55 42 65" stroke-width=".65"/>
+      <ellipse rx="44" ry="47.5" transform="rotate(75)" stroke-dasharray="31 44 14 55 52 89"/>
+      <circle r="33" stroke-width=".5" stroke-dasharray="13 8 2 5 33 30" opacity=".5"/>
+    </g>
+    <path d="M-67-40h78M-14 40h84" stroke="url(#beam)" stroke-width="1.2"/>
+    <use href="#sparks" x="-29" y="-40"/><use href="#sparks" x="29" y="40"/>
+    <g fill="#eeffff">
+      <circle cx="23" cy="-19" r="1"/><circle cx="-24" cy="-8" r="1.1"/><circle cx="-38" cy="21" r="1"/>
+      <circle cx="43" cy="-26" r="1.6"/><circle cx="-14" cy="-36" r="1.1"/>
+    </g>
+    <g stroke="url(#arc)" stroke-width="4" stroke-linecap="round" stroke-linejoin="round">
+      <path d="m-10-12 12 12-12 12M4-12 16 0 4 12" filter="url(#light)"/>
+      <path d="m-10-12 12 12-12 12M4-12 16 0 4 12"/>
+    </g>
+  </g>
+
+  <rect x="17" y="81" width="115" height="46" rx="12" stroke="#388dd2" fill="url(#node)"/>
+  <rect x="408" y="81" width="115" height="46" rx="12" stroke="#40bfae" fill="url(#node)"/>
+  <g font-family="system-ui, sans-serif" font-size="14" font-weight="600" fill="#edfaff">
+    <text x="64" y="109">Sonarr</text><text x="450" y="109">upPollo</text>
+  </g>
+  <circle cx="42" cy="104" r="12" fill="#0888d8"/>
+  <g stroke="#e0feff" stroke-width="1.4">
+    <circle cx="42" cy="104" r="7"/><path d="M42 93v4m0 14v4m-11-11h4m14 0h4"/>
+    <circle cx="42" cy="104" r="3" fill="#fff"/>
+  </g>
+  <circle cx="430" cy="104" r="12" fill="#ff6743"/>
+  <path d="m430 96-8 9h5v6h6v-6h5z" fill="#fff"/>
+</svg>

@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Aufträge · ArrPorter</title>
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/app.js"></script>
+</head>
+<body>
+  <svg class="icons" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="refresh" viewBox="0 0 24 24"><path d="M20 5v6h-6M4 19v-6h6M4.6 9a8 8 0 0 1 14.8-1L20 11M4 13l.6 3a8 8 0 0 0 14.8-1"/></symbol>
+    <symbol id="search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></symbol>
+    <symbol id="test" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7.5"/><path d="m15.5 15.5 5.5 5.5M7 10l2 2 4-4"/></symbol>
+    <symbol id="upload" viewBox="0 0 24 24"><path d="M12 16V4m-5 5 5-5 5 5M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></symbol>
+    <symbol id="back" viewBox="0 0 24 24"><path d="M4 12h16M11 5l-7 7 7 7"/></symbol>
+    <symbol id="layers" viewBox="0 0 24 24"><path d="m2 7 10-5 10 5-10 5ZM2 12l10 5 10-5M2 17l10 5 10-5"/></symbol>
+  </svg>
+
+  <header class="masthead">
+    <div class="wrap">
+      <div class="brand">
+        <svg viewBox="0 0 48 48" fill="none" stroke="currentColor" aria-hidden="true">
+          <circle cx="24" cy="24" r="20" stroke-width="2.6" stroke-dasharray="27 4.4" transform="rotate(8 24 24)"/>
+          <circle cx="24" cy="24" r="14" stroke-width="3.3"/>
+          <circle cx="24" cy="24" r="9" stroke="#90d5ff" stroke-width="1.5" stroke-dasharray="9 5"/>
+          <path d="M0 24h15M33 24h15" stroke-width="2.2"/>
+        </svg>
+        ArrPorter
+      </div>
+      <span class="service">Sonarr</span>
+      <span id="last-read"></span>
+      <button id="reload" type="button" class="icon-button" title="Anzeige aktualisieren" aria-label="Anzeige aktualisieren">
+        <svg aria-hidden="true"><use href="#refresh"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <noscript>Bitte aktiviere JavaScript für die Auftragsverwaltung.</noscript>
+    <div class="title-row">
+      <h1>Aufträge</h1>
+      <button id="scan" class="primary" type="button" disabled>
+        <svg aria-hidden="true"><use href="#test"/></svg>Aufträge suchen
+      </button>
+    </div>
+
+    <section class="banner" aria-labelledby="mode-title">
+      <div class="setup">
+        <h2 id="mode-title">Staffeln wiederherstellen</h2>
+        <p>Für Staffelpakete ohne Abschlussmeldung von Sonarr.</p>
+        <div id="modes" role="group" aria-label="Wiederherstellungsmodus">
+          <button type="button" data-mode="off" disabled>Aus</button>
+          <button type="button" data-mode="manual" disabled>Manuell</button>
+          <button type="button" data-mode="auto" disabled>Automatisch</button>
+        </div>
+        <p id="mode-info"></p>
+        <p id="config-only" hidden>Der Modus lässt sich in der arrporter.conf ändern.</p>
+      </div>
+      <img class="portal" src="/portal.svg" alt="Sonarr über ArrPorter zu upPollo">
+    </section>
+    <p id="restriction" class="notice" hidden></p>
+    <p id="feedback" class="notice" role="status" hidden></p>
+    <p id="problem" class="notice warning" role="alert" hidden></p>
+
+    <div id="workspace" hidden>
+      <section id="queue" class="panel" aria-labelledby="queue-title">
+        <div class="list-tools">
+          <h2 id="queue-title">Staffelpakete <span id="count"></span></h2>
+          <select id="filter" aria-label="Nach Status filtern">
+            <option value="">Alle Status</option>
+            <option value="ready">Bereit</option>
+            <option value="waiting">Wartend</option>
+            <option value="blocked">Blockiert</option>
+            <option value="tested">Geprüft</option>
+            <option value="queued">Übergeben</option>
+            <option value="ignored">Ignoriert</option>
+          </select>
+          <label class="search">
+            <svg aria-hidden="true"><use href="#search"/></svg>
+            <input id="query" type="search" placeholder="Serie oder Release suchen" aria-label="Serie oder Release suchen">
+          </label>
+        </div>
+        <div id="jobs"></div>
+        <p class="empty" id="no-results" hidden>Keine passenden Aufträge gefunden.</p>
+      </section>
+      <section id="details" class="panel" aria-labelledby="selected-title">
+        <button id="return" type="button"><svg aria-hidden="true"><use href="#back"/></svg>Zur Liste</button>
+        <div class="detail-title">
+          <h2 id="selected-title" tabindex="-1"></h2>
+          <span id="status" class="badge"></span>
+        </div>
+        <p id="release"></p>
+        <p id="message" class="notice"></p>
+        <dl id="facts"></dl>
+        <div id="actions">
+          <button type="button" id="ignore">Ignorieren</button>
+          <button type="button" id="restore">Wieder aktivieren</button>
+          <button type="button" id="trial"><svg aria-hidden="true"><use href="#test"/></svg>Probelauf</button>
+          <button type="button" id="apply" class="primary"><svg aria-hidden="true"><use href="#upload"/></svg>Wiederherstellen &amp; übergeben</button>
+        </div>
+        <details>
+          <summary>Auftrags-ID</summary>
+          <code id="job-id"></code>
+        </details>
+      </section>
+    </div>
+    <section id="empty" class="panel empty">
+      <svg aria-hidden="true"><use href="#layers"/></svg>
+      <h2 id="empty-title">Aufträge werden geladen …</h2>
+      <p id="empty-message"></p>
+    </section>
+  </main>
+
+  <dialog id="confirm" aria-labelledby="confirm-title" aria-describedby="confirm-text">
+    <h2 id="confirm-title"></h2>
+    <p id="confirm-text"></p>
+    <form method="dialog">
+      <button value="cancel" autofocus>Abbrechen</button>
+      <button id="confirm-action" class="primary" value="yes"></button>
+    </form>
+  </dialog>
+</body>
+</html>

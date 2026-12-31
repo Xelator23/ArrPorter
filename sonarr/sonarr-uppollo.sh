@@ -4,6 +4,8 @@ umask 077
 HERE=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 source "$HERE/../scripts/load-config.sh" "$HERE"
 export SONARR_EXTRAS_ONLY=${SONARR_EXTRAS_ONLY-false}
+export SONARR_PACK_RECOVERY=${SONARR_PACK_RECOVERY-manual}
+export SONARR_PACK_RECOVERY_DELAY=${SONARR_PACK_RECOVERY_DELAY-600}
 case "$SONARR_EXTRAS_ONLY" in
     true)
         export TRANSIT_BASE DRY_RUN BLACKHOLE_BASE

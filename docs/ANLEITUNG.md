@@ -181,7 +181,9 @@ docker exec --user UID:GID Sonarr bash /scripts/arrporter/upload_cleanup/automat
 
 Nativ im Projektordner lautet der Aufruf `bash upload_cleanup/automatic.sh radarr start`. Jeder Dienst hat einen eigenen Worker mit exklusiver Sperre. Weitere Importe verwenden den laufenden Worker. Das Statuskommando ist `automatic.sh radarr status` bzw. `sonarr status`. Das rotierende Log liegt unter dem jeweiligen `TRANSIT_BASE/_logs/cleanup.log`.
 
-Bei `RADARR_DRY_RUN=true` bzw. `SONARR_DRY_RUN=true` startet die Automatik für diesen Dienst nicht. Ein laufender Worker liest die Konfiguration vor jedem Durchlauf erneut. Zum Abschalten die entsprechende `*_AUTO_CLEANUP`-Option auf `false` setzen. Ein bereits laufender Prüfvorgang kann noch abschließen. Nach einem Neustart von Container oder Betriebssystem startet der Worker beim nächsten Liveimport oder über den obigen Startaufruf. Für einen unabhängig von Imports gestarteten Linux-Dienst kann ein vorhandener Prozessmanager `bash upload_cleanup/automatic.sh radarr run` im Vordergrund betreiben.
+Bei `RADARR_DRY_RUN=true` bzw. `SONARR_DRY_RUN=true` startet die Automatik für diesen Dienst nicht. Ein laufender Worker liest die Konfiguration vor jedem Durchlauf erneut. Zum Abschalten des Cleanups die entsprechende `*_AUTO_CLEANUP`-Option auf `false` setzen. Der Sonarr-Worker kann weiterhin offene Staffelpacks zur manuellen Freigabe prüfen. Zum Abschalten beider Aufgaben zusätzlich `SONARR_PACK_RECOVERY=off` setzen. [Staffelprüfung, Weboberfläche und Freigabe](PACK-RECOVERY.md)
+
+Ein bereits laufender Prüfvorgang kann noch abschließen. Nach einem Neustart von Container oder Betriebssystem startet der Worker beim nächsten Liveimport oder über den obigen Startaufruf. Für einen unabhängig von Imports gestarteten Linux-Dienst kann ein vorhandener Prozessmanager `bash upload_cleanup/automatic.sh radarr run` im Vordergrund betreiben.
 
 Beim Wechsel vom bisherigen Unraid User Script zuerst den lokalen Check durchführen und anschließend dessen Zeitplan deaktivieren. Danach die integrierte Automatik starten.
 

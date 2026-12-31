@@ -1,6 +1,5 @@
-"""Start one detached local cleanup worker per application's transit directory."""
+"""One local worker for cleanup and optional Sonarr pack recovery per transit directory."""
 import argparse
-import fcntl
 import logging
 from logging.handlers import RotatingFileHandler
 import os
@@ -14,36 +13,63 @@ import threading
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def worker_env(app):
+    env = os.environ.copy()
+    if app == 'sonarr':
+        # Never retain credentials, import data or activation flags exported by
+        # the starting hook. Each child reads the current shared configuration.
+        for key in list(env):
+            if key.upper().startswith(('SONARR_', 'RADARR_', 'UPPOLLO_', 'QBIT_', 'ARRPORTER_')) or key in {
+                'API_KEY', 'TRANSIT_BASE', 'DRY_RUN', 'BLACKHOLE_BASE', 'SPECIAL_GROUP', 'FILTERS_JSON',
+                'CLIENT_UPLOAD_BASE', 'CLIENT_SPECIAL_BASE', 'AUTO_CLEANUP', 'CLEANUP_INTERVAL', 'XREL_CHECK',
+            }:
+                del env[key]
+    return env
+
+
 def settings(app):
     if not (ROOT / 'arrporter.conf').is_file():
         raise ValueError('Automatischer Cleanup benötigt die gemeinsame arrporter.conf.')
     script = r'''
 set -Eeuo pipefail
 source "$1/scripts/load-config.sh" "$1/upload_cleanup/$2" cleanup
-if [[ "$2" == radarr ]]; then enabled=${RADARR_AUTO_CLEANUP:-false}
-else enabled=${SONARR_AUTO_CLEANUP:-false}; fi
-printf '%s\0' "$enabled" "$DRY_RUN" "$TRANSIT_BASE" "${CLEANUP_INTERVAL:-600}" "${UPPOLLO_LOG_DIR:-}"
+recovery=off
+if [[ "$2" == radarr ]]; then
+    enabled=${RADARR_AUTO_CLEANUP:-false}
+else
+    enabled=${SONARR_AUTO_CLEANUP:-false}
+    if [[ "${SONARR_EXTRAS_ONLY-false}" == false ]]; then
+        recovery=${SONARR_PACK_RECOVERY-manual}
+    fi
+fi
+printf '%s\0' "$enabled" "$DRY_RUN" "$TRANSIT_BASE" "${CLEANUP_INTERVAL:-600}" "${UPPOLLO_LOG_DIR:-}" "$recovery"
 '''
     result = subprocess.run(['bash', '-c', script, 'bash', str(ROOT), app],
-                            capture_output=True, check=False)
+                            capture_output=True, check=False, env=worker_env(app))
     if result.returncode:
         raise ValueError('Cleanup-Konfiguration konnte nicht geladen werden.')
     fields = result.stdout.decode().split('\0')
-    if len(fields) != 6 or fields[-1]:
+    if len(fields) != 7 or fields[-1]:
         raise ValueError('Ungültige Ausgabe der Cleanup-Konfiguration.')
-    enabled, dry_run, base, interval, logs = fields[:-1]
+    enabled, dry_run, base, interval, logs, recovery = fields[:-1]
     if enabled not in {'true', 'false'} or dry_run not in {'true', 'false'}:
         raise ValueError('AUTO_CLEANUP und DRY_RUN müssen true oder false sein.')
+    if recovery not in {'off', 'manual', 'auto'}:
+        raise ValueError('SONARR_PACK_RECOVERY muss off, manual oder auto sein.')
     if not interval.isdigit() or not 10 <= int(interval) <= 86400:
         raise ValueError('CLEANUP_INTERVAL muss zwischen 10 und 86400 Sekunden liegen.')
     base = Path(base)
     if not base.is_absolute() or base == base.parent or base.resolve() != base:
         raise ValueError('Unsicherer Cleanup-Transitpfad.')
-    return dict(enabled=enabled == 'true' and dry_run == 'false', base=base,
+    cleanup = enabled == 'true' and dry_run == 'false'
+    if dry_run == 'true':
+        recovery = 'off'
+    return dict(enabled=cleanup or recovery != 'off', cleanup=cleanup, recovery=recovery, base=base,
                 interval=int(interval), logs=Path(logs) if logs else None)
 
 
 def acquire(base):
+    import fcntl
     state = base / '_state'
     if not state.is_dir() or state.resolve() != state:
         raise ValueError('Cleanup benötigt das reguläre _state-Verzeichnis im Transit.')
@@ -58,18 +84,17 @@ def acquire(base):
 
 def start(app, expected_base=None):
     config = settings(app)
+    label = 'Sonarr-Hintergrundprozess' if app == 'sonarr' else 'Automatischer Cleanup'
     if not config['enabled']:
-        return 'Automatischer Cleanup deaktiviert oder Probelauf aktiv.'
+        return f'{label} deaktiviert oder Probelauf aktiv.'
     base = config['base']
     if expected_base is not None and Path(expected_base).resolve() != base:
         raise ValueError('Import und automatischer Cleanup verwenden verschiedene Transitpfade.')
-    if config['logs'] is None or not config['logs'].is_dir():
-        raise ValueError('UPPOLLO_LOG_DIR fehlt oder ist hier nicht lesbar.')
-    if not os.access(config['logs'], os.R_OK | os.X_OK):
-        raise ValueError('Leserechte auf UPPOLLO_LOG_DIR fehlen.')
+    if config['recovery'] == 'off':
+        check_logs(config)
     fd = acquire(base)
     if fd is None:
-        return 'Automatischer Cleanup läuft bereits.'
+        return f'{label} läuft bereits.'
     try:
         logs = base / '_logs'
         if not logs.is_dir() or logs.resolve() != logs:
@@ -81,10 +106,46 @@ def start(app, expected_base=None):
                 [sys.executable, '-B', str(Path(__file__).resolve()), app, 'run',
                  '--expected-transit', str(base), '--lock-fd', str(fd)],
                 stdin=subprocess.DEVNULL, stdout=output, stderr=output,
-                start_new_session=True, close_fds=True, pass_fds=(fd,))
-        return f'Automatischer Cleanup gestartet (PID {process.pid}); Log: {logs / "cleanup.log"}'
+                start_new_session=True, close_fds=True, pass_fds=(fd,), env=worker_env(app))
+        return f'{label} gestartet (PID {process.pid}). Log: {logs / "cleanup.log"}'
     finally:
         os.close(fd)
+
+
+def check_logs(config):
+    logs = config['logs']
+    if logs is None or not logs.is_dir():
+        raise ValueError('UPPOLLO_LOG_DIR fehlt oder ist hier nicht lesbar.')
+    if not os.access(logs, os.R_OK | os.X_OK):
+        raise ValueError('Leserechte auf UPPOLLO_LOG_DIR fehlen.')
+
+
+def run_tasks(app, config, logger, stopped):
+    tasks = []
+    if config['cleanup']:
+        try:
+            check_logs(config)
+        except (OSError, ValueError) as error:
+            logger.error('Cleanup-Lauf fehlgeschlagen: %s', error)
+        else:
+            tasks.append(('Cleanup', ['bash', str(ROOT / 'upload_cleanup' / 'run-local.sh'), app, '--apply']))
+    if app == 'sonarr' and config['recovery'] != 'off':
+        tasks.append(('Pack-Prüfung', ['bash', str(ROOT / 'sonarr' / 'sonarr-uppollo.sh'), '--recovery', 'scan']))
+    env = {**worker_env(app), 'ARRPORTER_AUTOMATIC': 'true', 'ARRPORTER_EXPECTED_TRANSIT': str(config['base'])}
+    for name, command in tasks:
+        if stopped.is_set():
+            return
+        try:
+            with subprocess.Popen(command, env=env, stdin=subprocess.DEVNULL,
+                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                  text=True, encoding='utf-8', errors='replace', close_fds=True) as process:
+                for line in process.stdout:
+                    logger.info('%s', line.rstrip())
+                code = process.wait()
+            if code:
+                logger.error('%s-Lauf fehlgeschlagen (Exit %s). Neuer Versuch im nächsten Intervall.', name, code)
+        except (OSError, ValueError) as error:
+            logger.error('%s-Lauf fehlgeschlagen: %s', name, error)
 
 
 def run(app, expected_base=None, lock_fd=None):
@@ -111,30 +172,20 @@ def run(app, expected_base=None, lock_fd=None):
         stopped.set()
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
-    logger.info('Cleanup gestartet für %s; Intervall %ss.', app, config['interval'])
+    logger.info('Worker für %s gestartet. Intervall %ss.', app, config['interval'])
     try:
         while not stopped.is_set():
             try:
                 config = settings(app)
                 if not config['enabled'] or config['base'] != base:
-                    logger.info('Cleanup deaktiviert, Probelauf aktiv oder Transit geändert; Worker beendet.')
+                    logger.info('Aufgaben deaktiviert, Probelauf aktiv oder Transit geändert. Worker beendet.')
                     break
-                with subprocess.Popen(
-                    ['bash', str(ROOT / 'upload_cleanup' / 'run-local.sh'), app, '--apply'],
-                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                    text=True, encoding='utf-8', errors='replace', close_fds=True,
-                    env={**os.environ, 'ARRPORTER_AUTOMATIC': 'true', 'ARRPORTER_EXPECTED_TRANSIT': str(base)},
-                ) as process:
-                    for line in process.stdout:
-                        logger.info('%s', line.rstrip())
-                    code = process.wait()
-                if code:
-                    logger.error('Cleanup-Lauf fehlgeschlagen (Exit %s); neuer Versuch im nächsten Intervall.', code)
+                run_tasks(app, config, logger, stopped)
             except (OSError, ValueError):
-                logger.exception('Cleanup-Lauf konnte nicht ausgeführt werden; neuer Versuch im nächsten Intervall.')
+                logger.exception('Worker konnte die Konfiguration nicht laden. Neuer Versuch im nächsten Intervall.')
             stopped.wait(config['interval'])
     finally:
-        logger.info('Cleanup beendet.')
+        logger.info('Worker beendet.')
         logger.removeHandler(handler)
         handler.close()
         os.close(fd)
@@ -157,8 +208,12 @@ def main():
         active = fd is None
         if fd is not None:
             os.close(fd)
-        print(f'Cleanup {"läuft" if active else "ist gestoppt"}; '
-              f'Konfiguration {"aktiv" if config["enabled"] else "deaktiviert"}.')
+        status = "läuft" if active else "ist gestoppt"
+        if args.app == 'sonarr':
+            print(f'Worker {status}. Cleanup {"aktiviert" if config["cleanup"] else "deaktiviert"}. '
+                  f'Pack-Wiederherstellung: {config["recovery"]}.')
+        else:
+            print(f'Cleanup {status}; Konfiguration {"aktiv" if config["enabled"] else "deaktiviert"}.')
 
 
 if __name__ == '__main__':

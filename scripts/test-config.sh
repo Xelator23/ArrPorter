@@ -29,7 +29,7 @@ grep -q 'QBIT_PASS' log
 if grep -Eq 'other-test-only|literal' log || [[ -e arrporter.conf ]]; then exit 1; fi
 sed -i '$d' sonarr/uppollo.conf
 bash scripts/migrate-config.sh
-(source arrporter.conf; [[ "$SONARR_EXTRAS_ONLY" == false ]])
+(source arrporter.conf; [[ "$SONARR_EXTRAS_ONLY" == false && "$SONARR_PACK_RECOVERY" == manual && "$SONARR_PACK_RECOVERY_DELAY" == 600 ]])
 if bash scripts/migrate-config.sh; then exit 1; fi
 (source "$loader" "$PWD/sonarr"; [[ "$DRY_RUN" == true && "$TRANSIT_BASE" == /transit/sonarr && "$SONARR_API_KEY" == s-test && ! -v RADARR_API_KEY && "$XREL_CHECK" == true ]])
 (source "$loader" "$PWD/radarr"; [[ "$DRY_RUN" == false && "$RADARR_API_KEY" == r-test && ! -v SONARR_API_KEY ]])
@@ -54,6 +54,8 @@ CLIENT_XELAVIE_BASE='/old/custom target'
 DRY_RUN=false
 XREL_CHECK=false
 SONARR_EXTRAS_ONLY=true
+SONARR_PACK_RECOVERY=off
+SONARR_PACK_RECOVERY_DELAY=900
 COMMON
 bash shared-install/scripts/migrate-config.sh --common legacy/common/uppollo.conf /old/blackhole
 (
@@ -63,6 +65,7 @@ bash shared-install/scripts/migrate-config.sh --common legacy/common/uppollo.con
     [[ "$RADARR_DRY_RUN" == false && "$SONARR_DRY_RUN" == false ]]
     [[ "$XREL_CHECK" == false ]]
     [[ "$SONARR_EXTRAS_ONLY" == true ]]
+    [[ "$SONARR_PACK_RECOVERY" == off && "$SONARR_PACK_RECOVERY_DELAY" == 900 ]]
     [[ "$SPECIAL_GROUP" == Xelavie && "$CLIENT_SPECIAL_BASE" == '/old/custom target' ]]
     [[ "$BLACKHOLE_BASE" == /old/blackhole ]]
     [[ "$RADARR_BLACKHOLE_BASE" == '/old/film downloads' ]]

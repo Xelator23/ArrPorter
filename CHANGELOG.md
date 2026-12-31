@@ -4,6 +4,10 @@
 
 ## Dezember 2026
 
+### 31. Dezember – Sonarr-Staffeln mit fehlender Abschlussmeldung
+
+ArrPorter gleicht Einzelmeldungen, reguläre Folgen, aktuelle Datei-IDs und Importhistorie ab. Der gemeinsame Hintergrundprozess prüft offene Staffelpacks unabhängig vom Cleanup. Der Standard `manual` erfordert eine Freigabe. Die optionale angemeldete [Webansicht und die CLI](docs/PACK-RECOVERY.md) verwenden dieselben Prüfungen.
+
 ### 30. Dezember – Lose Sample-Videos beim srrDB-Abgleich
 
 Radarr und Sonarr verlangen keine separat gelisteten Sample-Videos wie `film-1080p-sample.mkv` mehr. Das Joblog nennt übersprungene Dateien. Die Prüfung des Hauptvideos und der Begleitdateien bleibt aktiv. [Erkennungsregeln](docs/ANLEITUNG.md#srrdb-abgleich-vor-der-übergabe)

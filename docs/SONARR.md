@@ -45,6 +45,8 @@ Zur Rückkehr zum Upload-Modus zuerst `SONARR_DRY_RUN=true` setzen, dann `SONARR
 
 ## Mit upPollo einrichten
 
+Bleibt ein Staffelpack bei „Warte auf On Import Complete“ stehen, kannst du den [fehlenden Abschluss prüfen und nachholen](PACK-RECOVERY.md). Mit `SONARR_PACK_RECOVERY=manual` wartet ArrPorter dabei auf deine Freigabe.
+
 1. [ArrPorter installieren oder vorhandene Konfigurationen übernehmen](ANLEITUNG.md). In der zentralen `arrporter.conf` stehen `UPPOLLO_URL`, `API_KEY`, `SONARR_URL` und `SONARR_API_KEY`. Den Sonarr-Schlüssel findest du unter **Einstellungen → Allgemein → Sicherheit**. Der Dienst muss die eingetragenen Adressen erreichen können.
 2. Trage den bisherigen oder gewünschten `SONARR_TRANSIT_BASE` ein. Aktiviere den Upload-Modus mit `SONARR_EXTRAS_ONLY=false` und setze für den ersten Durchlauf `SONARR_DRY_RUN=true`. Bearbeite die Release- und Quellenfilter in `sonarr/filters.conf`.
 3. Öffne **Einstellungen → Verbindungen (Connect) → + → Custom Script**. Verwende bei der dokumentierten Unraid-Installation `/scripts/arrporter/sonarr/sonarr-uppollo.sh` als Pfad. Bei einer nativen Installation verwende den absoluten Skriptpfad aus Sicht von Sonarr.

@@ -8,6 +8,7 @@
 
 ## Was ist neu?
 
+- **Fehlender Sonarr-Abschluss** – Die neue [Auftragsansicht und CLI](docs/PACK-RECOVERY.md) prüfen die regulären Folgen einer Staffel auch bei abweichender Scene-Nummerierung. Standardmäßig entscheidest du selbst über die Freigabe. Die Automatik ist optional.
 - **Sonarr-Extras im Staffelordner** – ArrPorter [verlinkt NFOs und Untertitel](docs/SONARR.md#extras-im-staffelordner) jetzt auch beim Upload in der Bibliothek. Für die Hardlinks müssen Download, Transit und Serienordner auf demselben Dateisystem liegen.
 - **NFO im Radarr-Downloadordner** – Bei SABnzbd, NZBGet und Usenet Blackhole [ersetzt ArrPorter eine abweichende NFO](docs/RADARR.md#srrdb-im-probelauf-prüfen) im Livebetrieb durch das CRC32-geprüfte srrDB-Original. Quell-Torrents bleiben unverändert.
 - **Originalnamen per CRC32** – Auch bei komplett umbenannten Dateien kann ArrPorter die [srrDB-Namen im Transit wiederherstellen](#srrdb-prüfung-vor-dem-upload). Dazu müssen Prüfsumme, Endung und Unterordner eindeutig passen.

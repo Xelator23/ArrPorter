@@ -20,6 +20,11 @@ SONARR_DRY_RUN=true
 # Beide Modi brauchen Hardlinks zwischen Download, Transit und Bibliothek.
 # SONARR_DRY_RUN=true prüft den Import ohne neue Links in der Bibliothek oder Upload.
 SONARR_EXTRAS_ONLY=false
+# Fehlender Abschluss von Staffelpacks: off, manual (prüfen und vormerken),
+# auto (nur neue, im Automatikmodus begonnene Liveimporte übergeben).
+SONARR_PACK_RECOVERY=manual
+# Mindestwartezeit ab letzter Einzelmeldung in Sekunden (60 bis 86400).
+SONARR_PACK_RECOVERY_DELAY=600
 # MKV-Schreibweise vor srrDB anhand eines vorhandenen xREL-Eintrags korrigieren.
 # Gilt fuer beide Dienste; ohne Eintrag weiter. Keine Zugangsdaten erforderlich.
 XREL_CHECK=true
