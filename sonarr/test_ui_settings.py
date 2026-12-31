@@ -152,7 +152,10 @@ class SettingsTests(unittest.TestCase):
         new = {'SONARR_DRY_RUN': False}
         version = result['general']['version']
         self.assertTrue(ui.save_settings('general', version, new)['message'])
-        self.assertEqual(self.general.read_bytes(), before.replace(b'SONARR_DRY_RUN=true', b'SONARR_DRY_RUN=false'))
+        # Only the assignment changes. The example comment mentions the same literal.
+        original = b'\nSONARR_DRY_RUN=true\n'
+        self.assertEqual(before.count(original), 1)
+        self.assertEqual(self.general.read_bytes(), before.replace(original, b'\nSONARR_DRY_RUN=false\n'))
         self.assertEqual(self.general.stat().st_mode & 0o777, 0o640)
         with self.assertRaises(ValueError):
             ui.save_settings('general', version, new)
