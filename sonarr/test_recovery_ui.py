@@ -73,6 +73,17 @@ class RecoveryHTTPTests(unittest.TestCase):
             self.assertEqual(save.call_count, 1)
         self.invoke.assert_not_called()
 
+    def test_source_actions_never_invoke_import_or_accept_custom_paths(self):
+        payload = dict(action='sources', version='new', items=[])
+        with patch.object(ui.ui_sources, 'save_sources', return_value={'message': 'OK'}) as save:
+            self.assertEqual(self.request('/api/action', payload)[0], 200)
+            save.assert_called_once_with(ui.ROOT, 'new', [])
+            for bad in [dict(payload, path='/custom'), dict(payload, version=None), dict(payload, items={})]:
+                self.assertEqual(self.request('/api/action', bad)[0], 409)
+            self.assertEqual(self.request('/api/action', payload, **{'X-CSRF-Token': None})[0], 403)
+            self.assertEqual(save.call_count, 1)
+        self.invoke.assert_not_called()
+
     def test_assets_and_jobs(self):
         for name, asset in ui.FILES.items():
             mime = ui.TYPES[asset.suffix]

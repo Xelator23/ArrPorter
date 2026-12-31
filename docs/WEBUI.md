@@ -1,4 +1,4 @@
-# ArrPorter v1.0.0 · Optionale Weboberfläche
+# ArrPorter v1.1.0 · Optionale Weboberfläche
 
 Die [Skriptinstallation](ANLEITUNG.md) genügt für Importe, Extras, Cleanup und die [Wiederherstellung von Staffeln](PACK-RECOVERY.md). Radarr startet weiter `radarr/radarr-import-chain.sh`, Sonarr `sonarr/sonarr-uppollo.sh`. Ergänze bei Bedarf **eine** der drei Varianten unten. Die Oberfläche arbeitet mit deinen echten Aufträgen und Einstellungen.
 
@@ -68,6 +68,34 @@ uv run --no-project --python 3.12 sonarr/recovery_ui.py --bind 127.0.0.1
 4. Bei einem fehlenden Sonarr-Abschluss wähle zunächst **Manuell**. Suche offene Staffeln und prüfe Folgen, Videos und Extras mit **Testlauf**. Erst die bestätigte Freigabe löst die manuelle Übergabe aus. [Voraussetzungen und Automatik](PACK-RECOVERY.md)
 
 Wenn ein Bereich nur lesbar ist, prüfe Eigentümer, Schreibrechte der Datei und des Elternordners sowie die Schreibweise laut Vorlage. Mehrfache oder dynamische Zuweisungen können die Bearbeitung sperren. Bei gleichzeitig geänderten Einstellungen lade die Ansicht neu.
+
+## Quellen verwalten
+
+Unter **Quellen** siehst du die zuletzt erkannten Clients. Klicke einen davon an oder wähle **Quelle hinzufügen**. Das Stiftsymbol ändert Anzeigename und Zuordnung. Der Papierkorb entfernt den Eintrag nach Bestätigung. Dabei bleiben Aufträge, Dateien, Importfilter und die Download-Clients selbst unverändert. **Standard wiederherstellen** setzt die Liste auf Torrent, Usenet, Blackhole und Sonstige zurück.
+
+![Quellenverwaltung mit Beispielaufträgen](https://raw.githubusercontent.com/Xelator23/ArrPorter/v1.1.0/assets/sources.png)
+
+### Mehrere Blackholes unterscheiden
+
+Gib den Blackholes unter **Settings → Download Clients** in Radarr oder Sonarr unterschiedliche Namen. Wenn beide den Typ `Usenet Blackhole` haben, lege in ArrPorter pro Client eine Zuordnung über **Client-Name** an.
+
+| Anzeigename in ArrPorter | Zuordnung über | Wert aus dem Auftrag |
+|---|---|---|
+| OCH | Client-Name | JDownloader |
+| FTP | Client-Name | FTP Eingang |
+| Blackhole | Quellgruppe | Blackhole |
+
+Der konkrete Clientname hat Vorrang vor dem Clienttyp. Danach greift die allgemeine Quellgruppe. Bei Namen und Typen zählt der vollständige Wert, die Groß- und Kleinschreibung ist egal. Lässt du beim Anlegen den Clientnamen leer, übernimmt ArrPorter den Anzeigenamen als Zuordnung. Anschließend kannst du beide getrennt ändern. Gleiche Clientnamen in Radarr und Sonarr teilen sich dieselbe Zuordnung.
+
+In den Auftragsdetails siehst du den verfügbaren Clientnamen und Typ. Sonarr verwendet die gespeicherte Importmeldung. Bei Radarr steht der Clientname ab v1.1.0 in neuen Auftragslogs. Ältere Aufträge ohne Namen bleiben beispielsweise unter **Blackhole**. Entfernst du eine Regel, greift die nächste passende Zuordnung. Ohne Treffer bleiben die Aufträge unter **Ohne Zuordnung** sichtbar. Die ursprüngliche Downloadseite wird nicht ermittelt. Ein Eintrag für FTP benennt einen vorhandenen Importweg und richtet keinen FTP-Client ein.
+
+Die Liste enthält bis zu 32 Quellen. Ab fünf Einträgen erreichst du alle Quellen in der Übersicht über **Weitere**. Unter **Aufträge** kannst du nach Quelle und Client suchen. Die Auswahl verändert ausschließlich die Anzeige. Zugelassene Indexer und Tracker bearbeitest du weiter unter **Filter → Quellen**.
+
+### Speicherort und Updates
+
+Die UI legt beim ersten Speichern eine private `sources.json` neben der aktiven `arrporter.conf` an. Bei Unraid und Compose ist das `config/sources.json` im Projektordner. Die Datei gehört zum lokalen Backup. Beim Wechsel von einer nativen Installation zu Docker sichert und übernimmt die Vorbereitung auch diese Datei. Für die Bearbeitung braucht der Dienstbenutzer Schreibrechte im Konfigurationsordner.
+
+Das GitHub-Symbol neben der Versionsnummer unten links öffnet das Repository in einem neuen Tab. Mobil findest du denselben Link im Menü.
 
 ## Aktualisieren
 

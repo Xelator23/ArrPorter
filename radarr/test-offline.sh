@@ -138,6 +138,24 @@ setup_case dry
 run --dry-run
 [[ ! -e "$MOCK_CALLS" && ! -d "$ROOT/transit-dry/$FOLDER" ]]
 echo 'PASS: dry run without POST or transit release folder'
+(
+  export radarr_download_client_type='Usenet Blackhole' radarr_download_client
+  setup_case client_names
+  for radarr_download_client in 'FTP 1.2' 'OCH [B] & Büro #2'; do
+    run --dry-run
+    grep -Fq "Client-Name: $radarr_download_client" "$ROOT/transit-$CASE/_logs/"*.log
+  done
+  grep -Fq 'Quelle: blackhole; Client-Typ: usenet blackhole' "$ROOT/transit-$CASE/_logs/"*.log
+  setup_case private_client
+  for radarr_download_client in 'https://private.invalid' 'API_Key private' $'Injected\nClient-Name: private' '/private/download'; do
+    run --dry-run
+  done
+  if grep -Eq 'Client-Name: |Injected|private\.invalid|API_Key|/private/download' "$ROOT/transit-$CASE/_logs/"*.log; then
+    echo 'FAIL: unsafe client label logged'; exit 1
+  fi
+  [[ ! -e "$MOCK_CALLS" ]]
+  echo 'PASS: named Blackholes distinguished, sensitive and multiline client labels omitted'
+)
 setup_case srrdb-missing
 if MOCK_SRRDB_MISSING=true run; then exit 1; fi
 grep -Fq 'fehlt: Subs/forced.idx' "$ROOT/transit-srrdb-missing/_logs/"*.log

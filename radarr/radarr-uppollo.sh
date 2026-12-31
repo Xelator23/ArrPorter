@@ -48,7 +48,7 @@ case "$CLIENT_TYPE" in
             [[ -n "${!key:-}" ]] || die "Konfiguration unvollständig: $key"
         done
         ;;
-    *) die "Download-Client-Typ fehlt oder wird nicht unterstützt: ${CLIENT_TYPE:-unbekannt}";;
+    *) die 'Download-Client-Typ fehlt oder wird nicht unterstützt.';;
 esac
 [[ -f ${radarr_moviefile_path:-} && ! -L ${radarr_moviefile_path:-} ]] || die 'Importierte Videodatei fehlt oder ist ein Symlink.'
 VIDEO=$(realpath -e -- "$radarr_moviefile_path")
@@ -77,6 +77,13 @@ cleanup() { rm -f -- "$TMP/cookie" "$TMP/login" "$TMP/request.json" "$TMP/respon
 trap cleanup EXIT
 trap 'log "ERROR: Abbruch in Zeile $LINENO."; if [[ -f "$STATE" ]]; then log "Status: $STATE"; fi' ERR
 log "START: Modus=$DRY_RUN (true=Test), Job=$JOB"
+log "Quelle: $SOURCE_KIND; Client-Typ: $CLIENT_TYPE"
+# Display metadata is optional and never controls the import.
+if [[ -n ${radarr_download_client:-} ]] &&
+   client_name=$(python3 -IB -X utf8 "$SCRIPT_DIR/../scripts/client_label.py" 2>/dev/null) &&
+   [[ -n "$client_name" ]]; then
+    log "Client-Name: $client_name"
+fi
 if [[ "$DRY_RUN" == false && ${RADARR_AUTO_CLEANUP:-false} == true ]]; then
     python3 -B "$SCRIPT_DIR/../scripts/auto_cleanup.py" radarr start --expected-transit "$TRANSIT_BASE" ||
         log 'WARNING: Automatischer Cleanup konnte nicht gestartet werden; Konfiguration und Logzugriff prüfen.'
@@ -96,7 +103,6 @@ if [[ -n ${RADARR_EXTRAS_PREVIEW:-} ]]; then
 fi
 # Disable ~/.curlrc, redirects and automatic retries; a POST must never be repeated blindly.
 http() { curl -q --silent --show-error --connect-timeout 10 --max-time 30 --fail "$@"; }
-log "Quelle: $SOURCE_KIND; Client-Typ: $CLIENT_TYPE"
 if [[ "$SOURCE_KIND" == torrent ]]; then
 http --cookie-jar "$TMP/cookie" --output "$TMP/login" \
     --data-urlencode "username=$QBIT_USER" --data-urlencode "password=$QBIT_PASS" \

@@ -30,8 +30,16 @@ flock -n 8 || fail 'Eine Vorbereitung läuft bereits oder der Projektordner kann
 device=$(stat -c %d -- .)
 regular() { [[ ! -L "$1" && -f "$1" && -r "$1" && $(stat -c '%d:%h' -- "$1") == "$device:1" ]]; }
 private_file() { regular "$1" && [[ $(stat -c %u:%g:%a -- "$1") == "$owner:600" ]]; }
+# sources.json may be created or atomically replaced by the UI. Coordinate
+# with the writer on the directory inode, including while publishing it.
+lock_config_dir() {
+    [[ ! -L "$1" && -d "$1" ]] || fail "Ungültiger Konfigurationsordner: $1"
+    exec 7< "$1"
+    flock -n 7 || fail 'Die UI-Konfiguration wird gerade bearbeitet oder lässt sich nicht sperren.'
+}
 check_config_dirs() {
     local dir
+    [[ config -ef /proc/self/fd/7 ]] || fail 'Konfigurationsordner inzwischen ersetzt.'
     for dir in config config/radarr config/sonarr; do
         [[ ! -L "$dir" && -d "$dir" && $(stat -c %d:%u:%g:%a -- "$dir") == "$device:$owner:700" ]] ||
             fail "Bitte $dir prüfen. Vorhandene Ordner müssen lokal im Projekt liegen und $owner mit Modus 700 gehören."
@@ -50,14 +58,15 @@ done
 established=false
 if [[ -e config || -L config ]]; then
     established=true
+    lock_config_dir config
     check_config_dirs
 fi
 
 # Switch the shared file last. Until then legacy hooks can still read every file.
-files=(radarr/filters.conf sonarr/filters.conf arrporter.conf)
-links=(../config/radarr/filters.conf ../config/sonarr/filters.conf config/arrporter.conf)
+files=(radarr/filters.conf sonarr/filters.conf sources.json arrporter.conf)
+links=(../config/radarr/filters.conf ../config/sonarr/filters.conf config/sources.json config/arrporter.conf)
 declare -a pending=() signatures=()
-for i in 0 1 2; do
+for i in "${!files[@]}"; do
     src=${files[i]}
     dst=config/$src
     if [[ -L "$src" ]]; then
@@ -65,7 +74,11 @@ for i in 0 1 2; do
         [[ "$target" == "${links[i]}" ]] && private_file "$dst" || fail "Fremder Link oder ungültiges Ziel: $src"
     elif [[ ! -e "$src" ]]; then
         [[ "$src" != arrporter.conf ]] || fail 'arrporter.conf fehlt. Zuerst die Skriptinstallation einrichten.'
-        [[ ! -e "$dst" && ! -L "$dst" ]] || fail "Unklarer vorhandener Eintrag: $dst"
+        # A UI first used in Docker writes sources.json only inside config/.
+        # Only a pre-existing native file needs a compatibility symlink.
+        if [[ -e "$dst" || -L "$dst" ]]; then
+            [[ "$src" == sources.json ]] && private_file "$dst" || fail "Unklarer vorhandener Eintrag: $dst"
+        fi
     else
         regular "$src" || fail "Nur reguläre, lesbare Einzeldateien sind zulässig: $src"
         [[ -w "$(dirname -- "$src")" ]] || fail "Übergeordneter Ordner nicht beschreibbar: $src"
@@ -106,11 +119,12 @@ done
 # No active file has been changed. Publish the entire new directory in a single rename.
 if [[ "$established" == false ]]; then
     [[ ! -e config && ! -L config ]] || fail 'config wurde gleichzeitig angelegt.'
+    lock_config_dir "$stage"
     chown --no-dereference -- "$owner" "$stage/radarr" "$stage/sonarr" "$stage"
     mv -nT -- "$stage" config
     [[ ! -e "$stage" ]] || fail 'config wurde gleichzeitig angelegt.'
 else
-    # A later installation of the second service can add its missing filter file.
+    # Later installations may add a missing filter or native UI sources.
     for i in "${pending[@]}"; do
         check_config_dirs
         src=${files[i]}

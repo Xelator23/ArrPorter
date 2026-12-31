@@ -22,6 +22,7 @@ sys.path.insert(0, str(HERE))
 from recovery_mode import config_root
 import ui_activity
 import ui_settings
+import ui_sources
 
 
 VERSION = (ROOT / 'VERSION').read_text(encoding='ascii').strip()
@@ -108,6 +109,8 @@ def overview():
                               if isinstance(row, dict) and re.fullmatch('[a-f0-9]{64}', str(row.get('job', '')))]
         except (ValueError, RuntimeError, OSError, subprocess.SubprocessError):
             warnings.append('Sonarr-Wiederherstellung nicht verfügbar. Filter, Rechte und jq prüfen.')
+    result['sources'] = ui_sources.read_sources(ROOT)
+    ui_sources.assign(result['activity']['jobs'], result['sources']['items'])
     result['settings'] = ui_settings.read_settings()
     return result
 
@@ -142,6 +145,9 @@ def action_request(fields):
             return action, job
     if action == 'refresh' and set(fields) == {'action'}:
         return action, None
+    if (action == 'sources' and set(fields) == {'action', 'version', 'items'}
+            and isinstance(fields['version'], str) and isinstance(fields['items'], list)):
+        return action, (fields['version'], fields['items'])
     if action == 'mode' and set(fields) == {'action', 'mode'} and fields['mode'] in ('off', 'manual', 'auto'):
         return action, fields['mode']
     if (action == 'settings' and set(fields) == {'action', 'section', 'version', 'values'}
@@ -242,7 +248,12 @@ class Handler(BaseHTTPRequestHandler):
         if not self.server.writer.acquire(blocking=False):
             return self.reply(409, {'error': 'Eine Aktion läuft bereits.'})
         try:
-            result = ui_settings.save_settings(*target) if action == 'settings' else invoke(action, target)
+            if action == 'sources':
+                result = ui_sources.save_sources(ROOT, *target)
+            elif action == 'settings':
+                result = ui_settings.save_settings(*target)
+            else:
+                result = invoke(action, target)
             return self.reply(200, {'message': public_message(result['message'])})
         finally:
             self.server.writer.release()

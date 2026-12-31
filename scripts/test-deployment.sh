@@ -3,6 +3,7 @@
 set -Eeuo pipefail
 [[ ${GITHUB_ACTIONS:-} == true && $EUID -ne 0 ]] || { echo 'Only on a disposable non-root CI runner.' >&2; exit 1; }
 cd "$(dirname "$0")/.."
+node --check sonarr/web/app.js
 version=$(<VERSION)
 python3 -B scripts/package.py
 (cd dist && sha256sum --check SHA256SUMS)
@@ -17,7 +18,7 @@ for kind in scripts unraid compose uv; do
         [[ $(bash radarr/radarr-import-chain.sh --version) == "ArrPorter v$version" ]]
         [[ ! -e arrporter.conf && -f sonarr/pack_recovery.py && -f upload_cleanup/run-local.sh ]]
         if [[ $kind == scripts ]]; then
-            [[ ! -e sonarr/web && ! -e sonarr/recovery_ui.py && ! -e Dockerfile ]]
+            [[ ! -e sonarr/web && ! -e sonarr/recovery_ui.py && ! -e sonarr/ui_sources.py && ! -e Dockerfile ]]
         else
             [[ $(python3 -IB sonarr/recovery_ui.py --version) == "ArrPorter v$version" ]]
         fi
@@ -49,6 +50,7 @@ docker compose up -d --build
 docker compose exec -T ui sh -ec 'test -L /app/arrporter.conf && test -L /app/sonarr/filters.conf && test ! -e /app/.env'
 python3 - <<'PY'
 import json
+import os
 from urllib.request import urlopen, Request
 import time
 from pathlib import Path
@@ -83,5 +85,21 @@ assert 'do-not-export-this' in Path('arrporter.conf').read_text()
 assert 'SONARR_PACK_RECOVERY=off' in Path('arrporter.conf').read_text()
 assert 'TEST' in Path('radarr/filters.conf').read_text()
 assert json.loads(urlopen(origin+'/api/jobs').read())['mode']=='off'
+base = Path(os.environ['ARRPORTER_DATA']) / 'arrporter-transit'
+for prefix, name in [('a','JDownloader'), ('b','FTP'), ('c','')]:
+    path = base / 'radarr' / '_logs' / (prefix * 64 + '.log')
+    path.write_text('Quelle: blackhole; Client-Typ: usenet blackhole\nClient-Name: ' + name + '\n')
+rules = data['sources']['items'] + [dict(kind='client',match='jdownloader',name='OCH'),
+                                   dict(kind='client',match='FTP',name='FTP-Import')]
+post(action='sources',version=data['sources']['version'],items=rules)
+assert json.loads(Path('config/sources.json').read_text())['items'] == rules
+saved = json.loads(urlopen(origin+'/api/jobs').read())
+names = {job['job'][0]: rules[job['sourceIndex']]['name'] for job in saved['activity']['jobs']}
+assert names == {'a':'OCH','b':'FTP-Import','c':'Blackhole'}, names
+post(action='sources', version=saved['sources']['version'], items=[])
+cleared = json.loads(urlopen(origin+'/api/jobs').read())
+assert cleared['sources']['items'] == [] and len(cleared['activity']['jobs']) == 3
+assert all(job['sourceIndex'] == -1 for job in cleared['activity']['jobs'])
+print('PASS: independent Blackholes, legacy logs, durable source settings, jobs retained')
 print('PASS: isolated HTTP UI, shared config, recovery modes, filters and packaged scripts')
 PY

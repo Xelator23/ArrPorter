@@ -1,7 +1,7 @@
 name: arrporter
 services:
   ui:
-    image: arrporter-ui:1.0.0
+    image: arrporter-ui:1.1.0
     build: .
     pull_policy: build
     user: "${ARRPORTER_UID:-99}:${ARRPORTER_GID:-100}"

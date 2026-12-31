@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Container version="2">
   <Name>ArrPorter</Name>
-  <Repository>arrporter-ui:1.0.0</Repository>
+  <Repository>arrporter-ui:1.1.0</Repository>
   <Registry/>
   <Network>bridge</Network>
   <MyIP/>
@@ -9,7 +9,7 @@
   <Privileged>false</Privileged>
   <Support>https://github.com/Xelator23/ArrPorter/issues</Support>
   <Project>https://github.com/Xelator23/ArrPorter</Project>
-  <Overview>ArrPorter v1.0.0 · Echte Radarr- und Sonarr-Aufträge, Filter und Staffelwiederherstellung. HTTP ohne Anmeldung. Alle Geräte mit Zugriff können Einstellungen ändern und Übergaben auslösen. Ausschließlich in einem vertrauenswürdigen Netz betreiben. Lokales Image mit deploy/unraid/install.sh aktualisieren.</Overview>
+  <Overview>ArrPorter v1.1.0 · Radarr- und Sonarr-Aufträge, eigene Quellen, Filter und Staffelwiederherstellung. HTTP ohne Anmeldung. Alle Geräte mit Zugriff können Einstellungen ändern und Übergaben auslösen. Ausschließlich in einem vertrauenswürdigen Netz betreiben. Lokales Image mit deploy/unraid/install.sh aktualisieren.</Overview>
   <Category>Tools: MediaApp:Video</Category>
   <WebUI>http://127.0.0.1:8781/</WebUI>
   <TemplateURL/>

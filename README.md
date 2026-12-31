@@ -1,6 +1,6 @@
 ![ArrPorter im Xelavie-Stil – Radarr · Sonarr → upPollo](assets/arrporter-xelavie.png)
 
-# ArrPorter v1.0.0
+# ArrPorter v1.1.0
 
 **Originalname bleibt. Release kommt an.** Radarr und Sonarr können Videos beim Import umbenennen. ArrPorter legt im Transit einen Hardlink mit dem ursprünglichen Dateinamen an und übergibt das Release an upPollo. Das funktioniert unter Linux mit und ohne Docker. Bibliothek und Transit müssen Hardlinks auf demselben Dateisystem erlauben.
 
@@ -12,12 +12,12 @@ Wähle ein Paket. Alle vier enthalten dieselben Importskripte für Radarr und So
 
 | Download | Einrichtung |
 |---|---|
-| [Nur Skripte](https://github.com/Xelator23/ArrPorter/releases/download/v1.0.0/ArrPorter-v1.0.0-scripts.tar.gz) | [Importskripte unter Linux](docs/ANLEITUNG.md) |
-| [Skripte und Unraid-Vorlage](https://github.com/Xelator23/ArrPorter/releases/download/v1.0.0/ArrPorter-v1.0.0-unraid.tar.gz) | [Lokales Image und Docker-Vorlage mit P2-Icon](docs/WEBUI.md#1-unraid-mit-vorlage) |
-| [Skripte und Docker Compose](https://github.com/Xelator23/ArrPorter/releases/download/v1.0.0/ArrPorter-v1.0.0-compose.tar.gz) | [Compose mit eigener .env](docs/WEBUI.md#2-docker-compose-unter-linux) |
-| [Skripte und uv](https://github.com/Xelator23/ArrPorter/releases/download/v1.0.0/ArrPorter-v1.0.0-uv.tar.gz) | [Nativ starten, optional mit systemd](docs/WEBUI.md#3-nativ-unter-linux-mit-uv) |
+| [Nur Skripte](https://github.com/Xelator23/ArrPorter/releases/download/v1.1.0/ArrPorter-v1.1.0-scripts.tar.gz) | [Importskripte unter Linux](docs/ANLEITUNG.md) |
+| [Skripte und Unraid-Vorlage](https://github.com/Xelator23/ArrPorter/releases/download/v1.1.0/ArrPorter-v1.1.0-unraid.tar.gz) | [Lokales Image und Docker-Vorlage mit P2-Icon](docs/WEBUI.md#1-unraid-mit-vorlage) |
+| [Skripte und Docker Compose](https://github.com/Xelator23/ArrPorter/releases/download/v1.1.0/ArrPorter-v1.1.0-compose.tar.gz) | [Compose mit eigener .env](docs/WEBUI.md#2-docker-compose-unter-linux) |
+| [Skripte und uv](https://github.com/Xelator23/ArrPorter/releases/download/v1.1.0/ArrPorter-v1.1.0-uv.tar.gz) | [Nativ starten, optional mit systemd](docs/WEBUI.md#3-nativ-unter-linux-mit-uv) |
 
-[Release und SHA256SUMS](https://github.com/Xelator23/ArrPorter/releases/tag/v1.0.0) · Installierte Version mit `bash sonarr/sonarr-uppollo.sh --version` oder `bash radarr/radarr-import-chain.sh --version` prüfen.
+[Release und SHA256SUMS](https://github.com/Xelator23/ArrPorter/releases/tag/v1.1.0) · Installierte Version mit `bash sonarr/sonarr-uppollo.sh --version` oder `bash radarr/radarr-import-chain.sh --version` prüfen.
 
 ## Optionale Weboberfläche
 
@@ -25,10 +25,12 @@ Die [Weboberfläche](docs/WEBUI.md) zeigt Aufträge und Quellen, bearbeitet die 
 
 > **HTTP ohne Anmeldung auf Port 8781.** Jeder mit Zugriff kann Einstellungen ändern und Übergaben auslösen. Verwende die UI nur lokal oder im vertrauenswürdigen Heimnetz.
 
-![ArrPorter mit P2-Logo, Energiering und Aufträgen aus Beispieldaten](https://raw.githubusercontent.com/Xelator23/ArrPorter/v1.0.0/assets/dashboard.png)
+![ArrPorter mit P2-Logo, Energiering und Aufträgen aus Beispieldaten](https://raw.githubusercontent.com/Xelator23/ArrPorter/v1.1.0/assets/dashboard.png)
 
 ## Was ist neu?
 
+- **[Quellen verwalten](docs/WEBUI.md#quellen-verwalten)** – Benenne Quellen um, lege eigene an und unterscheide mehrere Blackholes nach dem Clientnamen. Die Namen gelten für die Übersicht, die Aufträge und die Suche. Beim Entfernen einer Quelle bleiben alle Importe und Dateien erhalten.
+- **Direkt zum Repository** – Das GitHub-Symbol und die Versionsnummer unten links öffnen ArrPorter auf GitHub. Auf dem Handy findest du den Link im Menü.
 - **Fehlender Sonarr-Abschluss** – Die neue [Auftragsansicht und CLI](docs/PACK-RECOVERY.md) prüfen die regulären Folgen einer Staffel auch bei abweichender Scene-Nummerierung. Standardmäßig entscheidest du selbst über die Freigabe. Die Automatik ist optional.
 - **Sonarr-Extras im Staffelordner** – ArrPorter [verlinkt NFOs und Untertitel](docs/SONARR.md#extras-im-staffelordner) jetzt auch beim Upload in der Bibliothek. Für die Hardlinks müssen Download, Transit und Serienordner auf demselben Dateisystem liegen.
 - **NFO im Radarr-Downloadordner** – Bei SABnzbd, NZBGet und Usenet Blackhole [ersetzt ArrPorter eine abweichende NFO](docs/RADARR.md#srrdb-im-probelauf-prüfen) im Livebetrieb durch das CRC32-geprüfte srrDB-Original. Quell-Torrents bleiben unverändert.

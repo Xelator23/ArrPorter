@@ -13,7 +13,7 @@ import tarfile
 ROOT = Path(__file__).resolve().parents[1]
 UI_FILES = {
     'sonarr/recovery_ui.py', 'sonarr/ui_settings.py', 'sonarr/ui_activity.py',
-    'scripts/prepare-ui.sh', 'assets/arrporter-icon.png',
+    'sonarr/ui_sources.py', 'scripts/prepare-ui.sh', 'assets/arrporter-icon.png',
 }
 CORE = {'README.md', 'CHANGELOG.md', 'VERSION', 'arrporter.conf.example', 'assets/arrporter-xelavie.png'}
 FORMATS = ('scripts', 'unraid', 'compose', 'uv')

@@ -1,3 +1,5 @@
+import contextlib
+import io
 import json
 import os
 from pathlib import Path
@@ -46,6 +48,7 @@ class ActivityTests(unittest.TestCase):
         self.assertEqual(row['updatedAt'], '2026-03-10T12:02:00Z')
         self.assertEqual(row['submittedAt'], '2026-03-10T11:39:59Z')
         self.assertEqual((row['service'], row['source'], row['status']), ('radarr', 'Usenet', 'cleaned'))
+        self.assertEqual((row['client'], row['clientType']), ('', 'sabnzbd'))
         self.assertEqual((row['title'], row['files'], row['sizeBytes']), ('Example Movie', 2, 414))
         service = result['services']['radarr']
         self.assertEqual((service['latestAt'], service['cleanupAt'], service['cleanupStatus']),
@@ -71,6 +74,7 @@ class ActivityTests(unittest.TestCase):
         self.assertEqual((row['title'], row['release'], row['season']), ('Beispiel', root.name, 1))
         self.assertEqual((row['files'], row['sizeBytes'], row['source'], row['status']),
                          (2, 8, 'Blackhole', 'transit'))
+        self.assertEqual((row['client'], row['clientType']), ('', 'Usenet Blackhole'))
         self.save(self.folder / 'plan.json', videos=[dict(relative='../_logs/job.log')])
         self.assertIsNone(activity.snapshot(self.bases)['jobs'][0]['sizeBytes'])
 
@@ -78,14 +82,66 @@ class ActivityTests(unittest.TestCase):
         log = self.radarr / '_logs' / (JOB + '.log')
         log.write_text(NOW + ' Quelle: torrent; Client-Typ: qbittorrent\n' +
                        NOW + ' SKIP: Gesperrter Tag: COMPLETE\n', encoding='utf-8')
-        self.save(self.folder / 'grab.json', sonarr_series_title='Serie', sonarr_download_client_type='unlisted')
+        self.save(self.folder / 'grab.json', sonarr_series_title='Serie', sonarr_download_client_type='unlisted',
+                  sonarr_download_client='Client #2')
         with patch.object(activity, 'MAX_JOBS', 1):
             result = activity.snapshot(self.bases)
         self.assertFalse(result['truncated'])
         rows = {r['service']: r for r in result['jobs']}
         self.assertEqual((rows['radarr']['status'], rows['radarr']['source']), ('blocked', 'Torrent'))
         self.assertEqual((rows['sonarr']['status'], rows['sonarr']['source']), ('pending', 'Unbekannt'))
+        self.assertEqual((rows['sonarr']['client'], rows['sonarr']['clientType']), ('Client #2', 'unlisted'))
         self.assertIsNone(rows['radarr']['files'])
+
+    def test_sonarr_hook_keeps_distinct_blackholes_of_same_type(self):
+        import sonarr_uppollo as hook
+        clients = {'FTP 1.2', 'OCH [B]'}
+        env = dict(TRANSIT_BASE=str(self.sonarr), DRY_RUN='true', SONARR_PACK_RECOVERY='off',
+                   SONARR_URL='https://example.invalid', UPPOLLO_URL='https://example.invalid',
+                   API_KEY='secret', SONARR_API_KEY='secret', sonarr_eventtype='Download',
+                   sonarr_series_id='14', sonarr_download_client_type='Usenet Blackhole')
+        self.enterContext(patch.object(hook, 'LOG_PATH', None))
+        if os.name != 'posix':
+            self.enterContext(patch.object(hook, 'lock', contextlib.nullcontext))
+        with patch.object(os, 'environ', env), patch('sys.argv', ['hook']), contextlib.redirect_stdout(io.StringIO()):
+            for idx, client in enumerate(clients):
+                env.update(sonarr_download_id=str(idx), sonarr_download_client=client)
+                hook.main()
+        stored = [json.loads(p.read_text(encoding='utf-8'))
+                  for p in (self.sonarr / '_events').glob('*/latest-event.json')]
+        self.assertEqual({row['sonarr_download_client'] for row in stored}, clients)
+        jobs = activity.snapshot(self.bases)['jobs']
+        self.assertEqual(len(jobs), 2)
+        self.assertEqual({(r['client'], r['clientType'], r['source']) for r in jobs},
+                         {(name, 'Usenet Blackhole', 'Blackhole') for name in clients})
+
+    def test_radarr_client_name_only_from_matching_source_line(self):
+        path = self.radarr / '_logs' / (JOB + '.log')
+        head = NOW + ' Quelle: blackhole; Client-Typ: usenet blackhole\n'
+        path.write_text(head + NOW + ' Client-Name: Büro & Gäste #2 (Ö)\n', encoding='utf-8')
+        row, = activity.snapshot(self.bases)['jobs']
+        self.assertEqual((row['source'], row['clientType'], row['client']),
+                         ('Blackhole', 'usenet blackhole', 'Büro & Gäste #2 (Ö)'))
+        path.write_text(head + 'Client-Name: First\nSTART: #2\n' + head +
+                        'Some other line\nClient-Name: unrelated\n', encoding='utf-8')
+        row, = activity.snapshot(self.bases)['jobs']
+        self.assertEqual((row['clientType'], row['client']), ('usenet blackhole', ''))
+
+    def test_reject_unsafe_client_fields_entirely(self):
+        for raw in [None, [], 3, '  ', 'a' * 81, 'FTP\nfake', 'FTP\rname', 'FTP\tname',
+                    'user:pass', 'user@host', 'https://example.invalid', 'my.host.example',
+                    '192.168.10.1', '/data/secret', r'C:\private', 'SAB <script>', 'ABC\u202e',
+                    'passWord Test', 'API_KEY-abcd', 'Bearer xyz', 'Token xyz', 'abc123' * 6]:
+            with self.subTest(raw=raw):
+                self.assertEqual(activity.client_text(raw), '')
+        self.save(self.folder / 'latest-event.json', sonarr_download_client_type='https://secret',
+                  sonarr_download_client='api-key secret')
+        (self.radarr / '_logs' / (JOB + '.log')).write_text(
+            'Quelle: blackhole; Client-Typ: usenet blackhole\nClient-Name: /private/secret\n', encoding='utf-8')
+        result = activity.snapshot(self.bases)
+        self.assertNotIn('secret', json.dumps(result))
+        self.assertEqual({(row['clientType'], row['client']) for row in result['jobs']},
+                         {('', ''), ('usenet blackhole', '')})
 
     def test_only_allowlisted_log_values_and_last_attempt(self):
         log = self.radarr / '_logs' / (JOB + '.log')

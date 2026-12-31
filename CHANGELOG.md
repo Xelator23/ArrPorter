@@ -2,6 +2,13 @@
 
 [Zur Projektübersicht](README.md) · [Bestehende Installation aktualisieren](docs/ANLEITUNG.md#7-updates-und-bestehende-installationen) · [Alle Commits](https://github.com/Xelator23/ArrPorter/commits/main/)
 
+## v1.1.0
+
+- Im Menü [Quellen](docs/WEBUI.md#quellen-verwalten) lassen sich bis zu 32 Einträge anlegen, umbenennen, neu zuordnen und entfernen. Die Einstellungen gelten für alle Browser. Die Standardquellen lassen sich wiederherstellen.
+- Mehrere Blackholes lassen sich nach ihrem Clientnamen unterscheiden. Radarr protokolliert dafür ab dieser Version den geprüften Anzeigenamen. Sonarr liest ihn aus vorhandenen Importmeldungen. Ohne passenden Namen greift die Zuordnung nach Typ oder Gruppe.
+- Die Auftragssuche findet auch Clientnamen und Quellen. Die Übersicht zeigt zusätzliche Quellen über **Weitere**. Unten links öffnet der Link mit GitHub-Symbol und Version das Repository.
+- Die optionale `sources.json` bleibt beim Wechsel von uv zur Docker-Installation erhalten. Das Skriptpaket funktioniert weiterhin eigenständig.
+
 ## v1.0.0
 
 - Vier [Linux-Pakete](README.md#linux-pakete) mit gemeinsamen Skripten und SHA-256-Prüfsummen. Die Skripte, die UI und das lokale Container-Image tragen dieselbe Versionsnummer.

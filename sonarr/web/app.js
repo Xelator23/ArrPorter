@@ -4,7 +4,9 @@ const $ = id => document.getElementById(id);
 const menu = {home: 'Übersicht', jobs: 'Aufträge', filters: 'Filter', origins: 'Quellen', clean: 'Cleanup', settings: 'Einstellungen'};
 const pages = {...menu, detail: 'Auftragsdetails', test: 'Release prüfen'};
 const services = {sonarr: 'Sonarr', radarr: 'Radarr'};
-const sources = ['Torrent', 'Usenet', 'Blackhole', 'Unbekannt'];
+const sourceGroups = {torrent: 'Torrent', usenet: 'Usenet', blackhole: 'Blackhole', unknown: 'Unbekannt'};
+const sourceKinds = {client: 'Client-Name', type: 'Client-Typ', group: 'Quellgruppe'};
+const unassigned = 'Ohne Zuordnung';
 const statuses = {
   error: ['Fehler', 'danger'], blocked: ['Blockiert', 'warn'], waiting: ['Wartend', 'warn'],
   pending: ['Offen', 'warn'], ready: ['Bereit', 'ok'], tested: ['Geprüft', 'ok'],
@@ -176,8 +178,17 @@ function navigation() {
     serviceList.append(item);
   }
   const version = data?.version ? 'v' + data.version : '';
+  function repository() {
+    const link = node('a', 'version repo', icon('github'), span('', version || 'GitHub'));
+    link.href = 'https://github.com/Xelator23/ArrPorter';
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    link.title = 'ArrPorter auf GitHub öffnen';
+    link.setAttribute('aria-label', 'ArrPorter ' + version + ' auf GitHub öffnen (neuer Tab)');
+    return link;
+  }
   $('sidebar').replaceChildren(brand(), mainLinks, serviceList, div('side-end', div('railnav', link('settings')),
-    span('version', 'ArrPorter ' + version)));
+    repository()));
   const hamburger = iconButton('Menü', expanded ? 'x' : 'menu', () => {
     expanded = !expanded;
     navigation();
@@ -185,7 +196,7 @@ function navigation() {
   hamburger.setAttribute('aria-controls', 'menu');
   hamburger.setAttribute('aria-expanded', String(expanded));
   $('menu').hidden = !expanded;
-  $('menu').replaceChildren(...Object.keys(menu).map(link));
+  $('menu').replaceChildren(...Object.keys(menu).map(link), repository());
   $('compact').replaceChildren(div('ap-flex', brand(), span('version', version)), div('ap-flex', reload(), themeToggle(), hamburger));
 
   const title = div('ap-flex', !Object.hasOwn(menu, page)
@@ -230,7 +241,30 @@ function badge(job) {
 }
 
 function origin(job) {
-  return sources.includes(job.source) ? job.source : 'Unbekannt';
+  return sourceRule(job)?.name || unassigned;
+}
+
+function sourceRule(job) {
+  const items = data.sources?.items || [];
+  if (Number.isInteger(job.sourceIndex)) return items[job.sourceIndex];
+  // Recovery reports without an activity record have no download metadata.
+  return items.find(item => item.kind === 'group' && item.match === 'unknown');
+}
+
+function sourceIcon(rule) {
+  if (!rule) return 'source3';
+  return rule.kind === 'group' ? 'source' + Object.keys(sourceGroups).indexOf(rule.match)
+    : rule.kind === 'type' ? 'settings' : 'origins';
+}
+
+function visibleSources() {
+  const counts = new Map((data.sources?.items || []).map(rule => [rule.name, {rule, name: rule.name, total: 0}]));
+  for (const job of jobs) {
+    const name = origin(job);
+    if (!counts.has(name)) counts.set(name, {name, total: 0});
+    counts.get(name).total++;
+  }
+  return Array.from(counts.values());
 }
 
 function title(job) {
@@ -243,12 +277,14 @@ function season(job) {
 
 function jobRow(job) {
   const service = services[job.service];
+  const clientHint = job.source === 'Blackhole' && job.client && sourceRule(job)?.kind !== 'client'
+    && origin(job).toLowerCase() !== job.client.toLowerCase() ? job.client : '';
   const art = span('poster h' + ((parseInt(job.job.slice(0, 4), 16) || 0) % 6), icon(job.service === 'radarr' ? 'movie' : 'tv'));
   const details = [season(job), job.videos ? count(job.videos, 'Video', 'Videos') : '',
     Number.isFinite(job.sizeBytes) ? bytes(job.sizeBytes).join(' ') : '', job.recovery ? 'Staffelprüfung' : ''].filter(Boolean);
   if (!details.length) details.push(job.service === 'radarr' ? 'Film' : 'Serie');
   const name = span('ap-grow', span('jt', title(job)), span('js', details.join(' · '),
-    span('compact-origin', ' · ' + service + ' · ' + origin(job))));
+    span('compact-origin', ' · ' + service + ' · ' + (clientHint || origin(job)))));
   const row = button(span('ap-flex', art, name), () => {
     selected = {service: job.service, job: job.job};
     go('detail');
@@ -256,7 +292,10 @@ function jobRow(job) {
   row.title = job.release || title(job);
   const updated = span('r-time', timestamp(job.updatedAt, true));
   updated.title = timestamp(job.updatedAt);
-  row.append(span('oh-label', icon('source' + sources.indexOf(origin(job))), origin(job)),
+  const source = span('oh-label', icon(sourceIcon(sourceRule(job))),
+    span('source-label', origin(job), clientHint ? node('small', '', clientHint) : null));
+  source.title = clientHint ? origin(job) + ' · ' + clientHint : origin(job);
+  row.append(source,
     span('ap-flex src', icon(service, true), service), badge(job), updated, span('r-chevron', icon('next')));
   return row;
 }
@@ -268,19 +307,74 @@ function table(items, empty = 'Keine passenden Aufträge gefunden.') {
   return div('surface worklist', header, ...items.map(jobRow));
 }
 
+function sourceDialog(title, body) {
+  const dialog = $('source-dialog');
+  const caption = node('h2', '', title);
+  caption.id = 'source-title';
+  dialog.replaceChildren(div('spread', caption, iconButton('Schließen', 'x', () => dialog.close())), body);
+  dialog.showModal();
+  return dialog;
+}
+
+function drawInputs(graph) {
+  const sources = visibleSources();
+  const slots = Math.min(4, sources.length);
+  const strip = div('input-strip');
+  graph.append(strip);
+  if (!slots) {
+    graph.querySelectorAll('.inbound').forEach(part => part.remove());
+    strip.append(button('Quellen', () => go('origins'), 'input-node', 'plus'));
+    return;
+  }
+  // Desktop wire viewbox is 600 × 182; mobile lays the same inputs out horizontally.
+  const branches = [];
+  const mobile = [];
+  function filter(name) {
+    activeSource = activeSource === name ? '' : name;
+    render();
+  }
+  function picker() {
+    const items = div('origin-picker');
+    const dialog = sourceDialog('Quelle auswählen', items);
+    for (const {rule, name, total} of sources) {
+      const option = button(span('ap-grow ellipsis', name), () => {
+        dialog.close();
+        filter(name);
+      }, 'origin-option', sourceIcon(rule));
+      option.append(span('ap-small', total));
+      option.setAttribute('aria-pressed', String(activeSource === name));
+      items.append(option);
+    }
+    items.append(button('Quellen verwalten', () => {
+      dialog.close();
+      go('origins');
+    }, 'link', 'settings'));
+  }
+  for (let i = 0; i < slots; i++) {
+    const y = 88 + (2 * i + 1 - slots) * 21;
+    branches.push('M100 ' + y + (y === 88 ? 'H130' :
+      'H118Q130 ' + y + ' 130 ' + (y + Math.sign(88 - y) * 12) + 'V88'));
+    const x = (i + 0.5) * 360 / slots;
+    mobile.push('M' + x + ' 46V56Q' + x + ' 65 ' + (x - 9) + ' 65H48');
+    const {name, rule} = sources[i];
+    const more = i === 3 && sources.length > 4;
+    const label = more ? 'Weitere' : name;
+    const control = button(span('', label), more ? picker : () => filter(name),
+      'input-node', more ? 'more' : sourceIcon(rule));
+    const active = more ? sources.slice(3).some(entry => entry.name === activeSource) : activeSource === name;
+    control.setAttribute('aria-pressed', String(active));
+    if (more) control.setAttribute('aria-haspopup', 'dialog');
+    control.title = more ? 'Alle ' + sources.length + ' Quellen anzeigen' : name;
+    strip.append(control);
+  }
+  graph.querySelector('.desktop .branches').setAttribute('d', branches.join(''));
+  graph.querySelector('.mobile .branches').setAttribute('d', mobile.join(''));
+}
+
 function diagram() {
   const graph = $('energy').content.firstElementChild.cloneNode(true);
   graph.querySelector('.to-transit').onclick = () => go('jobs');
-  sources.forEach((source, i) => {
-    const label = i === 3 ? 'Sonstige' : source;
-    const item = button(label, () => {
-      activeSource = activeSource === source ? '' : source;
-      render();
-    }, 'input-node in' + i, 'source' + i);
-    item.setAttribute('aria-pressed', String(activeSource === source));
-    item.title = i === 3 ? 'Aufträge ohne bekannte Quelle' : 'Aufträge nach ' + source + ' filtern';
-    graph.append(item);
-  });
+  drawInputs(graph);
   for (const [key, label] of Object.entries({...services, uppollo: 'upPollo'})) {
     const item = button(label, () => go('jobs', key === 'uppollo' ? {status: 'active'} : {service: key}), 'arr to-' + key);
     item.prepend(icon(label, true));
@@ -364,7 +458,7 @@ function list() {
   const query = node('input');
   query.type = 'search';
   query.value = tableFilter.query;
-  query.placeholder = 'Titel, Release oder ID suchen';
+  query.placeholder = 'Titel, Quelle, Client oder ID';
   query.setAttribute('aria-label', query.placeholder);
   const controls = div('job-tools', div('search', icon('test'), query));
   function refresh(key, value) {
@@ -384,7 +478,7 @@ function list() {
     controls.append(select);
   }
   selector('service', 'Alle Dienste', services);
-  selector('source', 'Alle Quellen', Object.fromEntries(sources.map(v => [v, v])));
+  selector('source', 'Alle Quellen', Object.fromEntries(visibleSources().map(({name}) => [name, name])));
   selector('status', 'Alle Status', {recovery: 'Staffelprüfung', active: 'Im Transit inkl. Übergaben',
     ...Object.fromEntries(Object.entries(statuses).map(([v, item]) => [v, item[0]]))});
 
@@ -393,7 +487,8 @@ function list() {
     const search = tableFilter.query.trim().toLowerCase();
     const matches = jobs.filter(job => (!source || origin(job) === source) && (!service || service === job.service)
       && (!status || status === job.status || (status === 'recovery' && job.recovery) || (status === 'active' && inTransit(job)))
-      && [job.title, job.release, season(job), job.job].some(value => value?.toLowerCase().includes(search)));
+      && [job.title, job.release, season(job), job.job, origin(job), job.client, job.clientType]
+        .some(value => value?.toLowerCase().includes(search)));
     if (tableFilter.offset >= matches.length) tableFilter.offset = 0;
     const offset = tableFilter.offset;
     const clear = matches.length === jobs.length ? null : button('Filter lösen', () => go('jobs'), 'link', 'x');
@@ -427,6 +522,8 @@ function detail() {
   }
   add('Dienst', services[job.service]);
   add('Quelle', origin(job));
+  if (job.client) add('Client-Name', job.client);
+  if (job.clientType) add('Client-Typ', job.clientType);
   add('Aktualisiert', timestamp(job.updatedAt));
   if (job.submittedAt) add('Übergeben', timestamp(job.submittedAt));
   add('Folgen laut Sonarr', job.expected);
@@ -469,16 +566,127 @@ function detail() {
     actions.childElementCount ? actions : null), job.recovery ? div('spaced', recovery()) : null);
 }
 
+function sourcePayload(items) {
+  return {action: 'sources', version: data.sources.version, items};
+}
+
+function editSource(index, suggested = '') {
+  const {items} = data.sources;
+  const initial = items[index];
+  const form = node('form', 'ap-gap');
+  const dialog = sourceDialog(initial ? 'Quelle bearbeiten' : 'Quelle hinzufügen', form);
+  const name = node('input');
+  name.required = true;
+  name.maxLength = 48;
+  name.value = initial?.name || suggested.slice(0, 48);
+  name.placeholder = 'z. B. JDownloader oder FTP';
+  const kind = node('select');
+  for (const [key, title] of Object.entries(sourceKinds)) kind.add(new Option(title, key));
+  kind.value = initial?.kind || 'client';
+  const match = div('');
+  const hint = note('');
+  const label = (title, input) => node('label', 'origin-field', title, input);
+  let value;
+  function pickKind() {
+    const group = kind.value === 'group';
+    const client = kind.value === 'client';
+    value = node(group ? 'select' : 'input');
+    const choices = node('datalist');
+    choices.id = 'origin-clients';
+    if (group) {
+      for (const [key, title] of Object.entries(sourceGroups)) value.add(new Option(title, key));
+      const free = Object.keys(sourceGroups).find(key => !items.some(r => r.kind === 'group' && r.match === key));
+      if (free) value.value = free;
+      hint.textContent = 'Die Gruppe erfasst alle übrigen Aufträge dieser Herkunft.';
+    } else {
+      const options = new Set(jobs.map(job => client ? job.client : job.clientType).filter(Boolean));
+      for (const text of options) choices.append(new Option(text, text));
+      value.setAttribute('list', choices.id);
+      value.maxLength = 80;
+      value.required = !client;
+      value.placeholder = client ? 'Leer lassen für Anzeigenamen' : 'z. B. Usenet Blackhole';
+      hint.textContent = client
+        ? 'Ohne Eingabe wird der Anzeigename als Client-Name gespeichert. Du kannst beide später getrennt ändern.'
+        : 'Verwende den vollständigen Client-Typ aus den Auftragsdetails.';
+    }
+    if (initial?.kind === kind.value) value.value = initial.match;
+    else if (client && suggested) value.value = suggested;
+    match.replaceChildren(label(sourceKinds[kind.value], value), choices);
+  }
+  kind.onchange = pickKind;
+  pickKind();
+  const submit = button('Speichern', null, 'action', 'save');
+  submit.type = 'submit';
+  form.append(label('Anzeigename', name), label('Zuordnung über', kind), match, hint,
+    div('choice', button('Abbrechen', () => dialog.close(), 'action outline'), submit));
+  form.oninput = () => {
+    name.setCustomValidity('');
+    value.setCustomValidity('');
+  };
+  form.onsubmit = event => {
+    event.preventDefault();
+    const text = name.value.trim();
+    const matchText = value.value.trim() || (kind.value === 'client' ? text : '');
+    const other = items.filter((_, n) => n !== index);
+    if (!text || text.toLowerCase() === unassigned.toLowerCase() ||
+        other.some(r => r.name.toLowerCase() === text.toLowerCase())) {
+      name.setCustomValidity('Bitte wähle einen freien Anzeigenamen.');
+      return name.reportValidity();
+    }
+    if (!matchText || other.some(r => r.kind === kind.value && r.match.toLowerCase() === matchText.toLowerCase())) {
+      value.setCustomValidity('Bitte wähle eine freie Zuordnung.');
+      return value.reportValidity();
+    }
+    const result = items.slice();
+    result[index] = {name: text, kind: kind.value, match: matchText};
+    dialog.close();
+    update(sourcePayload(result));
+  };
+  name.focus();
+}
+
 function origins() {
-  const hints = ['Der Download-Client wurde als Torrent-Client erkannt.',
-    'Der Auftrag stammt von einem Usenet-Client.',
-    'Ein überwachter Ordner hat die Datei geliefert. Die ursprüngliche Downloadseite bleibt unbekannt.',
-    'Der gespeicherte Auftrag enthält keine eindeutige Quellenangabe.'];
-  return div('ap-gap', div('surface', ...sources.map((source, i) => {
-    const total = jobs.filter(job => origin(job) === source).length;
-    return setting(span('ap-flex', icon('source' + i), source), hints[i],
-      button(count(total, 'Auftrag', 'Aufträge'), () => go('jobs', {source}), 'link', 'arrow'));
-  })), note('Die Zuordnung basiert auf den gespeicherten Aufträgen. Im Datenfluss steht „Sonstige“ für unbekannte Quellen.'));
+  const config = data.sources;
+  const items = config?.items || [];
+  const add = button('Quelle hinzufügen', () => editSource(items.length), 'action', 'plus');
+  add.disabled = !config?.editable || items.length >= 32;
+  const reset = button('Standard wiederherstellen', () => confirmAction('Quellen zurücksetzen?',
+    'Die vier Standardquellen ersetzen alle eigenen Namen und Zuordnungen.', 'Zurücksetzen',
+    sourcePayload(config.defaults)), 'link', 'rotate');
+  reset.disabled = !config?.editable || !config.defaults?.length;
+  const rows = div('surface');
+  for (const [index, {rule, name, total}] of visibleSources().entries()) {
+    const description = rule ? sourceKinds[rule.kind] + ' · ' +
+      (rule.kind === 'group' ? sourceGroups[rule.match] : rule.match) : 'Diese Aufträge passen zu keiner Quelle.';
+    const controls = div('ap-flex',
+      button(count(total, 'Auftrag', 'Aufträge'), () => go('jobs', {source: name}), 'link', 'arrow'));
+    if (rule && config.editable) {
+      controls.append(iconButton(name + ' bearbeiten', 'edit', () => editSource(index)),
+        iconButton(name + ' entfernen', 'trash', () => confirmAction('Quelle entfernen?',
+          '„' + name + '“ entfällt in der Anzeige. Die Aufträge bleiben erhalten und werden neu zugeordnet.',
+          'Entfernen', sourcePayload(items.filter((_, i) => i !== index)))));
+    }
+    rows.append(setting(span('ap-flex', icon(sourceIcon(rule)), span('ellipsis', name)), description, controls));
+  }
+  if (!rows.childElementCount) rows.append(node('p', 'empty', 'Noch keine Quellen eingerichtet.'));
+  const suggestions = div('ap-flex ap-wrap');
+  if (!add.disabled) {
+    const seen = new Set(items.filter(r => r.kind === 'client').map(r => r.match.toLowerCase()));
+    for (const {client} of jobs) {
+      if (!client || seen.has(client.toLowerCase()) || client.length > 80) continue;
+      seen.add(client.toLowerCase());
+      suggestions.append(button(span('ellipsis', client), () => editSource(items.length, client), 'capsule', 'plus'));
+    }
+  }
+  return div('ap-gap origin-list',
+    div('spread', node('h2', '', 'Downloadquellen · ' + items.length + ' / 32'), add),
+    config?.message || !config?.editable ? notice(config?.message || 'Quellen sind schreibgeschützt.', 'info') : null,
+    rows, div('spread', note('Die Namen gelten für alle Nutzer der Weboberfläche.'), reset),
+    suggestions.childElementCount ? div('surface ap-pad ap-gap', node('h3', '', 'Erkannte Clients hinzufügen'), suggestions) : null,
+    div('surface ap-pad ap-gap', node('h3', '', 'Wie werden Aufträge zugeordnet?'),
+      note('Der exakte Client-Name hat Vorrang vor dem Client-Typ. Danach greift die Quellgruppe. Groß- und Kleinschreibung spielen keine Rolle.'),
+      note('Für mehrere Blackholes trägst du die verschiedenen Client-Namen aus Radarr oder Sonarr ein, etwa JDownloader und FTP. Behalte die Gruppe Blackhole für ältere Aufträge ohne Client-Namen.'),
+      note('Hier änderst du die Anzeige vorhandener Aufträge. Download-Clients richtest du in Radarr oder Sonarr ein.')));
 }
 
 function save(section, key, value, confirmation) {
@@ -775,6 +983,9 @@ async function update(payload) {
     if (!Array.isArray(snapshot.jobs) || !snapshot.csrf) throw new Error('Auftragsdaten sind unvollständig.');
     data = snapshot;
     jobs = mergedJobs();
+    const names = new Set(visibleSources().map(entry => entry.name));
+    if (!names.has(activeSource)) activeSource = '';
+    if (!names.has(tableFilter.source)) tableFilter.source = '';
     lastRead = new Date();
   } catch (reason) {
     data = null;

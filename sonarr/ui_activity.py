@@ -5,6 +5,10 @@ import os
 from pathlib import Path
 import re
 import stat
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
+from client_label import client_text
 
 
 MAX_JOBS = 64  # Per service. Keep old jobs from turning a refresh into a full archive scan.
@@ -199,12 +203,21 @@ def _cleanup(reader, path):
 
 def _log_fields(log):
     source, release, status = 'Unbekannt', '', 'pending'
-    for line in log.splitlines():
-        line = re.sub('^' + STAMP + ' ', '', line)
+    client = client_type = ''
+    expect_name = False
+    for line in log.split('\n'):
+        line = re.sub('^' + STAMP + ' ', '', line.removesuffix('\r'))
+        if expect_name and line.startswith('Client-Name: '):
+            client = client_text(line.removeprefix('Client-Name: '))
+        expect_name = False
         if line.startswith('START:'):
             source, release, status = 'Unbekannt', '', 'pending'
+            client = client_type = ''
         elif line.startswith('Quelle: '):
-            source = SOURCES.get(line[8:].split(';', 1)[0], 'Unbekannt')
+            kind, _, raw_type = line[8:].partition('; Client-Typ: ')
+            source = SOURCES.get(kind.split(';', 1)[0], 'Unbekannt')
+            client, client_type = '', client_text(raw_type)
+            expect_name = bool(client_type)
         elif line.startswith('Prüfung OK: Release='):
             release = _text(line.partition('Release=')[2].partition('; Video=')[0])
         elif line.startswith(('SKIP: Gesperrt', 'ERROR: FILTER:', 'Wiederherstellung angehalten:')):
@@ -215,7 +228,7 @@ def _log_fields(log):
             status = 'tested'
         elif line.startswith(('SKIP:', 'EXTRAS OK:')):
             status = 'skipped'
-    return source, release, status
+    return source, release, status, client, client_type
 
 
 def _job(reader, service, base, job, mtime):
@@ -230,9 +243,11 @@ def _job(reader, service, base, job, mtime):
         return None
     if state.get('job', job) != job or state.get('application', service) != service:
         return None
-    source, release, status = _log_fields(log)
+    source, release, status, client, client_type = _log_fields(log)
     if service == 'sonarr':
-        source = CLIENTS.get(_text(event.get('sonarr_download_client_type')).lower(), 'Unbekannt')
+        client = client_text(event.get('sonarr_download_client'))
+        client_type = client_text(event.get('sonarr_download_client_type'))
+        source = CLIENTS.get(client_type.lower(), 'Unbekannt')
     if state:
         status = STATUS.get(_text(state.get('status')), 'error')
     release = (_text(state.get('release')) or _text(plan.get('release'))
@@ -243,6 +258,7 @@ def _job(reader, service, base, job, mtime):
     updated = next((stamp for key in ('archivedAt', 'cleanupUpdatedAt', 'updatedAt')
                     if (stamp := _utc(state.get(key)))), None)
     return dict(job=job, service=service, title=title, release=release, source=source,
+                client=client, clientType=client_type,
                 status=status, updatedAt=updated or _utc(mtime), submittedAt=_utc(state.get('submittedAt')),
                 files=files, sizeBytes=size, season=int(season) if re.fullmatch('[0-9]{1,3}', season) else None)
 
