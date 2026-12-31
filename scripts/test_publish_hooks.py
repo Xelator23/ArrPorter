@@ -57,7 +57,7 @@ class PublishTests(unittest.TestCase):
     def skipped(self):
         output = io.StringIO()
         with contextlib.redirect_stdout(output):
-            hooks.main(self.root)
+            self.assertEqual(hooks.main(self.root), 1)
         self.assertIn('WARNUNG', output.getvalue())
         self.assertNotIn('private-sentinel', output.getvalue())
 

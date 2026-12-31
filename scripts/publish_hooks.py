@@ -195,12 +195,14 @@ def publish(root):
 def main(root=ROOT):
     try:
         print(f'ArrPorter-Hooks bereit unter config/live ({publish(root)}). Nur als Dienstbenutzer ausführen.')
+        return 0
     except Skip as exc:
         print(f'WARNUNG: Hook-Update übersprungen. {exc}')
     except (OSError, UnicodeError, RuntimeError) as exc:
         print(f'WARNUNG: Hook-Update übersprungen ({type(exc).__name__}). '
               'Konfiguration, Berechtigungen und verfügbaren Speicher prüfen.')
+    return 1
 
 
 if __name__ == '__main__':
-    main()
+    raise SystemExit(main())

@@ -1,4 +1,4 @@
-# ArrPorter v1.1.0 · Optionale Weboberfläche
+# ArrPorter v1.2.0 · Optionale Weboberfläche
 
 Die [Skriptinstallation](ANLEITUNG.md) genügt für Importe, Extras, Cleanup und die [Wiederherstellung von Staffeln](PACK-RECOVERY.md). Radarr startet weiter `radarr/radarr-import-chain.sh`, Sonarr `sonarr/sonarr-uppollo.sh`. Ergänze bei Bedarf **eine** der drei Varianten unten. Die Oberfläche arbeitet mit deinen echten Aufträgen und Einstellungen.
 
@@ -14,18 +14,18 @@ Die [Skriptinstallation](ANLEITUNG.md) genügt für Importe, Extras, Cleanup und
 
 Warte laufende Importe ab. `scripts/prepare-ui.sh` sichert die vorhandenen Dateien in einem privaten Ordner `backup-ui-…` und richtet `config/arrporter.conf`, `config/radarr/filters.conf` und `config/sonarr/filters.conf` für die vorhandenen Konfigurationen ein. Relative Symlinks an den bisherigen Stellen erhalten die Skriptpfade. Binde deshalb bei Radarr und Sonarr weiterhin den ganzen Projektordner oder dessen Elternordner ein. Bearbeite nach der Umstellung direkt die Dateien unter `config/`, damit die Links erhalten bleiben. Schütze auch die Sicherung, sie enthält die Zugangsdaten.
 
-Unraid und Compose bauen das Image lokal. Die UI bekommt im Bridge-Netz nur zwei schreibbare Host-Verzeichnisse, `./config` unter `/app/config` und deinen gemeinsamen Datenordner unter `/data`. Sie benötigt keinen Docker-Socket. Die Pfade für Downloads, Bibliothek, Transit und Seeding müssen mit denen der Arr-Dienste übereinstimmen. Der Cleanup läuft weiterhin bei den Importskripten. Den Zugriff auf die upPollo-Logs brauchen die [Arr-Dienste](ANLEITUNG.md#5-cleanup-integriert-aktivieren).
+Unraid und Compose laden das Linux-Image für AMD64 standardmäßig von GitHub. [Lokale Builds](#lokal-bauen) bleiben möglich. Die UI bekommt im Bridge-Netz nur zwei schreibbare Host-Verzeichnisse, `./config` unter `/app/config` und deinen gemeinsamen Datenordner unter `/data`. Sie benötigt keinen Docker-Socket. Die Pfade für Downloads, Bibliothek, Transit und Seeding müssen mit denen der Arr-Dienste übereinstimmen. Der Cleanup läuft weiterhin bei den Importskripten. Den Zugriff auf die upPollo-Logs brauchen die [Arr-Dienste](ANLEITUNG.md#5-cleanup-integriert-aktivieren).
 
 ## 1. Unraid mit Vorlage
 
-Öffne das Unraid-Terminal und starte den Installer. Er fragt nach der privaten IPv4-Adresse von Unraid, baut das Image, führt die Docker-Vorbereitung automatisch aus und installiert `my-ArrPorter.xml`.
+Öffne das Unraid-Terminal und starte den Installer. Er fragt nach der privaten IPv4-Adresse von Unraid, lädt das Image, führt die Docker-Vorbereitung automatisch aus und installiert `my-ArrPorter.xml`.
 
 ```bash
 cd /mnt/user/appdata/scripts/arrporter
 bash deploy/unraid/install.sh
 ```
 
-Wähle **Docker → Add Container → Template → ArrPorter**. Prüfe IP, Port und Pfade, klicke **Apply** und öffne **WebUI** am Container.
+Wähle **Docker → Add Container → Template → ArrPorter**. Prüfe IP, Port und Pfade, klicke **Apply** und öffne **WebUI** am Container. Für [gemeinsame Updates](#gemeinsame-updates) richte nach dem Start die beiden Skriptpfade ein.
 
 Die Standardwerte sind `ARRPORTER_DATA=/mnt/user/data`, `ARRPORTER_UID=99`, `ARRPORTER_GID=100` und `ARRPORTER_PORT=8781`. Für abweichende Werte kannst du dem Installer die Variablen direkt mitgeben. Mit `ARRPORTER_HOST` entfällt die IP-Abfrage.
 
@@ -46,9 +46,11 @@ Verwende bei der Vorbereitung dieselbe UID und GID wie in `.env`. Der Datenordne
 
 ```bash
 bash scripts/prepare-ui.sh 99:100
-docker compose up -d --build
+docker compose up -d --pull always
 docker compose logs --tail=30 ui
 ```
+
+Damit deine Importskripte mit jeder neuen Image-Version aktualisiert werden, richte [gemeinsame Updates](#gemeinsame-updates) ein.
 
 ## 3. Nativ unter Linux mit uv
 
@@ -69,11 +71,19 @@ uv run --no-project --python 3.12 sonarr/recovery_ui.py --bind 127.0.0.1
 
 Wenn ein Bereich nur lesbar ist, prüfe Eigentümer, Schreibrechte der Datei und des Elternordners sowie die Schreibweise laut Vorlage. Mehrfache oder dynamische Zuweisungen können die Bearbeitung sperren. Bei gleichzeitig geänderten Einstellungen lade die Ansicht neu.
 
+## Auftragsprotokoll
+
+Öffne **Aufträge → Auftrag auswählen → Protokoll anzeigen** neben der Auftrags-ID. Das Kopiersymbol kopiert die ID oder markiert sie zum manuellen Kopieren, wenn der Browser unter HTTP den Zugriff auf die Zwischenablage sperrt. **Aktualisieren** lädt neue Meldungen nach. Mit **Esc** schließt du die Ansicht.
+
+Die UI liest beim Öffnen ausschließlich `_logs/<Auftrags-ID>.log` aus dem Transit des gewählten Dienstes. Du siehst bekannte Meldungen, etwa Filterentscheidungen, Extras und den HTTP-Status. Private Pfade, vertrauliche Felder und unbekannte Diagnoseausgaben werden ausgeblendet. Lange Logs zeigen bis zu 200 Zeilen aus dem Anfang und dem neuesten Abschnitt. Das vollständige Original bleibt auf dem Server. Fehlt das Protokoll, prüfe den Transitpfad und die Leserechte der UI. Das allgemeine Cleanup-Log und die Logs von upPollo gehören nicht zur Auftragsansicht.
+
+![Auftragsprotokoll mit Beispieldaten](https://raw.githubusercontent.com/Xelator23/ArrPorter/v1.2.0/assets/job-log.png)
+
 ## Quellen verwalten
 
 Unter **Quellen** siehst du die zuletzt erkannten Clients. Klicke einen davon an oder wähle **Quelle hinzufügen**. Das Stiftsymbol ändert Anzeigename und Zuordnung. Der Papierkorb entfernt den Eintrag nach Bestätigung. Dabei bleiben Aufträge, Dateien, Importfilter und die Download-Clients selbst unverändert. **Standard wiederherstellen** setzt die Liste auf Torrent, Usenet, Blackhole und Sonstige zurück.
 
-![Quellenverwaltung mit Beispielaufträgen](https://raw.githubusercontent.com/Xelator23/ArrPorter/v1.1.0/assets/sources.png)
+![Quellenverwaltung mit Beispielaufträgen](https://raw.githubusercontent.com/Xelator23/ArrPorter/v1.2.0/assets/sources.png)
 
 ### Mehrere Blackholes unterscheiden
 
@@ -99,8 +109,56 @@ Das GitHub-Symbol neben der Versionsnummer unten links öffnet das Repository in
 
 ## Aktualisieren
 
-Aktualisiere zuerst die [Skripte](ANLEITUNG.md#7-updates-und-bestehende-installationen). Sichere auch `config/`, wenn du die Docker-Vorbereitung genutzt hast.
+### Bestehende Docker-Installation einmalig umstellen
 
-- **Unraid** – Führe `bash deploy/unraid/install.sh` mit denselben Werten erneut aus. Die vorhandene Vorlage bleibt erhalten. Wähle **Docker → ArrPorter → Edit**, trage das vom Installer genannte lokale Image als Repository ein und erstelle den Container mit **Apply** neu. Vermeide **Force Update**, das Image wird lokal gebaut.
-- **Compose** – Führe `docker compose up -d --build` erneut aus.
-- **uv** – Starte den UI-Prozess oder den zugehörigen Dienst neu.
+Sichere `config/` und warte laufende Importe ab. Wenn du bereits die UI aus v1.0 oder v1.1 verwendest, bleiben die vorhandenen Pfade für `/app/config` und `/data`, die Heimnetz-IP, der Port und die Benutzerkennung erhalten. Die Skripte und die Oberfläche greifen auf dieselben Einstellungen zu.
+
+**Unraid** – In **Docker → ArrPorter → Edit** die erweiterte Ansicht öffnen.
+
+1. Im Feld **Repository** `ghcr.io/xelator23/arrporter:latest` eintragen. Im Feld **Registry URL** kannst du [das Paket auf GitHub](https://github.com/Xelator23/ArrPorter/pkgs/container/arrporter) verlinken.
+2. Unter **Extra Parameters** nur `--pull=never` entfernen. Alle anderen Parameter behalten. Unter **Icon URL** bei Bedarf `https://raw.githubusercontent.com/Xelator23/ArrPorter/main/assets/arrporter-icon.png` eintragen.
+3. **Apply** wählen und das Containerprotokoll prüfen. Bei bestehender, bereits vorbereiteter Konfiguration ist kein neuer Installer nötig. Der Installer überschreibt keine gespeicherte Vorlage.
+
+**Compose** – Aktuelles Paket im Projektordner einrichten oder im Git-Checkout einmal `git pull --ff-only` ausführen. Behalte deine `.env` und `config/`. Entferne lokale Overrides für alte Images und starte `docker compose up -d --pull always`.
+
+### Gemeinsame Updates
+
+Beim Containerstart erscheint im Docker-Log **ArrPorter-Hooks bereit unter config/live**. Dafür müssen die gemeinsame Konfiguration und beide Filter wie oben vorbereitet sein. Mit `ARRPORTER_PUBLISH_HOOKS=false` kannst du die Bereitstellung ausschalten. In diesem Fall verwaltest du die Skripte weiterhin selbst.
+
+1. Stelle sicher, dass beide Arr-Dienste den kompletten Ordner `config` sehen. Bei der üblichen Einbindung von `/mnt/user/appdata/scripts` unter `/scripts` passt das bereits. Nur den Link `live` einzubinden reicht für den Versionswechsel und die relativen Konfigurationslinks nicht aus. Nutze das gemeinsame Dienstkonto ohne Root-Rechte.
+2. Prüfe auf dem Unraid-Host die beiden Versionen. Passe `99:100` bei abweichendem Dienstkonto an.
+
+   ```bash
+   docker exec --user 99:100 Radarr bash /scripts/arrporter/config/live/radarr/radarr-import-chain.sh --version
+   docker exec --user 99:100 Sonarr bash /scripts/arrporter/config/live/sonarr/sonarr-uppollo.sh --version
+   ```
+
+3. Wenn beide Aufrufe die Version der UI melden, ändere jeweils die **bestehende** Verbindung unter **Einstellungen → Verbindungen → Custom Script**. Behalte die bisherigen Auslöser. Teste und speichere die neuen Pfade. Verwende pro Dienst nur eine Verbindung.
+
+   | Dienst | Pfad im Arr-Container |
+   |---|---|
+   | Radarr | `/scripts/arrporter/config/live/radarr/radarr-import-chain.sh` |
+   | Sonarr | `/scripts/arrporter/config/live/sonarr/sonarr-uppollo.sh` |
+
+4. Läuft noch ein Cleanup aus dem bisherigen Skriptordner, starte den betroffenen Arr-Dienst nach Abschluss laufender Importe einmal neu. So gibt der alte Prozess seine Sperre frei. Der nächste Live-Import startet bei aktivierter Automatik die neue Version.
+
+**Weitere Updates** – Wähle in Unraid **Docker → Nach Updates suchen → ArrPorter → Update** oder führe bei Compose `docker compose up -d --pull always` aus. Der Tag `:latest` zeigt auf das neueste stabile Image. Erst beim Abruf und Neuerstellen des Containers wird es aktiv. Einen Zeitplan richtet ArrPorter nicht ein.
+
+ArrPorter legt vollständige Skriptversionen in `config/versions/` ab und schaltet `config/live` erst nach der Prüfung um. Laufende Importe behalten ihre Version. Der integrierte Cleanup wechselt zwischen Durchläufen. Der Git-Checkout und die Einstellungen bleiben unverändert. Bei einem Fehler bleibt die vorherige Skriptversion erhalten. Prüfe bei einer Warnung im Containerlog die beiden Versionsausgaben und die Dateirechte. Ändere die Dateien unter `versions/` nicht von Hand. Die bisherigen Versionen bleiben für laufende Prozesse und einen Wechsel zurück erhalten.
+
+**Feste Version** – Wähle ab v1.2.0 beispielsweise `ghcr.io/xelator23/arrporter:1.2.0` als Repository oder als `ARRPORTER_IMAGE` in der Compose-Datei `.env`. Erstelle den Container neu. Die bisherigen Versionen v1.0 und v1.1 kennen den Pfad `config/live` noch nicht.
+
+### Lokal bauen
+
+Unter Unraid baut `bash deploy/unraid/install.sh --local` das Image als `arrporter-ui:latest` und mit der lokalen Versionsnummer. Wähle dieses lokale Repository und verwende dafür `--pull=never`. Für Compose baue und starte im Projektordner mit den vorbereiteten Einstellungen.
+
+```bash
+docker build -t arrporter-ui:latest .
+ARRPORTER_IMAGE=arrporter-ui:latest ARRPORTER_PULL_POLICY=never docker compose up -d --pull never
+```
+
+Für lokale Builds aktualisiere vor jedem Neubau den Projektordner. Setze bei dauerhafter Nutzung beide Variablen in `.env`.
+
+### Skripte und uv
+
+Bei den bisherigen Skriptpfaden ohne `config/live` aktualisierst du weiterhin den [Projektordner](ANLEITUNG.md#7-updates-und-bestehende-installationen). Bei uv starte zusätzlich den UI-Prozess oder den zugehörigen Dienst neu.

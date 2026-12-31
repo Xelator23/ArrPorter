@@ -235,6 +235,8 @@ docker exec Sonarr bash /scripts/arrporter/sonarr/sonarr-uppollo.sh --replay "$E
 
 ## 7. Updates und bestehende Installationen
 
+**Unraid oder Compose mit `config/live`** – Nach der [einmaligen Umstellung der Skriptpfade](WEBUI.md#gemeinsame-updates) versorgt das Docker-Image die Oberfläche, beide Importskripte und den integrierten Cleanup mit derselben Version. Bei dieser Variante genügt ein Container-Update. Die folgenden Git-Schritte betreffen den separaten Projektordner.
+
 ### Normales Update mit vorhandener `arrporter.conf`
 
 Wenn du die Docker-Vorbereitung der optionalen UI genutzt hast, liegen die privaten Dateien unter `config/`. Sichere den ganzen Ordner. Die bisherigen Dateipfade sind dann relative Symlinks. Behalte sie bei und [aktualisiere die Weboberfläche](WEBUI.md#aktualisieren) nach dem Skriptupdate.

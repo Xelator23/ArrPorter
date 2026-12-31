@@ -140,4 +140,5 @@ test config/live/arrporter.conf -ef arrporter.conf
 snapshot=$(readlink config/live)
 docker compose exec -T ui python3 -IB /app/scripts/publish_hooks.py | grep 'Hooks bereit'
 [[ $(readlink config/live) == "$snapshot" ]]
+docker compose exec -T ui sh -ec 'test ! -e /app/config/live/scripts/publish_hooks.py && test ! -e /app/config/live/sonarr/recovery_ui.py'
 echo "PASS: both hook entrypoints, config, filters and cleanup in $snapshot"

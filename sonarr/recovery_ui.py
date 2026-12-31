@@ -86,6 +86,9 @@ def public_message(value):
 
 def overview():
     warnings = []
+    if os.getenv('ARRPORTER_HOOKS_WARNING') == '1':
+        warnings.append('Skripte unter config/live konnten nicht aktualisiert werden. '
+                        'Bitte das ArrPorter-Containerlog prüfen. Die bisherigen Skriptpfade bleiben nutzbar.')
     result = dict(version=VERSION, mode='off', dryRun=True, extrasOnly=False,
                   canSetMode=False, jobs=[], warnings=warnings)
     try:

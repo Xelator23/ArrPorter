@@ -156,6 +156,8 @@ def _public(body, job):
     if match and client_text(body[match.end():]):
         return body
     # Retain useful HTTP status numbers, never arbitrary errors or response bodies.
+    if body == 'xREL: HTTP 403 bei api.xrel.to. Wechsel zu api-alternate.xrel.top.':
+        return 'xREL: HTTP 403. Wechsel zum alternativen Server.'
     code = re.search(r'\bHTTP(?: Error)?[ :]+([1-5][0-9]{2})\b', body)
     if code:
         prefix = re.match(r'(?:ERROR: )?(?:xREL: |srrDB: |upPollo )?', body)[0]

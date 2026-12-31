@@ -145,6 +145,16 @@ class RecoveryHTTPTests(unittest.TestCase):
         self.assertEqual(json.loads(body)['csrf'], self.server.csrf)
         self.invoke.assert_called_once_with('list')
 
+    def test_hook_update_failure_is_visible_on_dashboard(self):
+        self.invoke.return_value = {'jobs': []}
+        with patch.dict(os.environ, ARRPORTER_HOOKS_WARNING='1'), \
+                patch.object(ui, 'transit_bases', return_value={}), \
+                patch.object(ui.ui_activity, 'snapshot', return_value={'jobs': []}), \
+                patch.object(ui.ui_settings, 'read_settings', return_value={}):
+            code, _, body = self.request('/api/jobs')
+        self.assertEqual(code, 200)
+        self.assertIn('config/live', json.loads(body)['warnings'][0])
+
     def test_cli_details_are_filtered_from_public_responses(self):
         private = '/data/private/secret.mkv'
         self.invoke.return_value = {'jobs': [{'job': JOB, 'message': private, 'title': 'Serie'}]}

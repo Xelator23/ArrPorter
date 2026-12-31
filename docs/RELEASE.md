@@ -1,20 +1,24 @@
-## ArrPorter v1.1.0
+## ArrPorter v1.2.0
 
-### Eigene Quellen und mehrere Blackholes
+![P2 Datenfluss](https://raw.githubusercontent.com/Xelator23/ArrPorter/v1.2.0/assets/arrporter-banner.png)
 
-Unter **Quellen** kannst du Namen ändern, erkannte Clients hinzufügen, Einträge entfernen und die Standardliste wiederherstellen. Der Clientname unterscheidet etwa JDownloader und FTP, auch wenn beide als Usenet Blackhole importieren. Auftragssuche und Filter übernehmen die Zuordnungen. Der GitHub-Link neben der Version führt direkt zum Repository.
+### Ein Container-Update für die Oberfläche und beide Importskripte
 
-Die [Anleitung mit Beispiel](https://github.com/Xelator23/ArrPorter/blob/v1.1.0/docs/WEBUI.md#quellen-verwalten) erklärt die Zuordnung und den Umgang mit älteren Logs ohne Clientnamen. Bestehende Aufträge und Dateien bleiben erhalten.
+Unraid und Docker Compose können das stabile Linux-Image für AMD64 mit `ghcr.io/xelator23/arrporter:latest` laden. Alternativ steht die feste Version `ghcr.io/xelator23/arrporter:1.2.0` bereit. Beim Start stellt der Container die geprüfte Skriptversion unter `config/live` bereit. Die bisherigen Skriptpfade bleiben nutzbar und werden weiterhin separat aktualisiert.
 
-### Installation und Update
+**Umstieg von einem lokalen Image** – Sichere `config/` und warte laufende Importe ab. In Unraid unter **Docker → ArrPorter → Edit** das Repository umstellen, nur `--pull=never` entfernen und **Apply** wählen. Anschließend die beiden Versionen prüfen und bei den bestehenden Verbindungen die neuen Pfade eintragen. [Schritt für Schritt für Unraid und Compose](https://github.com/Xelator23/ArrPorter/blob/v1.2.0/docs/WEBUI.md#aktualisieren).
 
-Alle vier Linux-Pakete enthalten die Importskripte, den automatischen Cleanup und die Sonarr-Staffelprüfung. Wähle **ein** Archiv und prüfe es mit `SHA256SUMS`.
+### Protokoll zum Auftrag
 
-- **scripts** für den [reinen Skriptbetrieb](https://github.com/Xelator23/ArrPorter/blob/v1.1.0/docs/ANLEITUNG.md).
-- **unraid** für die Docker-Vorlage mit P2-Icon und lokalem Image. Nach der Konfiguration im Projektordner `bash deploy/unraid/install.sh` ausführen.
-- **compose** für einen lokalen Docker-Build mit `compose.yaml` und einer Vorlage für die Umgebungsvariablen.
+Unter **Aufträge** findest du neben der ID **Protokoll anzeigen**. Das Fenster zeigt bis zu 200 Zeilen, blendet private Details aus und kann aktualisiert werden. Das Kopiersymbol übernimmt die ID. [Beispiel mit Testdaten](https://github.com/Xelator23/ArrPorter/blob/v1.2.0/docs/WEBUI.md#auftragsprotokoll).
+
+### Linux-Pakete
+
+Wähle ein Archiv und prüfe es mit `SHA256SUMS`. Jedes enthält die eigenständig nutzbaren Skripte und den Cleanup.
+
+- **scripts** für [Radarr und Sonarr ohne Oberfläche](https://github.com/Xelator23/ArrPorter/blob/v1.2.0/docs/ANLEITUNG.md).
+- **unraid** für die Docker-Vorlage mit P2-Icon und optionalem lokalem Build.
+- **compose** für Docker Compose mit einer Vorlage für die Umgebungsvariablen.
 - **uv** für den nativen Start unter Linux mit optionaler systemd-Vorlage.
 
-In der [Weboberfläche](https://github.com/Xelator23/ArrPorter/blob/v1.1.0/docs/WEBUI.md) kannst du Aufträge ansehen, Filter ändern, einen Release-Namen prüfen und offene Staffeln freigeben. **HTTP ohne Anmeldung auf Port 8781** erlaubt jedem mit Zugriff, Einstellungen zu ändern und Übergaben auszulösen. Verwende die UI ausschließlich lokal oder im vertrauenswürdigen Heimnetz.
-
-Bei einem Update von v1.0.0 bleiben die Skriptpfade unverändert. Warte laufende Importe ab und aktualisiere den Projektordner. Führe unter Unraid `bash deploy/unraid/install.sh` erneut aus. Wähle im bestehenden Container unter **Edit → Repository** das lokal gebaute Image `arrporter-ui:1.1.0` und bestätige mit **Apply**. Bei Compose verwende `docker compose up -d --build`. Bei uv starte den Webprozess neu.
+Die [Weboberfläche](https://github.com/Xelator23/ArrPorter/blob/v1.2.0/docs/WEBUI.md) verwendet HTTP ohne Anmeldung auf Port 8781. Jeder mit Zugriff kann Einstellungen ändern und Übergaben auslösen. Verwende sie ausschließlich lokal oder im vertrauenswürdigen Heimnetz.
