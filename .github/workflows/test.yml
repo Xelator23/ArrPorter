@@ -12,3 +12,5 @@ jobs:
           persist-credentials: false
       - name: Validate syntax, import, fixtures and cleanup
         run: bash scripts/test.sh
+      - name: Verify Linux archives and Docker Compose with isolated test data
+        run: bash scripts/test-deployment.sh

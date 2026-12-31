@@ -1,0 +1,29 @@
+name: arrporter
+services:
+  ui:
+    image: arrporter-ui:1.0.0
+    build: .
+    pull_policy: build
+    user: "${ARRPORTER_UID:-99}:${ARRPORTER_GID:-100}"
+    environment:
+      ARRPORTER_HOST: "${ARRPORTER_HOST:-127.0.0.1}"
+    ports:
+      - "${ARRPORTER_HOST:-127.0.0.1}:${ARRPORTER_PORT:-8781}:8781"
+    volumes:
+      - type: bind
+        source: ./config
+        target: /app/config
+        bind:
+          create_host_path: false
+      - type: bind
+        source: "${ARRPORTER_DATA:?Set ARRPORTER_DATA in .env to the existing shared data directory}"
+        target: /data
+        bind:
+          create_host_path: false
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 96
+    restart: unless-stopped

@@ -2,11 +2,18 @@
 
 [Zur Projektübersicht](README.md) · [Bestehende Installation aktualisieren](docs/ANLEITUNG.md#7-updates-und-bestehende-installationen) · [Alle Commits](https://github.com/Xelator23/ArrPorter/commits/main/)
 
+## v1.0.0
+
+- Vier [Linux-Pakete](README.md#linux-pakete) mit gemeinsamen Skripten und SHA-256-Prüfsummen. Die Skripte, die UI und das lokale Container-Image tragen dieselbe Versionsnummer.
+- [Optionale Weboberfläche](docs/WEBUI.md) mit Energiering und P2-Logo, Aufträgen, Namensprüfung, getrennten Filtern, Cleanup und Staffelprüfung. Start unter Unraid, Docker Compose oder uv.
+- Der Livebetrieb verwendet HTTP ohne Anmeldung. Die UI ist nur für lokale oder vertrauenswürdige Netze vorgesehen. Wer die Testversion verwendet hat, sollte die neue Instanz separat auf Port 8781 einrichten.
+- Die Docker-Vorbereitung sichert bestehende Konfigurationen und erhält ihre bisherigen Pfade über relative Links.
+
 ## Dezember 2026
 
 ### 31. Dezember – Sonarr-Staffeln mit fehlender Abschlussmeldung
 
-ArrPorter gleicht Einzelmeldungen, reguläre Folgen, aktuelle Datei-IDs und Importhistorie ab. Der gemeinsame Hintergrundprozess prüft offene Staffelpacks unabhängig vom Cleanup. Der Standard `manual` erfordert eine Freigabe. Die optionale angemeldete [Webansicht und die CLI](docs/PACK-RECOVERY.md) verwenden dieselben Prüfungen.
+ArrPorter gleicht Einzelmeldungen, reguläre Folgen, aktuelle Datei-IDs und Importhistorie ab. Der gemeinsame Hintergrundprozess prüft offene Staffelpacks unabhängig vom Cleanup. Der Standard `manual` erfordert eine Freigabe. Die [Webansicht und die CLI](docs/PACK-RECOVERY.md) verwenden dieselben Prüfungen.
 
 ### 30. Dezember – Lose Sample-Videos beim srrDB-Abgleich
 

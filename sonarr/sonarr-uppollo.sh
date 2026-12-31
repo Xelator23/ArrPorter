@@ -2,6 +2,7 @@
 set -Eeuo pipefail
 umask 077
 HERE=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+if [[ ${1:-} == --version ]]; then printf 'ArrPorter v%s\n' "$(<"$HERE/../VERSION")"; exit 0; fi
 source "$HERE/../scripts/load-config.sh" "$HERE"
 export SONARR_EXTRAS_ONLY=${SONARR_EXTRAS_ONLY-false}
 export SONARR_PACK_RECOVERY=${SONARR_PACK_RECOVERY-manual}

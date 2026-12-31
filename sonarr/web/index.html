@@ -3,123 +3,139 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="dark">
-  <title>Aufträge · ArrPorter</title>
+  <meta name="color-scheme" content="light dark">
+  <title>ArrPorter</title>
+  <link rel="icon" href="/icon.png">
   <link rel="stylesheet" href="/style.css">
   <script defer src="/app.js"></script>
 </head>
 <body>
-  <svg class="icons" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
-    <symbol id="refresh" viewBox="0 0 24 24"><path d="M20 5v6h-6M4 19v-6h6M4.6 9a8 8 0 0 1 14.8-1L20 11M4 13l.6 3a8 8 0 0 0 14.8-1"/></symbol>
-    <symbol id="search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></symbol>
-    <symbol id="test" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7.5"/><path d="m15.5 15.5 5.5 5.5M7 10l2 2 4-4"/></symbol>
-    <symbol id="upload" viewBox="0 0 24 24"><path d="M12 16V4m-5 5 5-5 5 5M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></symbol>
-    <symbol id="back" viewBox="0 0 24 24"><path d="M4 12h16M11 5l-7 7 7 7"/></symbol>
-    <symbol id="layers" viewBox="0 0 24 24"><path d="m2 7 10-5 10 5-10 5ZM2 12l10 5 10-5M2 17l10 5 10-5"/></symbol>
+  <svg width="0" height="0" class="symbols" aria-hidden="true">
+    <symbol id="i-origins" viewBox="0 0 24 24"><circle cx="5" cy="5" r="2"/><circle cx="5" cy="19" r="2"/><circle cx="19" cy="12" r="2"/><path d="M7 5h1q4 0 4 4v6q0 4-4 4H7m5-7h5"/></symbol>
+    <symbol id="i-home" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></symbol>
+    <symbol id="i-jobs" viewBox="0 0 24 24"><path d="M3 7l9-4 9 4-9 5zM3 12l9 5 9-5M3 17l9 5 9-5"/></symbol>
+    <symbol id="i-filters" viewBox="0 0 24 24"><path d="M4 5h16M4 12h16M4 19h16"/><g fill="var(--panel)"><circle cx="9" cy="5" r="2.4"/><circle cx="15" cy="12" r="2.4"/><circle cx="8" cy="19" r="2.4"/></g></symbol>
+    <symbol id="i-clean" viewBox="0 0 24 24"><path d="m18 2 1.4 4.6L23 8l-3.6 1.4L18 14l-1.4-4.6L13 8l3.6-1.4zM8.8 7l1.9 5.3L16 14l-5.3 1.7L8.8 21l-1.7-5.3L2 14l5.1-1.7zM5 2v4M3 4h4"/></symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24"><path d="m9 4 .6-2h4.8l.6 2 2 1.3 2-.4 2.4 4.2-1.4 1.5v2.8l1.4 1.5-2.4 4.2-2-.4-2 1.3-.6 2H9.6L9 20l-2-1.3-2 .4-2.4-4.2L4 13.4v-2.8L2.6 9.1 5 4.9l2 .4z"/><circle cx="12" cy="12" r="3.5"/></symbol>
+    <symbol id="i-next" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+    <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M4 12h16m-6-6 6 6-6 6"/></symbol>
+    <symbol id="i-back" viewBox="0 0 24 24"><path d="M20 12H4m6-6-6 6 6 6"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 15.5A9 9 0 0 1 8.5 4 9 9 0 1 0 20 15.5z"/></symbol>
+    <symbol id="i-test" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="7.5"/><path d="M16 16l5.5 5.5M7.5 10.5l2 2 4-4"/></symbol>
+    <symbol id="i-fail" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5m0 3v.4"/></symbol>
+    <symbol id="i-pending" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/></symbol>
+    <symbol id="i-ok" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M4 12h16M12 4v16"/></symbol>
+    <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol>
+    <symbol id="i-box" viewBox="0 0 24 24"><path d="M3 7l9-5 9 5v10l-9 5-9-5zM3 7l9 5 9-5m-9 5v10M7.5 4.5l9 5v4"/></symbol>
+    <symbol id="i-rotate" viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2 7m-2-7V4m0 7h7"/></symbol>
+    <symbol id="i-Sonarr" viewBox="0 0 24 24"><circle cx="12" cy="12" r="11" fill="#1482c8"/><g fill="none" stroke="#fff" stroke-width="1.15"><circle cx="12" cy="12" r="6.8"/><circle cx="12" cy="12" r="4.3"/><path d="M12 1v6m0 10v6M1 12h6m10 0h6"/></g><circle cx="12" cy="12" r="1.8" fill="#fff"/></symbol>
+    <symbol id="i-Radarr" viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="20" fill="#22252b" rx="5"/><path fill="#ffc632" d="M5 4h7l8 8-8 8H5l8-8z"/></symbol>
+    <symbol id="i-upPollo" viewBox="0 0 24 24"><circle cx="12" cy="12" r="11" fill="#f35f41"/><path fill="#fff" d="m5 13 7-8 7 8h-4v5H9v-5z"/></symbol>
+    <symbol id="i-qBittorrent" viewBox="0 0 24 24"><circle cx="12" cy="12" r="11" fill="#3c74b5"/><text x="12" y="16" fill="white" text-anchor="middle" font-size="12" font-family="Segoe UI, sans-serif">qb</text></symbol>
+    <symbol id="i-source0" viewBox="0 0 24 24"><circle cx="12" cy="5" r="3"/><circle cx="5" cy="18" r="3"/><circle cx="19" cy="18" r="3"/><path d="m10 7-4 8M14 7l4 8M8 18h8"/></symbol>
+    <symbol id="i-source1" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 6.5h.3m0 11H7m5-11h5m-5 11h5"/></symbol>
+    <symbol id="i-source2" viewBox="0 0 24 24"><path d="M5 17a4.5 4.5 0 0 1 1-8.8A6.2 6.2 0 0 1 18 9a4 4 0 0 1 .5 8M12 12v9m-3-3 3 3 3-3"/></symbol>
+    <symbol id="i-source3" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 1 1 5 2l-2 2v1m0 3h.1"/></symbol>
+    <symbol id="i-movie" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 9h4m10 0h4m-18 6h4m10 0h4"/></symbol>
+    <symbol id="i-tv" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="13" rx="2"/><path d="M8 21h8M9 2l3 3 3-3"/></symbol>
+    <symbol id="i-save" viewBox="0 0 24 24"><path d="M5 4H4v16h16V8l-4-4H5ZM8 4v6h7V4M8 20v-6h8v6"/></symbol>
   </svg>
-
-  <header class="masthead">
-    <div class="wrap">
-      <div class="brand">
-        <svg viewBox="0 0 48 48" fill="none" stroke="currentColor" aria-hidden="true">
-          <circle cx="24" cy="24" r="20" stroke-width="2.6" stroke-dasharray="27 4.4" transform="rotate(8 24 24)"/>
-          <circle cx="24" cy="24" r="14" stroke-width="3.3"/>
-          <circle cx="24" cy="24" r="9" stroke="#90d5ff" stroke-width="1.5" stroke-dasharray="9 5"/>
-          <path d="M0 24h15M33 24h15" stroke-width="2.2"/>
-        </svg>
-        ArrPorter
-      </div>
-      <span class="service">Sonarr</span>
-      <span id="last-read"></span>
-      <button id="reload" type="button" class="icon-button" title="Anzeige aktualisieren" aria-label="Anzeige aktualisieren">
-        <svg aria-hidden="true"><use href="#refresh"/></svg>
-      </button>
-    </div>
-  </header>
-
-  <main class="wrap">
-    <noscript>Bitte aktiviere JavaScript für die Auftragsverwaltung.</noscript>
-    <div class="title-row">
-      <h1>Aufträge</h1>
-      <button id="scan" class="primary" type="button" disabled>
-        <svg aria-hidden="true"><use href="#test"/></svg>Aufträge suchen
-      </button>
-    </div>
-
-    <section class="banner" aria-labelledby="mode-title">
-      <div class="setup">
-        <h2 id="mode-title">Staffeln wiederherstellen</h2>
-        <p>Für Staffelpakete ohne Abschlussmeldung von Sonarr.</p>
-        <div id="modes" role="group" aria-label="Wiederherstellungsmodus">
-          <button type="button" data-mode="off" disabled>Aus</button>
-          <button type="button" data-mode="manual" disabled>Manuell</button>
-          <button type="button" data-mode="auto" disabled>Automatisch</button>
-        </div>
-        <p id="mode-info"></p>
-        <p id="config-only" hidden>Der Modus lässt sich in der arrporter.conf ändern.</p>
-      </div>
-      <img class="portal" src="/portal.svg" alt="Sonarr über ArrPorter zu upPollo">
-    </section>
-    <p id="restriction" class="notice" hidden></p>
-    <p id="feedback" class="notice" role="status" hidden></p>
-    <p id="problem" class="notice warning" role="alert" hidden></p>
-
-    <div id="workspace" hidden>
-      <section id="queue" class="panel" aria-labelledby="queue-title">
-        <div class="list-tools">
-          <h2 id="queue-title">Staffelpakete <span id="count"></span></h2>
-          <select id="filter" aria-label="Nach Status filtern">
-            <option value="">Alle Status</option>
-            <option value="ready">Bereit</option>
-            <option value="waiting">Wartend</option>
-            <option value="blocked">Blockiert</option>
-            <option value="tested">Geprüft</option>
-            <option value="queued">Übergeben</option>
-            <option value="ignored">Ignoriert</option>
-          </select>
-          <label class="search">
-            <svg aria-hidden="true"><use href="#search"/></svg>
-            <input id="query" type="search" placeholder="Serie oder Release suchen" aria-label="Serie oder Release suchen">
-          </label>
-        </div>
-        <div id="jobs"></div>
-        <p class="empty" id="no-results" hidden>Keine passenden Aufträge gefunden.</p>
-      </section>
-      <section id="details" class="panel" aria-labelledby="selected-title">
-        <button id="return" type="button"><svg aria-hidden="true"><use href="#back"/></svg>Zur Liste</button>
-        <div class="detail-title">
-          <h2 id="selected-title" tabindex="-1"></h2>
-          <span id="status" class="badge"></span>
-        </div>
-        <p id="release"></p>
-        <p id="message" class="notice"></p>
-        <dl id="facts"></dl>
-        <div id="actions">
-          <button type="button" id="ignore">Ignorieren</button>
-          <button type="button" id="restore">Wieder aktivieren</button>
-          <button type="button" id="trial"><svg aria-hidden="true"><use href="#test"/></svg>Probelauf</button>
-          <button type="button" id="apply" class="primary"><svg aria-hidden="true"><use href="#upload"/></svg>Wiederherstellen &amp; übergeben</button>
-        </div>
-        <details>
-          <summary>Auftrags-ID</summary>
-          <code id="job-id"></code>
-        </details>
-      </section>
-    </div>
-    <section id="empty" class="panel empty">
-      <svg aria-hidden="true"><use href="#layers"/></svg>
-      <h2 id="empty-title">Aufträge werden geladen …</h2>
-      <p id="empty-message"></p>
-    </section>
-  </main>
-
+  <div class="shell">
+    <aside id="sidebar" class="side"></aside>
+    <div id="compact" class="mobilehead"></div>
+    <nav id="menu" class="mobnav railnav" aria-label="Hauptmenü" hidden></nav>
+    <main class="stage">
+      <header id="header" class="titlebar"></header>
+      <noscript>Bitte aktiviere JavaScript für ArrPorter.</noscript>
+      <div id="feedback" aria-live="polite"></div>
+      <div id="warnings"></div>
+      <div id="content"><p class="empty">Aufträge werden geladen …</p></div>
+    </main>
+  </div>
   <dialog id="confirm" aria-labelledby="confirm-title" aria-describedby="confirm-text">
-    <h2 id="confirm-title"></h2>
-    <p id="confirm-text"></p>
-    <form method="dialog">
-      <button value="cancel" autofocus>Abbrechen</button>
-      <button id="confirm-action" class="primary" value="yes"></button>
+    <form method="dialog" class="ap-gap">
+      <h2 id="confirm-title"></h2>
+      <p id="confirm-text"></p>
+      <div class="choice">
+        <button class="action outline" value="cancel" autofocus>Abbrechen</button>
+        <button class="action" value="yes" id="confirm-action"></button>
+      </div>
     </form>
   </dialog>
+  <template id="energy">
+    <div class="diagram" role="group" aria-label="Downloadquellen über Sonarr oder Radarr zu ArrPorter und weiter zu upPollo">
+      <svg class="lines desktop" viewBox="0 0 600 182" preserveAspectRatio="none" fill="none" aria-hidden="true">
+        <g stroke="#4aa5bb" opacity=".29" stroke-width=".8">
+          <path d="M189 13h68l25 25h34m119 2h13l18-18h94M175 163h88l27-27h25m127 0h41l15 15h65"/>
+          <circle cx="563" cy="22" r="2"/><circle cx="565" cy="151" r="2"/><circle cx="186" cy="13" r="2"/>
+          <path d="M179 86h123M464 53h65m-23 72h70" stroke-dasharray="2 6"/>
+        </g>
+        <g id="wires">
+          <path stroke="#679dbb" d="M100 25H118Q130 25 130 37V88M100 67H118Q130 67 130 79V88M100 109H118Q130 109 130 97V88M100 151H118Q130 151 130 139V88"/>
+          <path stroke="#5fa3c9" d="M130 88V59Q130 47 142 47H163M130 88V117Q130 129 142 129H163"/>
+          <path stroke="#4dc5ff" d="M260 47H274C302 47 293 85 329 85H384"/>
+          <path stroke="#ffbf4a" d="M260 129H274C302 129 293 91 329 91H384"/>
+          <path stroke="#5ce8ca" d="M384 88H490"/>
+        </g>
+        <use href="#wires" stroke-width="7" opacity=".11"/><use href="#wires" class="pulse"/>
+        <circle cx="130" cy="88" r="4" fill="#9ad7f4" stroke="#1b5166" stroke-width="2"/>
+        <path d="M468 82l6 6-6 6m8-12 6 6-6 6" stroke="#afffea" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="M145 43l4 4-4 4m0 74 4 4-4 4" stroke="#a0e3ff" stroke-width="1.7" stroke-linecap="round"/>
+      </svg>
+      <svg class="lines mobile" viewBox="0 0 360 228" preserveAspectRatio="none" fill="none" aria-hidden="true">
+        <g id="mini-wires">
+          <path stroke="#679dbb" d="M45 46V56Q45 65 54 65H306Q315 65 315 56V46M135 46V65M225 46V65"/>
+          <path stroke="#5fa3c9" d="M54 65H5Q-6 65-6 77V171Q-6 182 5 182H16M48 65V91"/>
+          <path stroke="#4dc5ff" d="M94 105C124 105 109 141 153 141H180"/>
+          <path stroke="#ffbf4a" d="M94 182C124 182 109 147 153 147H180"/>
+          <path stroke="#5ce8ca" d="M180 144h81"/>
+        </g>
+        <use href="#mini-wires" stroke-width="7" opacity=".11"/><use href="#mini-wires" class="pulse"/>
+        <circle cx="180" cy="65" r="3" fill="#c6efff"/><path stroke="#a2ffe8" stroke-width="2" d="M250 139l5 5-5 5"/>
+      </svg>
+      <button class="to-transit" aria-label="ArrPorter – Aufträge öffnen">
+        <svg viewBox="0 0 160 160" aria-hidden="true">
+        <defs>
+         <radialGradient id="apTcorona"><stop stop-color="#4cfff3" stop-opacity=".45"/><stop offset=".62" stop-color="#00ffff" stop-opacity=".32"/><stop offset=".82" stop-color="#00bbd0" stop-opacity=".13"/><stop offset="1" stop-color="#006b83" stop-opacity="0"/></radialGradient>
+         <radialGradient id="apTdepth" fx=".46" fy=".57"><stop stop-color="#142d47"/><stop offset=".55" stop-color="#0b223d"/><stop offset=".75" stop-color="#073c57"/><stop offset=".93" stop-color="#0e888d"/><stop offset="1" stop-color="#48d6ca"/></radialGradient>
+         <linearGradient id="apTring" x1=".1" x2=".95" y1=".1" y2=".75"><stop stop-color="#bafffa"/><stop offset=".26" stop-color="#26dee6"/><stop offset=".58" stop-color="#77ffb5"/><stop offset=".83" stop-color="#00b6d2"/><stop offset="1" stop-color="#65ffef"/></linearGradient>
+         <linearGradient id="apTwake"><stop stop-color="#2efed5" stop-opacity="0"/><stop offset=".5" stop-color="#bafff7"/><stop offset="1" stop-color="#80f2ff" stop-opacity="0"/></linearGradient>
+         <filter id="apTblur" x="-.5" y="-.5" width="2" height="2"><feGaussianBlur stdDeviation="3"/></filter>
+         <path id="apTstars" stroke-linecap="round" fill="none" d="M37 0h9M40-6l6-1M31 6l12 2M42 13l-2-.7M27 8l3 .9M32 13l2 1m5 3 2 1"/>
+         <g id="apTclasp"><path fill="#12394b" stroke="#62f3e5" stroke-width=".7" d="M-9-66h18l3 5-7 6H-5l-7-6Z"/><path d="m-4-62 4 4 4-4z" fill="#b9ffff"/><path stroke="#048d93" d="M-5-64h10"/></g>
+        </defs>
+        <g transform="translate(80 80)">
+         <circle r="80" fill="url(#apTcorona)"/>
+         <circle r="60" fill="#08263a" stroke="#217484" stroke-width="2"/>
+         <g fill="none" class="ap-orbit">
+         <circle r="66" stroke="#0799a9" stroke-dasharray="89 28 8 7 11 8 62 12 27 9 54 18 2 5 54 23"/>
+         <circle r="65" stroke="#7de8ff" stroke-width="2" stroke-dasharray="1 7.5" opacity=".75"/>
+         <circle r="69" stroke="url(#apTring)" stroke-dasharray="19 14 2 9 4 36 42 17 3 71" stroke-width="1.5"/>
+         </g>
+         <circle r="58.5" stroke="url(#apTring)" fill="none" stroke-width="3" stroke-dasharray="44 13 3 6 22 4" transform="rotate(-20)"/>
+         <circle r="54.7" fill="none" stroke="#62e8f4" stroke-dasharray="1 2.45" stroke-width="2.5"/>
+         <circle r="50" fill="#043649" stroke="#00fdd6" stroke-width="9" filter="url(#apTblur)"/>
+         <circle r="49" fill="url(#apTdepth)" stroke="#daffff" stroke-width="2.6"/>
+         <g stroke="url(#apTring)" stroke-width=".9" opacity=".68">
+         <use href="#apTstars"/><use href="#apTstars" transform="rotate(39)"/><use href="#apTstars" transform="rotate(69)"/><use href="#apTstars" transform="rotate(110)"/><use href="#apTstars" transform="rotate(142)"/><use href="#apTstars" transform="rotate(174)"/><use href="#apTstars" transform="rotate(208)"/><use href="#apTstars" transform="rotate(241)"/><use href="#apTstars" transform="rotate(275)"/><use href="#apTstars" transform="rotate(314)"/></g>
+         <g fill="none" stroke="#77fcf8" stroke-linecap="round">
+         <ellipse rx="47" ry="43" transform="rotate(-46)" stroke-dasharray="39 69 21 55 42 65" stroke-width=".65"/>
+         <ellipse rx="44" ry="47.5" transform="rotate(75)" stroke-dasharray="31 44 14 55 52 89" stroke-width="1"/>
+         <path d="M-45 0a45 45 0 0 1 36-44m54 45a45 45 0 0 1-36 43" opacity=".7"/>
+         </g>
+         <use href="#apTclasp"/><use href="#apTclasp" transform="rotate(180)"/><use href="#apTclasp" transform="rotate(90)"/><use href="#apTclasp" transform="rotate(270)"/>
+         <clipPath id="p2-disc"><circle r="35.5"/></clipPath>
+         <image href="/icon.png" x="-44" y="-44" width="88" height="88" clip-path="url(#p2-disc)"/>
+         <path d="M-67-40h78M-14 40h84" stroke="url(#apTwake)" stroke-width="1.1"/>
+         <g fill="#fff"><path d="m-29-47 1 6 8 1-8 1-1 6-1-6-8-1 8-1zM29 34l1 5 7 1-7 1-1 5-1-5-7-1 7-1z"/>
+         <circle cx="23" cy="-19" r="1"/><circle cx="-24" cy="-8" r="1.1"/><circle cx="-38" cy="21" r="1"/><circle cx="43" cy="-26" r="1.6"/><circle cx="14" cy="-36" r="1.1"/></g>
+        </g></svg>
+        <span>ArrPorter</span>
+      </button>
+    </div>
+  </template>
 </body>
 </html>

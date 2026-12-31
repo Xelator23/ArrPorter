@@ -1,10 +1,31 @@
 ![ArrPorter im Xelavie-Stil – Radarr · Sonarr → upPollo](assets/arrporter-xelavie.png)
 
-# ArrPorter
+# ArrPorter v1.0.0
 
 **Originalname bleibt. Release kommt an.** Radarr und Sonarr können Videos beim Import umbenennen. ArrPorter legt im Transit einen Hardlink mit dem ursprünglichen Dateinamen an und übergibt das Release an upPollo. Das funktioniert unter Linux mit und ohne Docker. Bibliothek und Transit müssen Hardlinks auf demselben Dateisystem erlauben.
 
 **[Installation](docs/ANLEITUNG.md)** · [Radarr](docs/RADARR.md) · [Sonarr](docs/SONARR.md) · [Konfigurationsvorlage](arrporter.conf.example) · [Update und Migration](docs/ANLEITUNG.md#7-updates-und-bestehende-installationen) · [Änderungsverlauf](CHANGELOG.md)
+
+## Linux-Pakete
+
+Wähle ein Paket. Alle vier enthalten dieselben Importskripte für Radarr und Sonarr, den Cleanup und die Kommandozeile für die Staffelprüfung. Für die Skripte allein brauchst du weder Docker noch einen Webserver.
+
+| Download | Einrichtung |
+|---|---|
+| [Nur Skripte](https://github.com/Xelator23/ArrPorter/releases/download/v1.0.0/ArrPorter-v1.0.0-scripts.tar.gz) | [Importskripte unter Linux](docs/ANLEITUNG.md) |
+| [Skripte und Unraid-Vorlage](https://github.com/Xelator23/ArrPorter/releases/download/v1.0.0/ArrPorter-v1.0.0-unraid.tar.gz) | [Lokales Image und Docker-Vorlage mit P2-Icon](docs/WEBUI.md#1-unraid-mit-vorlage) |
+| [Skripte und Docker Compose](https://github.com/Xelator23/ArrPorter/releases/download/v1.0.0/ArrPorter-v1.0.0-compose.tar.gz) | [Compose mit eigener .env](docs/WEBUI.md#2-docker-compose-unter-linux) |
+| [Skripte und uv](https://github.com/Xelator23/ArrPorter/releases/download/v1.0.0/ArrPorter-v1.0.0-uv.tar.gz) | [Nativ starten, optional mit systemd](docs/WEBUI.md#3-nativ-unter-linux-mit-uv) |
+
+[Release und SHA256SUMS](https://github.com/Xelator23/ArrPorter/releases/tag/v1.0.0) · Installierte Version mit `bash sonarr/sonarr-uppollo.sh --version` oder `bash radarr/radarr-import-chain.sh --version` prüfen.
+
+## Optionale Weboberfläche
+
+Die [Weboberfläche](docs/WEBUI.md) zeigt Aufträge und Quellen, bearbeitet die Filter je Dienst und steuert Probelauf, Cleanup und Staffelprüfung. Die Zugangsdaten bleiben in der privaten Konfiguration.
+
+> **HTTP ohne Anmeldung auf Port 8781.** Jeder mit Zugriff kann Einstellungen ändern und Übergaben auslösen. Verwende die UI nur lokal oder im vertrauenswürdigen Heimnetz.
+
+![ArrPorter mit P2-Logo, Energiering und Aufträgen aus Beispieldaten](https://raw.githubusercontent.com/Xelator23/ArrPorter/v1.0.0/assets/dashboard.png)
 
 ## Was ist neu?
 

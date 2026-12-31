@@ -2,6 +2,7 @@
 # Single Radarr hook: extras first, transit second. Keep siblings together.
 set -Eeuo pipefail
 HERE=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+if [[ ${1:-} == --version ]]; then printf 'ArrPorter v%s\n' "$(<"$HERE/../VERSION")"; exit 0; fi
 case "${radarr_eventtype:-}" in
     Test)
         bash "$HERE/radarr_move_extras.sh"

@@ -1,0 +1,139 @@
+#!/usr/bin/env bash
+# Move only private configuration into the directory mounted by the optional UI.
+# Do not source config files, even for validation. Only their bytes matter here.
+set -Eeuo pipefail
+set +x
+umask 077
+unset CDPATH
+fail() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
+(( $# <= 1 )) || fail 'Aufruf: bash scripts/prepare-ui.sh [UID:GID]'
+if (( $# == 0 )); then
+    (( EUID != 0 )) || fail 'Als root die UID:GID der Dienste angeben, z. B. bash scripts/prepare-ui.sh 99:100.'
+    owner="$(id -u):$(id -g)"
+else
+    owner=$1
+fi
+[[ "$owner" =~ ^[1-9][0-9]{0,9}:[1-9][0-9]{0,9}$ ]] || fail 'Numerische UID:GID eines Dienstkontos ohne root-Rechte erwartet.'
+uid=${owner%:*}
+gid=${owner#*:}
+(( uid < 4294967295 && gid < 4294967295 )) || fail 'Ungültige UID:GID.'
+if (( EUID != 0 )); then
+    [[ "$EUID" == "$uid" && " $(id -G) " == *" $gid "* ]] || fail 'Besitzerwechsel nur als root möglich.'
+fi
+[[ ! -L "$0" ]] || fail 'Das Installationsskript darf kein Symlink sein.'
+cd -P -- "$(dirname -- "$0")/.."
+[[ -d scripts && ! -L scripts && -f scripts/prepare-ui.sh ]] || fail 'Ungültiger Projektordner.'
+# Lock the checkout itself, never a user-controllable lockfile.
+exec 8< .
+flock -n 8 || fail 'Eine Vorbereitung läuft bereits oder der Projektordner kann nicht gesperrt werden.'
+
+device=$(stat -c %d -- .)
+regular() { [[ ! -L "$1" && -f "$1" && -r "$1" && $(stat -c '%d:%h' -- "$1") == "$device:1" ]]; }
+private_file() { regular "$1" && [[ $(stat -c %u:%g:%a -- "$1") == "$owner:600" ]]; }
+check_config_dirs() {
+    local dir
+    for dir in config config/radarr config/sonarr; do
+        [[ ! -L "$dir" && -d "$dir" && $(stat -c %d:%u:%g:%a -- "$dir") == "$device:$owner:700" ]] ||
+            fail "Bitte $dir prüfen. Vorhandene Ordner müssen lokal im Projekt liegen und $owner mit Modus 700 gehören."
+    done
+}
+signature() { stat -c '%d:%i:%s:%y:%z' -- "$1"; }
+check_original() {
+    local src=$1
+    regular "$src" && [[ $(signature "$src") == "$2" ]] ||
+        fail "$src wurde inzwischen geändert. Keine weiteren Dateien werden umgestellt."
+}
+for dir in radarr sonarr; do
+    [[ ! -L "$dir" && ( ! -e "$dir" || ( -d "$dir" && $(stat -c %d -- "$dir") == "$device" ) ) ]] ||
+        fail "Unsicherer Ordner oder anderes Dateisystem: $dir"
+done
+established=false
+if [[ -e config || -L config ]]; then
+    established=true
+    check_config_dirs
+fi
+
+# Switch the shared file last. Until then legacy hooks can still read every file.
+files=(radarr/filters.conf sonarr/filters.conf arrporter.conf)
+links=(../config/radarr/filters.conf ../config/sonarr/filters.conf config/arrporter.conf)
+declare -a pending=() signatures=()
+for i in 0 1 2; do
+    src=${files[i]}
+    dst=config/$src
+    if [[ -L "$src" ]]; then
+        IFS= read -r -d '' target < <(readlink -z -- "$src") || fail "Unlesbarer Link: $src"
+        [[ "$target" == "${links[i]}" ]] && private_file "$dst" || fail "Fremder Link oder ungültiges Ziel: $src"
+    elif [[ ! -e "$src" ]]; then
+        [[ "$src" != arrporter.conf ]] || fail 'arrporter.conf fehlt. Zuerst die Skriptinstallation einrichten.'
+        [[ ! -e "$dst" && ! -L "$dst" ]] || fail "Unklarer vorhandener Eintrag: $dst"
+    else
+        regular "$src" || fail "Nur reguläre, lesbare Einzeldateien sind zulässig: $src"
+        [[ -w "$(dirname -- "$src")" ]] || fail "Übergeordneter Ordner nicht beschreibbar: $src"
+        # Cooperate with an active settings editor. Hold all file descriptors until exit.
+        exec {fd}< "$src"
+        flock -n "$fd" || fail "Datei wird gerade bearbeitet: $src"
+        [[ ! -L "$src" && "$src" -ef /proc/self/fd/$fd ]] || fail "Quelldatei inzwischen ersetzt: $src"
+        signatures[i]=$(signature "$src")
+        if [[ -e "$dst" || -L "$dst" ]]; then
+            # A previous interruption after publishing the config tree is recoverable.
+            private_file "$dst" && cmp -s -- "$src" "$dst" || fail "Konflikt mit vorhandenem Ziel: $dst"
+        fi
+        pending+=("$i")
+    fi
+done
+if (( ${#pending[@]} == 0 )); then
+    echo "OK: UI-Konfiguration für $owner ist bereits eingerichtet."
+    exit 0
+fi
+
+backup=$(mktemp -d -- backup-ui-XXXXXXXX)
+chmod 00700 -- "$backup"
+printf 'Sicherung im Projektordner: %s\n' "$backup"
+stage=$backup/.pending
+mkdir -m 700 -- "$stage" "$stage/radarr" "$stage/sonarr" "$backup/radarr" "$backup/sonarr"
+for i in "${pending[@]}"; do
+    src=${files[i]}
+    check_original "$src" "${signatures[i]}"
+    cp -P -- "$src" "$backup/$src"
+    regular "$backup/$src" || fail "Unsichere Sicherung: $src"
+    chmod 600 -- "$backup/$src"
+    cp -P -- "$backup/$src" "$stage/$src"
+    chmod 600 -- "$stage/$src"
+    chown --no-dereference -- "$owner" "$stage/$src"
+    private_file "$stage/$src" && cmp -s -- "$src" "$stage/$src" || fail "Kopie von $src nicht verifiziert."
+    ln -s -- "${links[i]}" "$backup/.link-$i"
+done
+# No active file has been changed. Publish the entire new directory in a single rename.
+if [[ "$established" == false ]]; then
+    [[ ! -e config && ! -L config ]] || fail 'config wurde gleichzeitig angelegt.'
+    chown --no-dereference -- "$owner" "$stage/radarr" "$stage/sonarr" "$stage"
+    mv -nT -- "$stage" config
+    [[ ! -e "$stage" ]] || fail 'config wurde gleichzeitig angelegt.'
+else
+    # A later installation of the second service can add its missing filter file.
+    for i in "${pending[@]}"; do
+        check_config_dirs
+        src=${files[i]}
+        if [[ ! -e "config/$src" && ! -L "config/$src" ]]; then
+            mv -nT -- "$stage/$src" "config/$src"
+            [[ ! -e "$stage/$src" ]] || fail "Ziel inzwischen angelegt: config/$src"
+        else
+            rm -- "$stage/$src"
+        fi
+    done
+    rmdir -- "$stage/radarr" "$stage/sonarr" "$stage"
+fi
+check_config_dirs
+for i in "${pending[@]}"; do
+    src=${files[i]}
+    check_original "$src" "${signatures[i]}"
+    private_file "config/$src" && cmp -s -- "$backup/$src" "config/$src" ||
+        fail "Ziel inzwischen geändert: config/$src"
+done
+# Each link replaces its original atomically. An interrupted run is safe to repeat.
+for i in "${pending[@]}"; do
+    src=${files[i]}
+    check_original "$src" "${signatures[i]}"
+    mv -fT -- "$backup/.link-$i" "$src"
+done
+printf 'OK: Konfiguration für %s vorbereitet. Nur config/ für die UI schreibbar einbinden.\n' "$owner"

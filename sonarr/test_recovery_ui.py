@@ -1,5 +1,5 @@
 """Loopback-only UI tests. No production config, API or upload is used."""
-import base64
+import os
 import contextlib
 from http.client import HTTPConnection
 import io
@@ -10,7 +10,7 @@ import sys
 import tempfile
 import threading
 import unittest
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import recovery_ui as ui
 
@@ -21,10 +21,7 @@ JOB = 'a' * 64
 class RecoveryHTTPTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        salt = b'0' * 16
-        password = b'local test only'
-        cls.auth = 'Basic ' + base64.b64encode(b'arrporter:' + password).decode()
-        cls.server = ui.Server(('127.0.0.1', 0), salt + ui.derive(password, salt))
+        cls.server = ui.Server(('127.0.0.1', 0))
         cls.addClassCleanup(cls.server.server_close)
         cls.origin = 'http://%s:%d' % cls.server.server_address
         thread = threading.Thread(target=cls.server.serve_forever, args=(0.02,), daemon=True)
@@ -38,7 +35,7 @@ class RecoveryHTTPTests(unittest.TestCase):
         self.addCleanup(mock.stop)
 
     def request(self, path, body=None, **headers):
-        defaults = {'Authorization': self.auth}
+        defaults = {}
         if body is not None:
             defaults.update({'Origin': self.origin, 'Content-Type': 'application/json',
                              'X-CSRF-Token': self.server.csrf})
@@ -54,19 +51,31 @@ class RecoveryHTTPTests(unittest.TestCase):
         finally:
             connection.close()
 
-    def test_authentication_required_for_ui_jobs_and_writes(self):
-        wrong = 'Basic ' + base64.b64encode(b'arrporter:wrong').decode()
-        for path, body, auth in (('/', None, None), ('/api/jobs', None, wrong),
-                                 ('/api/action', {'action': 'refresh'}, None)):
-            with self.subTest(path=path):
-                status, headers, reply = self.request(path, body, Authorization=auth)
-                self.assertEqual(status, 401)
-                self.assertIn('Basic', headers['WWW-Authenticate'])
-                self.assertNotIn(self.server.csrf.encode(), reply)
+    def test_no_login_and_reject_untrusted_hosts(self):
+        for bad in ['evil.invalid', '127.0.0.1.invalid:8781', 'user@127.0.0.1', '127.0.0.1/path']:
+            self.assertEqual(self.request('/api/jobs', Host=bad)[0], 403)
+        self.assertEqual(self.request('/', **{'Sec-Fetch-Site': 'cross-site'})[0], 403)
+        code, headers, body = self.request('/healthz')
+        self.assertEqual(code, 200)
+        self.assertNotIn('WWW-Authenticate', headers)
+        self.assertEqual(json.loads(body), {'version': ui.VERSION})
+        self.assertFalse(self.server.verify_request(None, ('198.51.100.1', 80)))
+        self.assertTrue(self.server.verify_request(None, ('192.168.3.2', 80)))
+        self.invoke.assert_not_called()
+
+    def test_setting_actions_and_no_custom_paths(self):
+        payload = dict(action='settings', section='sonarr', version='hash', values={'EXCLUDED_GROUPS':['G']})
+        with patch.object(ui.ui_settings, 'save_settings', return_value={'message':'OK'}) as save:
+            self.assertEqual(self.request('/api/action', payload)[0], 200)
+            save.assert_called_once_with('sonarr', 'hash', payload['values'])
+            for bad in [dict(payload, section='../'), dict(payload, values=[]), dict(payload, path='override')]:
+                self.assertEqual(self.request('/api/action', bad)[0], 409)
+            self.assertEqual(save.call_count, 1)
         self.invoke.assert_not_called()
 
     def test_assets_and_jobs(self):
-        for name, mime in ui.FILES.items():
+        for name, asset in ui.FILES.items():
+            mime = ui.TYPES[asset.suffix]
             path = '/' if name == 'index.html' else '/' + name
             with self.subTest(path=path):
                 code, headers, body = self.request(path)
@@ -74,14 +83,34 @@ class RecoveryHTTPTests(unittest.TestCase):
                 self.assertEqual(headers['Content-Type'], mime)
                 self.assertEqual(headers['Cache-Control'], 'no-store')
                 self.assertIn("frame-ancestors 'none'", headers['Content-Security-Policy'])
-                self.assertEqual(body, (ui.HERE / 'web' / name).read_bytes())
+                self.assertEqual(body, asset.read_bytes())
         self.assertEqual(self.request('/unknown')[0], 404)
         self.assertEqual(self.request('/api/action')[0], 404)
-        self.invoke.return_value = {'mode': 'manual', 'jobs': [{'job': JOB}]}
-        code, _, body = self.request('/api/jobs')
+        self.invoke.return_value = {'mode': 'manual', 'jobs': [{'job': JOB, 'key':'no-leak'}]}
+        with patch.object(ui,'transit_bases',return_value={'sonarr':Path('/example')}), \
+                patch.object(ui.ui_activity, 'snapshot', return_value={'jobs': []}), \
+                patch.object(ui.ui_settings, 'read_settings', return_value={}):
+            code, _, body = self.request('/api/jobs')
         self.assertEqual(code, 200)
-        self.assertEqual(json.loads(body), dict(self.invoke.return_value, csrf=self.server.csrf))
+        self.assertNotIn(b'no-leak', body)
+        self.assertEqual(json.loads(body)['jobs'], [{'job':JOB}])
+        self.assertEqual(json.loads(body)['csrf'], self.server.csrf)
         self.invoke.assert_called_once_with('list')
+
+    def test_cli_details_are_filtered_from_public_responses(self):
+        private = '/data/private/secret.mkv'
+        self.invoke.return_value = {'jobs': [{'job': JOB, 'message': private, 'title': 'Serie'}]}
+        with patch.object(ui, 'transit_bases', return_value={'sonarr': Path('/example')}), \
+                patch.object(ui.ui_activity, 'snapshot', return_value={'jobs': []}), \
+                patch.object(ui.ui_settings, 'read_settings', return_value={}):
+            _, _, body = self.request('/api/jobs')
+        self.assertNotIn(b'private', body)
+        self.assertEqual(json.loads(body)['jobs'][0]['title'], 'Serie')
+        self.invoke.side_effect = [ValueError('API_KEY=private'), {'message': private}]
+        for expected in [409, 200]:
+            code, _, body = self.request('/api/action', {'action': 'refresh'})
+            self.assertEqual(code, expected)
+            self.assertNotIn(b'private', body)
 
     def test_csrf_origin_and_content_type_required(self):
         for headers in ({'Origin': None}, {'Origin': 'https://other.invalid'},
@@ -90,7 +119,7 @@ class RecoveryHTTPTests(unittest.TestCase):
             with self.subTest(headers=headers):
                 self.assertEqual(self.request('/api/action', {'action': 'refresh'}, **headers)[0], 403)
         self.assertEqual(self.request('/api/action', b'{')[0], 400)
-        self.assertEqual(self.request('/api/action', b' ' * 1025)[0], 400)
+        self.assertEqual(self.request('/api/action', b' ' * (ui.MAX_BODY+1))[0], 400)
         self.invoke.assert_not_called()
 
     def test_actions_and_modes_use_cli(self):
@@ -128,28 +157,21 @@ class RecoveryHTTPTests(unittest.TestCase):
 
 
 class RecoveryCLITests(unittest.TestCase):
-    def test_setup_requires_interactive_confirmation_and_preserves_existing_login(self):
-        with tempfile.TemporaryDirectory() as temp, patch.object(sys, 'stdin') as terminal, \
-                patch.object(ui.getpass, 'getpass') as prompt, contextlib.redirect_stdout(io.StringIO()):
-            target = Path(temp) / '_state' / '.recovery-ui.auth'
-            terminal.isatty.return_value = False
-            with self.assertRaises(ValueError):
-                ui.setup(target)
-            prompt.assert_not_called()
-            terminal.isatty.return_value = True
-            prompt.side_effect = ['first local password', 'second local password']
-            with self.assertRaises(ValueError):
-                ui.setup(target)
-            self.assertFalse(target.exists())
-            prompt.side_effect = None
-            prompt.return_value = 'local test password'
-            ui.setup(target)
-            record = target.read_bytes()
-            self.assertEqual(len(record), 80)
-            self.assertNotIn(prompt.return_value.encode(), record)
-            with self.assertRaises(FileExistsError):
-                ui.setup(target)
-            self.assertEqual(target.read_bytes(), record)
+    @unittest.skipUnless(os.name=='posix','Linux Bash config integration')
+    def test_live_config_paths_and_symlink(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp).resolve()
+            with patch.object(ui, 'ROOT', root):
+                self.assertEqual(ui.transit_bases(), {})
+                (root/'config').mkdir()
+                path=root/'config'/'arrporter.conf'
+                path.write_text(f'API_KEY=secret\nRADARR_TRANSIT_BASE="{root}/radarr"\nSONARR_TRANSIT_BASE="{root}/sonarr"\n')
+                (root/'arrporter.conf').symlink_to('config/arrporter.conf')
+                self.assertEqual(ui.config_root(root),root/'config')
+                self.assertEqual(ui.transit_bases(),dict(radarr=root/'radarr',sonarr=root/'sonarr'))
+                path.write_text('RADARR_TRANSIT_BASE=/data/r\nSONARR_TRANSIT_BASE=/data/r/s\n')
+                with self.assertRaises(RuntimeError):
+                    ui.transit_bases()
 
     def test_json_command_and_no_output_leaks_on_invalid_cli_response(self):
         with patch.object(ui.subprocess, 'run') as run:
@@ -174,29 +196,23 @@ class RecoveryCLITests(unittest.TestCase):
                 with self.assertRaises(RuntimeError):
                     ui.invoke(action)
 
-    def test_bind_defaults_to_loopback_and_lan_requires_both_tls_files(self):
-        path = MagicMock()
-        path.is_file.return_value = True
-        path.is_symlink.return_value = False
-        path.stat.return_value.st_mode = 0o600
-        path.read_bytes.return_value = b'x' * 80
-        with patch.object(ui, 'auth_path', return_value=path), patch.object(ui.os, 'umask'), \
-                patch.object(ui, 'Server') as server, patch.object(ui.ssl, 'SSLContext') as tls, \
-                contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
-            for args in (['--bind', '0.0.0.0'], ['--bind', '192.168.1.3', '--key', 'key.pem'],
-                         ['--cert', 'cert.pem']):
-                with self.subTest(args=args), patch.object(sys, 'argv', ['ui', *args]), self.assertRaises(SystemExit):
+    def test_default_and_explicit_private_binding(self):
+        for value in ('0.0.0.0', '8.8.8.8', '169.254.1.1', 'not-an-address', '::1'):
+            with self.assertRaises(ValueError):
+                ui.Server((value, 0))
+        with patch.object(ui.os, 'umask'), patch.dict(os.environ, {}, clear=True), \
+                patch.object(ui, 'Server') as server, contextlib.redirect_stderr(io.StringIO()), \
+                contextlib.redirect_stdout(io.StringIO()), patch.object(ui.ui_settings, 'ROOT', ui.ROOT):
+            for args in (['--bind', '0.0.0.0'], ['--init'], ['--port','0']):
+                with patch.object(sys, 'argv',['ui',*args]), self.assertRaises(SystemExit):
                     ui.main()
             server.assert_not_called()
             with patch.object(sys, 'argv', ['ui']):
                 ui.main()
-            self.assertEqual(server.call_args.args[0][0], '127.0.0.1')
-            tls.assert_not_called()
-            with patch.object(sys, 'argv', ['ui', '--bind', '0.0.0.0', '--cert', 'cert.pem', '--key', 'key.pem']):
+            server.assert_called_with(('127.0.0.1',8781), None)
+            with patch.object(sys, 'argv', ['ui','--bind','0.0.0.0','--public-host','192.168.1.100']):
                 ui.main()
-            tls.assert_called_once_with(ui.ssl.PROTOCOL_TLS_SERVER)
-            tls.return_value.load_cert_chain.assert_called_once_with('cert.pem', 'key.pem')
-            self.assertTrue(tls.return_value.wrap_socket.call_args.kwargs['server_side'])
+            server.assert_called_with(('0.0.0.0',8781),'192.168.1.100')
 
 
 if __name__ == '__main__':

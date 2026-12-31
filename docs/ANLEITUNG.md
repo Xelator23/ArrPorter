@@ -1,5 +1,7 @@
 # ArrPorter unter Linux und in Containern einrichten
 
+**Skripte oder Skripte mit Weboberfläche?** Diese Anleitung richtet die eigenständig nutzbaren Skripte ein. Ab v1.0.0 kannst du danach die [optionale Oberfläche mit Unraid, Docker Compose oder uv](WEBUI.md) ergänzen. Sie arbeitet per HTTP ohne Anmeldung. Verwende sie nur auf dem lokalen Rechner oder in einem vertrauenswürdigen Heimnetz.
+
 Radarr und Sonarr starten die Importskripte direkt als **Custom Script**. Bei einer nativen Linux-Installation trägst du dafür den absoluten Pfad zum jeweiligen Skript ein. Die Werkzeuge und Dateirechte müssen für den Benutzer verfügbar sein, unter dem Radarr bzw. Sonarr läuft. Zum manuellen Test führst du das Skript als dieser Benutzer aus, zum Beispiel im Projektordner mit `radarr_eventtype=Test bash radarr/radarr-import-chain.sh` oder `sonarr_eventtype=Test bash sonarr/sonarr-uppollo.sh`.
 
 Die folgenden Mounts und Containerbefehle zeigen die Einrichtung auf **Unraid mit containerisierten Diensten**. Bei einer nativen Linux-Installation wählst du einen lokalen Installationspfad und führst die Skripte direkt als Dienstbenutzer aus. Der integrierte Cleanup läuft in derselben Umgebung wie der Import-Hook.
@@ -24,7 +26,9 @@ Verwende in Docker möglichst einen gemeinsamen `/data`-Mount. Verschiedene Date
 
 ## 2. Skripte installieren
 
-Auf dem Unraid-Host (Neuinstallation, Git erforderlich; alternativ GitHub-ZIP entpacken und den obersten Projektordner in `arrporter` umbenennen):
+Für eine Neuinstallation kannst du den Git-Befehl unten verwenden oder eines der [vier Linux-Pakete](../README.md#linux-pakete) wählen. Bei einem Paket prüfst du den Download im selben Verzeichnis wie die heruntergeladene `SHA256SUMS` mit `sha256sum --check --ignore-missing SHA256SUMS`. Entpacke das gewählte Archiv mit `tar -xzf DATEINAME.tar.gz` in einen freien Ordner. Es enthält bereits das Verzeichnis `arrporter`. Überspringe dann die ersten beiden Zeilen und beginne bei `cd arrporter`.
+
+Beispiel für eine Neuinstallation auf dem Unraid-Host
 
 ```bash
 cd /mnt/user/appdata/scripts
@@ -181,7 +185,7 @@ docker exec --user UID:GID Sonarr bash /scripts/arrporter/upload_cleanup/automat
 
 Nativ im Projektordner lautet der Aufruf `bash upload_cleanup/automatic.sh radarr start`. Jeder Dienst hat einen eigenen Worker mit exklusiver Sperre. Weitere Importe verwenden den laufenden Worker. Das Statuskommando ist `automatic.sh radarr status` bzw. `sonarr status`. Das rotierende Log liegt unter dem jeweiligen `TRANSIT_BASE/_logs/cleanup.log`.
 
-Bei `RADARR_DRY_RUN=true` bzw. `SONARR_DRY_RUN=true` startet die Automatik für diesen Dienst nicht. Ein laufender Worker liest die Konfiguration vor jedem Durchlauf erneut. Zum Abschalten des Cleanups die entsprechende `*_AUTO_CLEANUP`-Option auf `false` setzen. Der Sonarr-Worker kann weiterhin offene Staffelpacks zur manuellen Freigabe prüfen. Zum Abschalten beider Aufgaben zusätzlich `SONARR_PACK_RECOVERY=off` setzen. [Staffelprüfung, Weboberfläche und Freigabe](PACK-RECOVERY.md)
+Bei `RADARR_DRY_RUN=true` bzw. `SONARR_DRY_RUN=true` startet die Automatik für diesen Dienst nicht. Ein laufender Worker liest die Konfiguration vor jedem Durchlauf erneut. Zum Abschalten des Cleanups die entsprechende `*_AUTO_CLEANUP`-Option auf `false` setzen. Der Sonarr-Worker kann weiterhin [offene Staffelpacks zur manuellen Freigabe prüfen](PACK-RECOVERY.md). Zum Abschalten beider Aufgaben zusätzlich `SONARR_PACK_RECOVERY=off` setzen. Der Hintergrundprozess läuft unabhängig von der [Weboberfläche](WEBUI.md).
 
 Ein bereits laufender Prüfvorgang kann noch abschließen. Nach einem Neustart von Container oder Betriebssystem startet der Worker beim nächsten Liveimport oder über den obigen Startaufruf. Für einen unabhängig von Imports gestarteten Linux-Dienst kann ein vorhandener Prozessmanager `bash upload_cleanup/automatic.sh radarr run` im Vordergrund betreiben.
 
@@ -232,6 +236,8 @@ docker exec Sonarr bash /scripts/arrporter/sonarr/sonarr-uppollo.sh --replay "$E
 ## 7. Updates und bestehende Installationen
 
 ### Normales Update mit vorhandener `arrporter.conf`
+
+Wenn du die Docker-Vorbereitung der optionalen UI genutzt hast, liegen die privaten Dateien unter `config/`. Sichere den ganzen Ordner. Die bisherigen Dateipfade sind dann relative Symlinks. Behalte sie bei und [aktualisiere die Weboberfläche](WEBUI.md#aktualisieren) nach dem Skriptupdate.
 
 Sichere deine privaten Konfigurationsdateien. Führe im Git-Projektordner `git pull --ff-only` aus. Für den Installationspfad aus dieser Anleitung genügt auf dem Unraid-Host der folgende Befehl.
 

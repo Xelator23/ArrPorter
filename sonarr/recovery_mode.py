@@ -8,7 +8,16 @@ import tempfile
 from pack_recovery import MODES
 
 
-CONF = Path(__file__).resolve().parents[1] / 'arrporter.conf'
+def config_root(root):
+    """Allow only the documented relative link to the isolated UI config directory."""
+    shared = root / 'arrporter.conf'
+    config = root / 'config'
+    if shared.is_symlink() and os.readlink(shared) == 'config/arrporter.conf' and config.resolve() == config:
+        return config
+    return root
+
+
+CONF = config_root(Path(__file__).resolve().parents[1]) / 'arrporter.conf'
 ASSIGNMENT = re.compile(
     r'''^([ \t]*(?:export[ \t]+)?SONARR_PACK_RECOVERY=)(["']?)(off|manual|auto)\2([ \t]*(?:#.*)?)$''', re.M)
 

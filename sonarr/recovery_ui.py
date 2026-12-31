@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Optional, authenticated Sonarr jobs UI. All job operations use the existing CLI."""
+# /// script
+# requires-python = ">=3.11"
+# dependencies = []
+# ///
+"""ArrPorter HTTP dashboard for a trusted private network. No login or TLS."""
 import argparse
-import base64
-import binascii
-import getpass
-import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import ipaddress
 import json
@@ -12,25 +12,112 @@ import os
 from pathlib import Path
 import re
 import secrets
-import ssl
 import subprocess
 import sys
 import threading
-import time
-from urllib.parse import urlsplit
-
 
 HERE = Path(__file__).resolve().parent
-FILES = {'index.html': 'text/html; charset=utf-8', 'style.css': 'text/css; charset=utf-8',
-         'app.js': 'text/javascript; charset=utf-8', 'portal.svg': 'image/svg+xml'}
+ROOT = HERE.parent
+sys.path.insert(0, str(HERE))
+from recovery_mode import config_root
+import ui_activity
+import ui_settings
+
+
+VERSION = (ROOT / 'VERSION').read_text(encoding='ascii').strip()
+TYPES = {'.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8',
+         '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png'}
+WEB = HERE / 'web'
+FILES = {p.name: p for p in WEB.iterdir() if p.suffix in TYPES and p.is_file() and p.resolve() == p}
+FILES['icon.png'] = ROOT / 'assets' / 'arrporter-icon.png'
 ACTIONS = {'dry-run', 'apply', 'ignore', 'restore'}
+NETWORKS = tuple(ipaddress.ip_network(n) for n in ('127.0.0.0/8', '10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16'))
+MAX_BODY = 128 * 1024
+JOB_FIELDS = {'job', 'title', 'release', 'season', 'status', 'message', 'expected', 'scene',
+              'videos', 'duplicates', 'extras', 'autoEligible', 'locked', 'updatedAt'}
+
+
+def local_ip(value):
+    try:
+        addr = ipaddress.IPv4Address(value)
+        return any(addr in subnet for subnet in NETWORKS)
+    except ValueError:
+        return False
+
+
+def runtime_env():
+    # Ignore credentials, import events and config overrides inherited from the launcher.
+    keys = ('PATH', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TZ', 'SSL_CERT_FILE', 'SSL_CERT_DIR', 'HOME')
+    return {k: os.environ[k] for k in keys if k in os.environ} | {'PYTHONDONTWRITEBYTECODE': '1'}
+
+
+def transit_bases():
+    conf = config_root(ROOT) / 'arrporter.conf'
+    if not conf.is_file() or conf.resolve() != conf:
+        return {}
+    # Use the same trusted Bash settings as the hooks. Only return the two paths.
+    script = ('set -e; source "$1" >/dev/null; '
+              'printf "%s\\0%s\\0" "$RADARR_TRANSIT_BASE" "$SONARR_TRANSIT_BASE"')
+    result = subprocess.run(['bash', '--noprofile', '--norc', '-c', script, 'bash', str(conf)],
+                            cwd=ROOT, env=runtime_env(), capture_output=True,
+                            stdin=subprocess.DEVNULL, timeout=8, check=False)
+    fields = result.stdout.decode().split('\0')
+    if result.returncode or len(fields) != 3 or fields[-1]:
+        raise RuntimeError('Gemeinsame Konfiguration prüfen.')
+    bases = {}
+    for service, raw in zip(('radarr', 'sonarr'), fields):
+        path = Path(raw)
+        if path.is_absolute() and path.parent != path and path.resolve() == path:
+            bases[service] = path
+    if len(bases) == 2:
+        first, second = bases.values()
+        if first.is_relative_to(second) or second.is_relative_to(first):
+            raise RuntimeError('Die beiden Transitverzeichnisse müssen getrennt sein.')
+    return bases
+
+
+def public_message(value):
+    # CLI validation errors can include local paths or server diagnostics.
+    return ui_activity._text(value) or 'Details im lokalen Auftragsprotokoll prüfen.'
+
+
+def overview():
+    warnings = []
+    result = dict(version=VERSION, mode='off', dryRun=True, extrasOnly=False,
+                  canSetMode=False, jobs=[], warnings=warnings)
+    try:
+        bases = transit_bases()
+    except (ValueError, RuntimeError, OSError, subprocess.SubprocessError):
+        bases = {}
+    if not bases:
+        warnings.append('Keine Transitpfade gefunden. Prüfe arrporter.conf und die eingebundenen Verzeichnisse.')
+    try:
+        result['activity'] = ui_activity.snapshot(bases)
+    except (ValueError, RuntimeError, OSError):
+        result['activity'] = dict(jobs=[], services={}, truncated=False)
+        warnings.append('Die letzten Aufträge sind momentan nicht lesbar.')
+    if 'sonarr' in bases:
+        try:
+            data = invoke('list')
+            for key in ('mode', 'canSetMode', 'dryRun', 'extrasOnly'):
+                if key in data:
+                    result[key] = data[key]
+            result['jobs'] = [{k: public_message(v) if isinstance(v, str) else v
+                               for k, v in row.items() if k in JOB_FIELDS and
+                               isinstance(v, (str, bool, int, type(None)))} for row in data['jobs']
+                              if isinstance(row, dict) and re.fullmatch('[a-f0-9]{64}', str(row.get('job', '')))]
+        except (ValueError, RuntimeError, OSError, subprocess.SubprocessError):
+            warnings.append('Sonarr-Wiederherstellung nicht verfügbar. Filter, Rechte und jq prüfen.')
+    result['settings'] = ui_settings.read_settings()
+    return result
 
 
 def invoke(action, target=None):
     cmd = ['bash', str(HERE / 'sonarr-uppollo.sh'), '--recovery', action, '--json']
     if target:
         cmd.append(target)
-    result = subprocess.run(cmd, capture_output=True, stdin=subprocess.DEVNULL, check=False)
+    result = subprocess.run(cmd, capture_output=True, stdin=subprocess.DEVNULL, check=False,
+                            env=runtime_env(), cwd=ROOT, timeout=30 if action == 'list' else None)
     try:
         data = json.loads(result.stdout)
     except (UnicodeError, ValueError):
@@ -57,72 +144,46 @@ def action_request(fields):
         return action, None
     if action == 'mode' and set(fields) == {'action', 'mode'} and fields['mode'] in ('off', 'manual', 'auto'):
         return action, fields['mode']
+    if (action == 'settings' and set(fields) == {'action', 'section', 'version', 'values'}
+            and fields['section'] in ('general', 'radarr', 'sonarr') and isinstance(fields['version'], str)
+            and isinstance(fields['values'], dict) and fields['values']):
+        return action, (fields['section'], fields['version'], fields['values'])
     raise ValueError('Ungültige Aktion oder Auftrags-ID.')
 
 
-def auth_path():
-    script = 'source "$1/../scripts/load-config.sh" "$1" && printf %s "$TRANSIT_BASE"'
-    result = subprocess.run(['bash', '-ec', script, 'bash', str(HERE)], capture_output=True)
-    base = Path(result.stdout.decode())
-    state = base / '_state'
-    if result.returncode or not base.is_absolute() or base == base.parent or state.resolve() != state:
-        raise ValueError('Sonarr-Transitpfad prüfen.')
-    return state / '.recovery-ui.auth'
-
-
-def derive(password, salt):
-    return hashlib.scrypt(password, salt=salt, n=2**15, r=8, p=3, maxmem=64*1024**2)
-
-
-def setup(path):
-    if not sys.stdin.isatty():
-        raise ValueError('Passwort über ein interaktives Terminal setzen (docker exec -it).')
-    password = getpass.getpass('Passwort für arrporter (mindestens 12 Zeichen): ')
-    if len(password) < 12 or password != getpass.getpass('Passwort wiederholen: '):
-        raise ValueError('Passwort zu kurz oder Eingaben verschieden.')
-    salt = secrets.token_bytes(16)
-    record = salt + derive(password.encode(), salt)
-    path.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
-    with path.open('xb') as stream:
-        stream.write(record)
-    print('Anmeldung als arrporter eingerichtet.')
-
-
 class Server(ThreadingHTTPServer):
-    def __init__(self, address, record):
-        if len(record) != 80:
-            raise ValueError('Ungültige Anmeldedatei.')
-        self.record = record
+    request_queue_size = 24
+
+    def __init__(self, address, public_host=None):
+        host = public_host or address[0]
+        if not local_ip(host) or address[0] not in (host, '0.0.0.0'):
+            raise ValueError('Eine lokale IPv4-Adresse für den Aufruf angeben.')
+        self.hosts = {host}
+        if ipaddress.IPv4Address(host).is_loopback:
+            self.hosts.add('localhost')
         self.csrf = secrets.token_urlsafe(32)
-        self.login_key = secrets.token_bytes(32)
-        self.guard = threading.Lock()
         self.writer = threading.Lock()
-        self.failures = []
-        self.proof = None
+        self.readers = threading.BoundedSemaphore(4)
+        self.clients = threading.BoundedSemaphore(32)
         super().__init__(address, Handler)
 
-    def verify(self, header):
-        if not header.startswith('Basic ') or len(header) > 4096:
-            return False
+    def verify_request(self, request, client_address):
+        return local_ip(client_address[0])
+
+    def process_request(self, request, client_address):
+        if not self.clients.acquire(blocking=False):
+            return self.shutdown_request(request)
         try:
-            user, password = base64.b64decode(header[6:], validate=True).split(b':', 1)
-        except (ValueError, binascii.Error):
-            return False
-        # Cache only a process-local comparison token after a successful login.
-        with self.guard:
-            token = hashlib.blake2b(password, key=self.login_key, digest_size=32).digest()
-            if user == b'arrporter' and self.proof and secrets.compare_digest(token, self.proof):
-                return True
-            now = time.monotonic()
-            self.failures = [t for t in self.failures if now-t < 60]
-            if len(self.failures) >= 10:
-                return False
-            if (user == b'arrporter'
-                    and secrets.compare_digest(derive(password, self.record[:16]), self.record[16:])):
-                self.proof = token
-                return True
-            self.failures.append(now)
-            return False
+            super().process_request(request, client_address)
+        except Exception:
+            self.clients.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self.clients.release()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -135,12 +196,11 @@ class Handler(BaseHTTPRequestHandler):
         if not isinstance(data, bytes):
             data = json.dumps(data).encode()
         self.send_response(status)
-        if status == 401:
-            self.send_header('WWW-Authenticate', 'Basic realm="ArrPorter", charset="UTF-8"')
         self.send_header('Cache-Control', 'no-store')
         self.send_header('Content-Type', mime)
         self.send_header('Content-Length', str(len(data)))
         self.send_header('X-Content-Type-Options', 'nosniff')
+        self.send_header('Cross-Origin-Resource-Policy', 'same-origin')
         self.send_header('Referrer-Policy', 'no-referrer')
         self.send_header('Content-Security-Policy', "default-src 'self'; frame-ancestors 'none'; "
                          "object-src 'none'; base-uri 'none'; form-action 'none'")
@@ -148,41 +208,53 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def request_api(self, post):
-        if not self.server.verify(self.headers.get('Authorization', '')):
-            return self.reply(401, {'error': 'Anmeldung erforderlich.'})
+        # Refuse unrelated hosts even if their DNS points at this private address.
+        host = self.headers.get('Host', '')
+        if (len(self.headers.get_all('Host', [])) != 1
+                or not re.fullmatch(r'[a-z0-9.]+(?::[0-9]{1,5})?', host)
+                or host.partition(':')[0] not in self.server.hosts
+                or self.headers.get('Sec-Fetch-Site', '') == 'cross-site'):
+            return self.reply(403, {'error': 'Bitte die eingerichtete lokale Adresse öffnen.'})
         if not post:
             name = self.path[1:] or 'index.html'
             if name in FILES:
-                return self.reply(200, (HERE / 'web' / name).read_bytes(), FILES[name])
+                file = FILES[name]
+                return self.reply(200, file.read_bytes(), TYPES[file.suffix])
             if self.path == '/api/jobs':
-                return self.reply(200, dict(invoke('list'), csrf=self.server.csrf))
+                if not self.server.readers.acquire(blocking=False):
+                    return self.reply(503, {'error': 'Bitte in Kürze erneut laden.'})
+                try:
+                    return self.reply(200, dict(overview(), csrf=self.server.csrf))
+                finally:
+                    self.server.readers.release()
+            if self.path == '/healthz':
+                return self.reply(200, {'version': VERSION})
             return self.reply(404, {})
-        origin = urlsplit(self.headers.get('Origin', ''))
-        if (self.path != '/api/action' or origin.scheme not in ('http', 'https')
-                or origin.netloc != self.headers.get('Host')
+        if (self.path != '/api/action' or self.headers.get_all('Origin') != ['http://' + host]
                 or not secrets.compare_digest(self.headers.get('X-CSRF-Token', '').encode(), self.server.csrf.encode())
                 or self.headers.get_content_type() != 'application/json' or 'Transfer-Encoding' in self.headers):
             return self.reply(403, {'error': 'Anfrage abgelehnt. Ansicht neu laden.'})
         size = self.headers.get('Content-Length', '')
-        if not re.fullmatch('[0-9]{1,4}', size) or not 1 <= int(size) <= 1024:
+        if (len(self.headers.get_all('Content-Length', [])) != 1 or not re.fullmatch('[0-9]{1,6}', size)
+                or not 1 <= int(size) <= MAX_BODY):
             return self.reply(400, {'error': 'Ungültige Nachricht.'})
         action, target = action_request(json.loads(self.rfile.read(int(size))))
         if not self.server.writer.acquire(blocking=False):
             return self.reply(409, {'error': 'Eine Aktion läuft bereits.'})
         try:
-            result = invoke(action, target)
-            return self.reply(200, {'message': result['message']})
+            result = ui_settings.save_settings(*target) if action == 'settings' else invoke(action, target)
+            return self.reply(200, {'message': public_message(result['message'])})
         finally:
             self.server.writer.release()
 
     def do_GET(self):
         try:
             self.request_api(self.command == 'POST')
-        except (json.JSONDecodeError, UnicodeError):
+        except (json.JSONDecodeError, UnicodeError, RecursionError):
             self.reply(400, {'error': 'Ungültiges JSON.'})
         except ValueError as exc:
-            self.reply(409, {'error': str(exc)})
-        except (RuntimeError, OSError):
+            self.reply(409, {'error': public_message(str(exc))})
+        except (RuntimeError, OSError, subprocess.SubprocessError):
             self.reply(503, {'error': 'ArrPorter nicht erreichbar. Konfiguration und CLI prüfen.'})
 
     do_POST = do_GET
@@ -190,27 +262,21 @@ class Handler(BaseHTTPRequestHandler):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--init', action='store_true', help='Passwort einmalig interaktiv anlegen')
-    parser.add_argument('--bind', default='127.0.0.1', help='IPv4-Adresse, im LAN nur mit TLS')
-    parser.add_argument('--port', default=8780, type=int)
-    parser.add_argument('--cert')
-    parser.add_argument('--key')
+    parser.add_argument('--version', action='version', version='ArrPorter v' + VERSION)
+    parser.add_argument('--bind', default=os.getenv('ARRPORTER_BIND', '127.0.0.1'))
+    parser.add_argument('--public-host', default=os.getenv('ARRPORTER_HOST'),
+                        help='Aufruf-IP bei Container-Portweiterleitung')
+    parser.add_argument('--port', default=8781, type=int)
     args = parser.parse_args()
+    if args.bind == '0.0.0.0' and not args.public_host:
+        parser.error('Bei Portweiterleitung die Heimnetz-IP mit --public-host angeben.')
+    if not 1 <= args.port <= 65535:
+        parser.error('Ungültiger Port.')
     os.umask(0o077)
-    path = auth_path()
-    if args.init:
-        return setup(path)
-    address = ipaddress.IPv4Address(args.bind)
-    if bool(args.cert) != bool(args.key) or (not address.is_loopback and not args.cert):
-        parser.error('Für das Heimnetz --cert und --key angeben oder einen lokalen HTTPS-Proxy verwenden.')
-    if not path.is_file() or path.is_symlink() or path.stat().st_mode & 0o077:
-        raise ValueError('Anmeldedatei fehlt oder unsichere Rechte. Erst --init ausführen (Modus 600).')
-    with Server((str(address), args.port), path.read_bytes()) as server:
-        if args.cert:
-            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-            context.load_cert_chain(args.cert, args.key)
-            server.socket = context.wrap_socket(server.socket, server_side=True, do_handshake_on_connect=False)
-        print(f"ArrPorter auf {'https' if args.cert else 'http'}://{address}:{args.port}", flush=True)
+    ui_settings.ROOT = config_root(ROOT)
+    with Server((args.bind, args.port), args.public_host) as server:
+        print(f'ArrPorter v{VERSION} · http://{args.public_host or args.bind}:{args.port} · '
+              'ohne Anmeldung, nur im vertrauenswürdigen Netz betreiben.', flush=True)
         server.serve_forever()
 
 

@@ -1,183 +1,750 @@
 'use strict';
 
-const el = id => document.getElementById(id);
-const labels = Object.freeze({
-  waiting: 'Wartend', blocked: 'Blockiert', ready: 'Bereit',
-  tested: 'Geprüft', queued: 'Übergeben', ignored: 'Ignoriert'
-});
-const modes = {
-  off: 'Die Wiederherstellung ist deaktiviert. Reguläre Importe laufen weiter.',
-  manual: 'Du gibst jedes geprüfte Staffelpaket einzeln für upPollo frei.',
-  auto: 'Neue Liveimporte werden nach erfolgreicher Prüfung automatisch übergeben.'
+const $ = id => document.getElementById(id);
+const menu = {home: 'Übersicht', jobs: 'Aufträge', filters: 'Filter', origins: 'Quellen', clean: 'Cleanup', settings: 'Einstellungen'};
+const pages = {...menu, detail: 'Auftragsdetails', test: 'Release prüfen'};
+const services = {sonarr: 'Sonarr', radarr: 'Radarr'};
+const sources = ['Torrent', 'Usenet', 'Blackhole', 'Unbekannt'];
+const statuses = {
+  error: ['Fehler', 'danger'], blocked: ['Blockiert', 'warn'], waiting: ['Wartend', 'warn'],
+  pending: ['Offen', 'warn'], ready: ['Bereit', 'ok'], tested: ['Geprüft', 'ok'],
+  queued: ['Übergeben', 'on'], transit: ['Im Transit', 'on'], ignored: ['Ignoriert', ''],
+  cleaned: ['Bereinigt', 'ok'], duplicate: ['Duplikat', ''], skipped: ['Übersprungen', '']
 };
-const mobile = window.matchMedia('(max-width: 820px)');
-const shortTime = new Intl.DateTimeFormat('de-DE', { timeStyle: 'short' });
-const dateTime = new Intl.DateTimeFormat('de-DE', { dateStyle: 'medium', timeStyle: 'short' });
-let data = null;
-let selected = null;
+const modes = {off: 'Aus', manual: 'Manuell', auto: 'Automatisch'};
+const shortTime = new Intl.DateTimeFormat('de-DE', {timeStyle: 'short'});
+const longTime = new Intl.DateTimeFormat('de-DE', {dateStyle: 'medium', timeStyle: 'short'});
+const decimal = new Intl.NumberFormat('de-DE', {maximumFractionDigits: 1});
+const systemDark = window.matchMedia('(prefers-color-scheme: dark)');
+const tableFilter = {query: '', source: '', service: '', status: '', offset: 0};
+const pageSize = 25;
+let page = 'home';
+let previous = 'home';
+let data;
+let jobs = [];
+let selected;
+let activeSource = '';
+let app = 'sonarr';
+let filterTab = 'tags';
+let testName = '';
 let busy = false;
+let lastRead;
+let expanded = false;
 
-function notice(id, text) {
-  el(id).textContent = text || '';
-  el(id).hidden = !text;
+try {
+  const theme = localStorage.getItem('arrporter-theme');
+  if (['light', 'dark'].includes(theme)) document.documentElement.dataset.theme = theme;
+} catch { /* Local storage may be disabled. */ }
+
+// Treat all values received from ArrPorter as text, including release and filter names.
+function node(tag, className, ...children) {
+  const item = document.createElement(tag);
+  if (className) item.className = className;
+  for (const child of children) if (child != null) item.append(child);
+  return item;
 }
 
-function status(badge, job) {
-  badge.dataset.state = job.status;
-  badge.textContent = Object.hasOwn(labels, job.status) ? labels[job.status] : 'Unbekannt';
+const div = (cls, ...children) => node('div', cls, ...children);
+const span = (cls, ...children) => node('span', cls, ...children);
+const note = text => node('p', 'ap-small', text);
+const heading = (title, extra) => div('sectionbar', node('h2', '', title), extra);
+
+function icon(key, service = false) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('class', service ? 'service-icon' : 'ico');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  const use = document.createElementNS(svg.namespaceURI, 'use');
+  use.setAttribute('href', '#i-' + key);
+  svg.append(use);
+  return svg;
+}
+
+function button(label, fn, cls = 'action', symbol) {
+  const item = node('button', cls, symbol ? icon(symbol) : null, label);
+  item.type = 'button';
+  item.onclick = fn;
+  return item;
+}
+
+function iconButton(label, symbol, fn) {
+  const item = button('', fn, 'icon-btn', symbol);
+  item.title = label;
+  item.setAttribute('aria-label', label);
+  return item;
+}
+
+function notice(text, type = '') {
+  return div('notice ' + type, icon(type === 'block' ? 'fail' : type ? 'pending' : 'ok'), span('ap-grow', text));
+}
+
+function feedback(message, error = false) {
+  $('feedback').replaceChildren();
+  if (!message) return;
+  const item = notice(message, error ? 'block' : busy ? 'info' : '');
+  if (!busy) item.append(iconButton('Meldung schließen', 'x', () => item.remove()));
+  $('feedback').append(item);
+}
+
+function choose(options, current, onPick, cls = 'seg', disabled = false) {
+  const control = div(cls);
+  for (const [key, name] of Object.entries(options)) {
+    const item = button(name, () => onPick(key), '');
+    item.setAttribute('aria-pressed', String(current === key));
+    item.disabled = disabled || key === current;
+    control.append(item);
+  }
+  return control;
+}
+
+function setting(title, description, item) {
+  return div('pref', div('ap-grow', node('h3', '', title), description ? note(description) : null), item);
+}
+
+function timestamp(iso, compact = false) {
+  if (!Number.isFinite(Date.parse(iso))) return '—';
+  const date = new Date(iso);
+  if (!compact) return longTime.format(date);
+  return date.toDateString() === new Date().toDateString() ? shortTime.format(date)
+    : date.toLocaleDateString('de-DE', {day: '2-digit', month: '2-digit'});
+}
+
+function bytes(value) {
+  if (!Number.isFinite(value)) return ['—', ''];
+  const unit = Math.min(4, Math.max(0, Math.floor(Math.log(Math.max(1, value)) / Math.log(1024))));
+  return [decimal.format(value / 1024 ** unit), ['B', 'KiB', 'MiB', 'GiB', 'TiB'][unit]];
+}
+
+const count = (n, singular, plural) => n + ' ' + (n === 1 ? singular : plural);
+const duration = seconds => seconds % 60 === 0 ? seconds / 60 + ' Min.' : seconds + ' Sek.';
+const brand = () => {
+  const logo = node('img');
+  logo.src = '/icon.png';
+  logo.alt = '';
+  return button(span('ap-flex', logo, 'ArrPorter'), () => go('home'), 'brand');
+};
+
+function go(next, options = {}) {
+  if (busy) return;
+  if (next === 'detail' || next === 'test') previous = page;
+  if (next === 'jobs' && !options.back) {
+    Object.assign(tableFilter, {query: '', status: '', source: '', service: '', offset: 0}, options);
+  }
+  if (next === 'home') activeSource = '';
+  if (next === 'test') testName = options.name || '';
+  page = next;
+  expanded = false;
+  feedback('');
+  render();
+  window.scrollTo(0, 0);
+}
+
+function navigation() {
+  const current = page === 'detail' ? 'jobs' : page === 'test' ? 'filters' : page;
+  function link(key) {
+    const item = button(menu[key], () => go(key), '', key);
+    if (key === current) item.setAttribute('aria-current', 'page');
+    return item;
+  }
+  function themeToggle() {
+    const dark = (document.documentElement.dataset.theme || (systemDark.matches ? 'dark' : 'light')) === 'dark';
+    return iconButton(dark ? 'Helles Design' : 'Dunkles Design', dark ? 'sun' : 'moon', () => {
+      const value = dark ? 'light' : 'dark';
+      document.documentElement.dataset.theme = value;
+      try { localStorage.setItem('arrporter-theme', value); } catch { /* Optional. */ }
+      navigation();
+    });
+  }
+  function reload() {
+    const item = iconButton('Anzeige aktualisieren', 'rotate', () => update());
+    item.classList.add('reload');
+    return item;
+  }
+  const mainLinks = node('nav', 'railnav', ...Object.keys(menu).slice(0, -1).map(link));
+  mainLinks.setAttribute('aria-label', 'Hauptmenü');
+  const serviceList = div('services', span('ap-tiny', 'Dienste'));
+  for (const [id, label] of Object.entries(services)) {
+    const service = data?.activity?.services?.[id];
+    const item = button(label, () => go('jobs', {service: id}), 'srv');
+    item.prepend(icon(label, true));
+    const status = service?.available ? 'Auftragsdaten verfügbar' : 'Keine Auftragsdaten verfügbar';
+    item.title = label + ' · ' + status;
+    const dot = span('orb' + (service?.available ? ' available' : ''));
+    dot.setAttribute('role', 'img');
+    dot.setAttribute('aria-label', status);
+    item.append(dot);
+    serviceList.append(item);
+  }
+  const version = data?.version ? 'v' + data.version : '';
+  $('sidebar').replaceChildren(brand(), mainLinks, serviceList, div('side-end', div('railnav', link('settings')),
+    span('version', 'ArrPorter ' + version)));
+  const hamburger = iconButton('Menü', expanded ? 'x' : 'menu', () => {
+    expanded = !expanded;
+    navigation();
+  });
+  hamburger.setAttribute('aria-controls', 'menu');
+  hamburger.setAttribute('aria-expanded', String(expanded));
+  $('menu').hidden = !expanded;
+  $('menu').replaceChildren(...Object.keys(menu).map(link));
+  $('compact').replaceChildren(div('ap-flex', brand(), span('version', version)), div('ap-flex', reload(), themeToggle(), hamburger));
+
+  const title = div('ap-flex', !Object.hasOwn(menu, page)
+    ? iconButton('Zurück', 'back', () => go(previous, {back: true})) : null, node('h1', '', pages[page]));
+  const tools = div('ap-flex', lastRead ? span('last-read', 'Stand ' + shortTime.format(lastRead)) : null, reload(), themeToggle());
+  if (data && ['home', 'filters'].includes(page)) {
+    tools.append(button('Release prüfen', () => go('test'), 'action', 'test'));
+  }
+  if (data && page === 'jobs') {
+    const scan = button('Aufträge suchen', () => update({action: 'refresh'}), 'action', 'test');
+    scan.disabled = inactive();
+    scan.title = 'Offene Sonarr-Staffeln neu prüfen';
+    tools.append(scan);
+  }
+  $('header').replaceChildren(title, tools);
+  document.title = pages[page] + ' · ArrPorter';
+}
+
+function mergedJobs() {
+  const all = new Map();
+  for (const item of data.activity?.jobs || []) {
+    if (Object.hasOwn(services, item.service)) all.set(item.service + '/' + item.job, item);
+  }
+  for (const report of data.jobs || []) {
+    const key = 'sonarr/' + report.job;
+    const existing = all.get(key);
+    // A previous log error may still have an actionable recovery report.
+    const resolved = ['cleaned', 'duplicate'].includes(existing?.status)
+      || (existing?.status === 'error' && report.status === 'queued');
+    const row = {...existing, ...report, service: 'sonarr', recovery: !resolved};
+    if (resolved) Object.assign(row, existing);
+    all.set(key, row);
+  }
+  return Array.from(all.values()).sort((a, b) => (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0));
+}
+
+function badge(job) {
+  const [label, tone] = Object.hasOwn(statuses, job.status) ? statuses[job.status] : ['Unbekannt', ''];
+  const item = span('status', icon({danger: 'fail', warn: 'fail', ok: 'ok'}[tone] || 'pending'), label);
+  item.dataset.tone = tone;
+  return item;
+}
+
+function origin(job) {
+  return sources.includes(job.source) ? job.source : 'Unbekannt';
 }
 
 function title(job) {
-  return job.title || job.release || 'Staffelpaket';
+  return job.title || job.release || 'Auftrag';
 }
 
 function season(job) {
-  return /^\d+$/.test(job.season) ? 'Staffel ' + job.season : '';
+  return Number.isInteger(job.season) ? 'Staffel ' + job.season : '';
 }
 
-function videoCount(count) {
-  return Number.isInteger(count) ? count + (count === 1 ? ' Video' : ' Videos') : '';
+function jobRow(job) {
+  const service = services[job.service];
+  const art = span('poster h' + ((parseInt(job.job.slice(0, 4), 16) || 0) % 6), icon(job.service === 'radarr' ? 'movie' : 'tv'));
+  const details = [season(job), job.videos ? count(job.videos, 'Video', 'Videos') : '',
+    Number.isFinite(job.sizeBytes) ? bytes(job.sizeBytes).join(' ') : '', job.recovery ? 'Staffelprüfung' : ''].filter(Boolean);
+  if (!details.length) details.push(job.service === 'radarr' ? 'Film' : 'Serie');
+  const name = span('ap-grow', span('jt', title(job)), span('js', details.join(' · '),
+    span('compact-origin', ' · ' + service + ' · ' + origin(job))));
+  const row = button(span('ap-flex', art, name), () => {
+    selected = {service: job.service, job: job.job};
+    go('detail');
+  }, 'jobline');
+  row.title = job.release || title(job);
+  const updated = span('r-time', timestamp(job.updatedAt, true));
+  updated.title = timestamp(job.updatedAt);
+  row.append(span('oh-label', icon('source' + sources.indexOf(origin(job))), origin(job)),
+    span('ap-flex src', icon(service, true), service), badge(job), updated, span('r-chevron', icon('next')));
+  return row;
+}
+
+function table(items, empty = 'Keine passenden Aufträge gefunden.') {
+  if (!items.length) return node('p', 'surface empty', empty);
+  const header = div('jobline hdr', span('', 'Release'), span('oh-h', 'Quelle'), span('src', 'Dienst'),
+    span('', 'Status'), span('r-time', 'Zeit'), span(''));
+  return div('surface worklist', header, ...items.map(jobRow));
+}
+
+function diagram() {
+  const graph = $('energy').content.firstElementChild.cloneNode(true);
+  graph.querySelector('.to-transit').onclick = () => go('jobs');
+  sources.forEach((source, i) => {
+    const label = i === 3 ? 'Sonstige' : source;
+    const item = button(label, () => {
+      activeSource = activeSource === source ? '' : source;
+      render();
+    }, 'input-node in' + i, 'source' + i);
+    item.setAttribute('aria-pressed', String(activeSource === source));
+    item.title = i === 3 ? 'Aufträge ohne bekannte Quelle' : 'Aufträge nach ' + source + ' filtern';
+    graph.append(item);
+  });
+  for (const [key, label] of Object.entries({...services, uppollo: 'upPollo'})) {
+    const item = button(label, () => go('jobs', key === 'uppollo' ? {status: 'active'} : {service: key}), 'arr to-' + key);
+    item.prepend(icon(label, true));
+    item.title = key === 'uppollo' ? 'Aufträge im Transit' : 'Aufträge von ' + label;
+    graph.append(item);
+  }
+  return div('illustration', graph);
+}
+
+function inTransit(job) {
+  return ['transit', 'queued'].includes(job.status);
+}
+
+function transit() {
+  const active = jobs.filter(inTransit);
+  const available = Object.values(data.activity?.services || {}).some(service => service.available);
+  const sum = key => (!active.length && !available) || active.some(job => !Number.isFinite(job[key]))
+    ? null : active.reduce((total, job) => total + job[key], 0);
+  const [amount, unit] = bytes(sum('sizeBytes'));
+  const files = sum('files');
+  const config = data.settings?.general?.values;
+  const cleanup = !config?.CLEANUP_INTERVAL ? 'Cleanup ansehen'
+    : config.RADARR_AUTO_CLEANUP || config.SONARR_AUTO_CLEANUP
+      ? 'Cleanup alle ' + duration(config.CLEANUP_INTERVAL) : 'Cleanup aus';
+  const volume = div('volume', span('ov ap-flex', icon('box'), 'Im Transit'),
+    node('strong', '', amount, node('small', '', unit)),
+    span('count', [!available && !active.length ? 'Keine Daten' : count(active.length, 'Auftrag', 'Aufträge'),
+      files == null ? '' : count(files, 'Datei', 'Dateien')].filter(Boolean).join(' · ')),
+    button(cleanup, () => go('clean'), '', 'rotate'));
+  return div('banner', diagram(), volume);
+}
+
+function home() {
+  const items = jobs.filter(job => !activeSource || origin(job) === activeSource);
+  const extra = activeSource ? button('Filter lösen', () => go('home'), 'link', 'x') :
+    button('Alle anzeigen', () => go('jobs'), 'link', 'arrow');
+  return div('', transit(), heading('Letzte Aufträge' + (activeSource ? ' · ' + activeSource : ''), extra),
+    table(items.slice(0, 7), activeSource ? 'Keine Aufträge für diese Quelle.' : 'Noch keine Aufträge vorhanden.'));
+}
+
+
+function confirmAction(title, text, label, payload) {
+  const dialog = $('confirm');
+  $('confirm-title').textContent = title;
+  $('confirm-text').textContent = text;
+  $('confirm-action').textContent = label;
+  dialog.returnValue = '';
+  dialog.onclose = () => {
+    if (dialog.returnValue === 'yes') update(payload);
+  };
+  dialog.showModal();
 }
 
 function inactive() {
-  return !data || data.mode === 'off' || data.extrasOnly;
+  return !data || !['manual', 'auto'].includes(data.mode) || data.extrasOnly;
 }
 
-function controls() {
-  document.body.setAttribute('aria-busy', String(busy));
-  el('reload').disabled = busy;
-  el('scan').disabled = busy || inactive();
-  for (const button of el('modes').children) {
-    const active = data?.mode === button.dataset.mode;
-    button.setAttribute('aria-pressed', String(active));
-    button.disabled = busy || !data?.canSetMode || active;
+function recovery() {
+  const explanation = {
+    off: 'Die Wiederherstellung ist ausgeschaltet.',
+    manual: 'Du gibst jedes geprüfte Staffelpaket einzeln für upPollo frei.',
+    auto: 'Neue Liveimporte werden nach erfolgreicher Prüfung automatisch an upPollo übergeben.'
+  };
+  function setMode(mode) {
+    const payload = {action: 'mode', mode};
+    if (mode === 'auto') {
+      confirmAction('Automatische Übergabe aktivieren?', explanation.auto, 'Automatik aktivieren', payload);
+    } else update(payload);
   }
-  for (const button of el('actions').children) {
-    button.disabled = busy || inactive() || (button.id === 'apply' && data.dryRun);
-  }
+  const status = data.extrasOnly ? 'Sonarr übernimmt nur Extras. Die Wiederherstellung ist pausiert.'
+    : data.dryRun && !inactive() ? 'Der Sonarr-Testmodus sperrt die Übergabe an upPollo.'
+      : explanation[data.mode] || 'Die Wiederherstellung ist nicht eingerichtet.';
+  return div('surface recovery',
+    div('ap-grow', node('h3', 'ap-flex', icon('Sonarr', true), 'Staffeln wiederherstellen'),
+      note(status + (data.canSetMode ? '' : ' Der Modus ist schreibgeschützt.'))),
+    choose(modes, data.mode, setMode, 'seg', !data.canSetMode));
 }
 
-function showJobs() {
-  if (!data) return;
-  const filter = el('filter').value;
-  const query = el('query').value.trim().toLowerCase();
-  const matches = data.jobs.filter(job => (!filter || filter === job.status)
-    && [job.title, job.release, season(job), job.job].some(value => value?.toLowerCase().includes(query)));
-  if (!matches.some(job => job.job === selected)) {
-    selected = matches[0]?.job;
-    el('workspace').classList.remove('selected');
+function list() {
+  const results = div('');
+  const query = node('input');
+  query.type = 'search';
+  query.value = tableFilter.query;
+  query.placeholder = 'Titel, Release oder ID suchen';
+  query.setAttribute('aria-label', query.placeholder);
+  const controls = div('job-tools', div('search', icon('test'), query));
+  function refresh(key, value) {
+    tableFilter[key] = value;
+    tableFilter.offset = 0;
+    showResults();
   }
-  el('count').textContent = matches.length === data.jobs.length ? String(matches.length)
-    : matches.length + ' / ' + data.jobs.length;
-  el('no-results').hidden = matches.length > 0;
+  query.oninput = () => refresh('query', query.value);
+  function selector(key, label, options) {
+    const select = node('select');
+    select.setAttribute('aria-label', label);
+    for (const [value, text] of Object.entries({'': label, ...options})) {
+      select.add(new Option(text, value));
+    }
+    select.value = tableFilter[key];
+    select.onchange = () => refresh(key, select.value);
+    controls.append(select);
+  }
+  selector('service', 'Alle Dienste', services);
+  selector('source', 'Alle Quellen', Object.fromEntries(sources.map(v => [v, v])));
+  selector('status', 'Alle Status', {recovery: 'Staffelprüfung', active: 'Im Transit inkl. Übergaben',
+    ...Object.fromEntries(Object.entries(statuses).map(([v, item]) => [v, item[0]]))});
 
-  const items = matches.map(job => {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.dataset.id = job.job;
-    const icon = document.createElement('span');
-    icon.className = 'film';
-    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    svg.setAttribute('aria-hidden', 'true');
-    const use = document.createElementNS(svg.namespaceURI, 'use');
-    use.setAttribute('href', '#layers');
-    svg.append(use);
-    icon.append(svg);
-    const summary = document.createElement('span');
-    summary.className = 'summary';
-    const name = document.createElement('span');
-    name.textContent = title(job);
-    const sub = document.createElement('span');
-    sub.textContent = [season(job), videoCount(job.videos)].filter(Boolean).join(' · ');
-    summary.append(name, sub);
-    const badge = document.createElement('span');
-    badge.className = 'badge';
-    status(badge, job);
-    button.append(icon, summary, badge);
-    button.addEventListener('click', () => {
-      selected = job.job;
-      showDetails();
-      el('workspace').classList.add('selected');
-      if (mobile.matches) {
-        el('selected-title').focus({ preventScroll: true });
-        el('workspace').scrollIntoView();
-      }
-    });
-    return button;
-  });
-  el('jobs').replaceChildren(...items);
-  showDetails();
+  function showResults() {
+    const {source, service, status} = tableFilter;
+    const search = tableFilter.query.trim().toLowerCase();
+    const matches = jobs.filter(job => (!source || origin(job) === source) && (!service || service === job.service)
+      && (!status || status === job.status || (status === 'recovery' && job.recovery) || (status === 'active' && inTransit(job)))
+      && [job.title, job.release, season(job), job.job].some(value => value?.toLowerCase().includes(search)));
+    if (tableFilter.offset >= matches.length) tableFilter.offset = 0;
+    const offset = tableFilter.offset;
+    const clear = matches.length === jobs.length ? null : button('Filter lösen', () => go('jobs'), 'link', 'x');
+    results.replaceChildren(heading(count(matches.length, 'Auftrag', 'Aufträge'), clear),
+      table(matches.slice(offset, offset + pageSize), jobs.length ? undefined :
+        'Noch keine Aufträge vorhanden. „Aufträge suchen“ prüft gespeicherte Sonarr-Importe ohne Upload.'));
+    if (matches.length <= pageSize) return;
+    function turn(by) {
+      tableFilter.offset += by;
+      showResults();
+      controls.scrollIntoView({block: 'start'});
+      results.querySelector('button.jobline')?.focus({preventScroll: true});
+    }
+    const back = iconButton('Vorherige Seite', 'back', () => turn(-pageSize));
+    const forward = iconButton('Nächste Seite', 'arrow', () => turn(pageSize));
+    back.disabled = offset === 0;
+    forward.disabled = offset + pageSize >= matches.length;
+    results.append(div('pagination', back, note('Seite ' + (1 + offset / pageSize) + ' von ' +
+      Math.ceil(matches.length / pageSize)), forward));
+  }
+  showResults();
+  return div('', recovery(), controls, results);
 }
 
-function showDetails() {
-  const job = data.jobs.find(row => row.job === selected);
-  el('details').hidden = !job;
-  for (const button of el('jobs').children) {
-    button.setAttribute('aria-current', String(button.dataset.id === selected));
-  }
-  if (!job) return;
-  el('selected-title').textContent = [title(job), season(job)].filter(Boolean).join(' · ');
-  status(el('status'), job);
-  notice('release', job.title ? job.release : '');
-  notice('message', job.message);
-  el('message').dataset.state = job.status;
-  el('job-id').textContent = job.job;
-  el('job-id').parentElement.open = false;
-
-  const facts = el('facts');
-  facts.replaceChildren();
+function detail() {
+  const job = jobs.find(row => row.service === selected?.service && row.job === selected.job);
+  if (!job) return notice('Dieser Auftrag ist in der aktuellen Ansicht nicht mehr enthalten.', 'info');
+  const facts = node('dl', 'facts');
   function add(label, value) {
-    if (value == null) return;
-    const row = document.createElement('div');
-    row.className = 'fact';
-    const key = document.createElement('dt');
-    key.textContent = label;
-    const field = document.createElement('dd');
-    field.textContent = value;
-    row.append(key, field);
-    facts.append(row);
+    if (value != null) facts.append(div('fact', node('dt', '', label), node('dd', '', value)));
   }
+  add('Dienst', services[job.service]);
+  add('Quelle', origin(job));
+  add('Aktualisiert', timestamp(job.updatedAt));
+  if (job.submittedAt) add('Übergeben', timestamp(job.submittedAt));
   add('Folgen laut Sonarr', job.expected);
   add('Folgen laut Scene-Nummerierung', job.scene);
   add('Videodateien', job.videos);
   add('Mehrfachmeldungen', job.duplicates);
   add('Extras', job.extras);
-  if (data.mode === 'auto' && typeof job.autoEligible === 'boolean' && !job.locked && job.status !== 'queued') {
+  add('Dateien', job.files);
+  if (Number.isFinite(job.sizeBytes)) add('Größe', bytes(job.sizeBytes).join(' '));
+  if (job.recovery && data.mode === 'auto' && typeof job.autoEligible === 'boolean' && !job.locked && job.status !== 'queued') {
     add('Übergabe', job.autoEligible ? 'Automatisch' : 'Manuell');
   }
-  if (Number.isFinite(Date.parse(job.updatedAt))) add('Aktualisiert', dateTime.format(new Date(job.updatedAt)));
+  const actions = div('choice recovery-actions');
+  if (job.recovery) {
+    const ready = ['ready', 'tested'].includes(job.status);
+    function control(action, text, primary = false) {
+      const payload = {action, job: job.job};
+      const item = button(text, () => {
+        if (action !== 'apply') return update(payload);
+        const info = [title(job), season(job), Number.isFinite(job.videos) ? count(job.videos, 'Video', 'Videos') : '']
+          .filter(Boolean).join(' · ');
+        confirmAction('An upPollo übergeben?', info + '\n' + (job.release || '') +
+          '\n\nNach erfolgreicher Prüfung sendet ArrPorter dieses Paket an upPollo.', 'Jetzt übergeben', payload);
+      }, primary ? 'action' : 'action outline');
+      item.disabled = inactive() || (action === 'apply' && data.dryRun);
+      actions.append(item);
+    }
+    if (job.status === 'ignored') control('restore', 'Wieder aufnehmen');
+    if (!job.locked && (ready || ['waiting', 'blocked'].includes(job.status))) {
+      control('ignore', 'Ignorieren');
+      control('dry-run', 'Testlauf');
+      if (ready) control('apply', 'An upPollo übergeben', true);
+    }
+  }
+  return div('', div('surface ap-pad ap-gap',
+    div('spread detail-heading', node('h2', '', [title(job), season(job)].filter(Boolean).join(' · ')), badge(job)),
+    job.release ? node('code', 'release', job.release) : null,
+    job.message ? notice(job.message, ['blocked', 'error'].includes(job.status) ? 'block' : 'info') : null, facts,
+    node('details', '', node('summary', '', 'Auftrags-ID'), node('code', '', job.job)),
+    actions.childElementCount ? actions : null), job.recovery ? div('spaced', recovery()) : null);
+}
 
-  const ready = ['ready', 'tested'].includes(job.status);
-  const review = !job.locked && (ready || ['waiting', 'blocked'].includes(job.status));
-  el('ignore').hidden = !review;
-  el('restore').hidden = job.status !== 'ignored';
-  el('trial').hidden = !review;
-  el('apply').hidden = !ready;
-  controls();
+function origins() {
+  const hints = ['Der Download-Client wurde als Torrent-Client erkannt.',
+    'Der Auftrag stammt von einem Usenet-Client.',
+    'Ein überwachter Ordner hat die Datei geliefert. Die ursprüngliche Downloadseite bleibt unbekannt.',
+    'Der gespeicherte Auftrag enthält keine eindeutige Quellenangabe.'];
+  return div('ap-gap', div('surface', ...sources.map((source, i) => {
+    const total = jobs.filter(job => origin(job) === source).length;
+    return setting(span('ap-flex', icon('source' + i), source), hints[i],
+      button(count(total, 'Auftrag', 'Aufträge'), () => go('jobs', {source}), 'link', 'arrow'));
+  })), note('Die Zuordnung basiert auf den gespeicherten Aufträgen. Im Datenfluss steht „Sonstige“ für unbekannte Quellen.'));
+}
+
+function save(section, key, value, confirmation) {
+  const config = data.settings?.[section];
+  if (!config?.editable) return;
+  const payload = {action: 'settings', section, version: config.version, values: {[key]: value}};
+  if (confirmation) confirmAction(...confirmation, payload);
+  else update(payload);
+}
+
+function toggle(label, checked, onClick, editable, display) {
+  const item = button(span('stext', display || (checked ? 'Ein' : 'Aus')), onClick, 'switch');
+  item.setAttribute('role', 'switch');
+  item.setAttribute('aria-checked', String(checked));
+  item.setAttribute('aria-label', label);
+  item.disabled = !editable;
+  item.append(span('slider'));
+  return item;
+}
+
+function toggleSetting(key, label, info, confirmation) {
+  const config = data.settings.general;
+  const value = config.values[key];
+  if (typeof value !== 'boolean') return null;
+  const prompt = key.endsWith('AUTO_CLEANUP') ? !value : value;
+  return setting(label, info, toggle(label, value,
+    () => save('general', key, !value, prompt ? confirmation : null), config.editable));
+}
+
+function secondsSetting(key, name, info, min) {
+  const config = data.settings.general;
+  if (!Number.isInteger(config.values[key])) return null;
+  const input = node('input');
+  input.type = 'number';
+  input.min = min;
+  input.max = 86400;
+  input.required = true;
+  input.disabled = !config.editable;
+  input.value = config.values[key];
+  input.setAttribute('aria-label', name + ' in Sekunden');
+  const saveButton = iconButton(name + ' speichern', 'save', null);
+  saveButton.type = 'submit';
+  saveButton.disabled = !config.editable;
+  const form = node('form', 'ap-flex', input, span('unit', 'Sek.'), saveButton);
+  form.onsubmit = event => {
+    event.preventDefault();
+    save('general', key, input.valueAsNumber);
+  };
+  return setting(name, info + ' In Sekunden, von ' + min + ' bis 86400.', form);
+}
+
+function configNotice(section) {
+  const config = data.settings?.[section];
+  const msg = config?.message || (!config?.editable ? 'Diese Konfiguration ist schreibgeschützt oder nicht verfügbar.' : '');
+  return msg ? notice(msg, 'info') : null;
+}
+
+function section(name, ...items) {
+  if (!items.some(Boolean)) return null;
+  return div('setting-section', node('h2', '', name), div('surface', ...items));
+}
+
+function cleanup() {
+  const conf = data.settings?.general;
+  const rows = Object.entries(services).map(([id, name]) => {
+    const status = data.activity?.services?.[id];
+    const label = {ok: 'Erfolgreich', error: 'Fehler', unknown: 'Unklar'}[status?.cleanupStatus];
+    const result = status?.cleanupAt ? (label || 'Unklar') + ' · ' + timestamp(status.cleanupAt)
+      : 'Kein Cleanup-Protokoll verfügbar';
+    const key = id.toUpperCase() + '_AUTO_CLEANUP';
+    if (typeof conf?.values?.[key] !== 'boolean') return setting(name, result);
+    return toggleSetting(key, name, result, ['Cleanup für ' + name + ' aktivieren?',
+      'ArrPorter darf geprüfte Transitdateien automatisch entfernen. Die Bibliothek bleibt erhalten.', 'Aktivieren']);
+  });
+  return div('ap-gap', configNotice('general'), section('Automatischer Cleanup', ...rows,
+    conf?.values ? secondsSetting('CLEANUP_INTERVAL', 'Prüfintervall', 'Für beide Dienste.', 10) : null),
+    note('Die Schalter zeigen die Konfiguration. Der letzte protokollierte Lauf gibt Auskunft über das Ergebnis.'),
+    button('Bereinigte Aufträge anzeigen', () => go('jobs', {status: 'cleaned'}), 'link', 'arrow'));
+}
+
+function settings() {
+  const panel = div('ap-gap', configNotice('general'));
+  if (!data.settings?.general?.values) return panel;
+  for (const [id, name] of Object.entries(services)) {
+    const group = section(name, toggleSetting(id.toUpperCase() + '_DRY_RUN', name + ' im Testmodus',
+      'Plant den Import ohne Übergabe an upPollo.', ['Testmodus für ' + name + ' ausschalten?',
+        'Künftige Importe können Dateien verknüpfen und Aufträge an upPollo senden.', 'Testmodus ausschalten']),
+    id === 'sonarr' ? toggleSetting('SONARR_EXTRAS_ONLY', 'Nur Extras',
+      'Verknüpft Extras in der Mediathek und pausiert die Übergabe an upPollo.',
+      ['Normale Importe aktivieren?', 'Sonarr darf außerhalb des Testmodus wieder Aufträge an upPollo senden.', 'Aktivieren']) : null);
+    if (group) panel.append(group);
+  }
+  return div('ap-gap', panel,
+    section('Release-Prüfung', toggleSetting('XREL_CHECK', 'xREL abfragen',
+      'Prüft die Schreibweise von MKV-Namen für Radarr und Sonarr.')),
+    section('Wiederherstellung', secondsSetting('SONARR_PACK_RECOVERY_DELAY', 'Wartezeit',
+      'Zeit vor der Prüfung eines Sonarr-Staffelpakets.', 60)),
+    recovery(), note('Änderungen an Schaltern werden direkt gespeichert. Speichere Zeitangaben mit dem Symbol daneben.'));
+}
+
+// Lists and maps are submitted as a whole with the version read from disk.
+function filterList(key, label, info, placeholder) {
+  const config = data.settings?.[app];
+  const values = config?.values?.[key];
+  if (!values) return null;
+  const array = Array.isArray(values);
+  const names = array ? values : Object.keys(values);
+  const input = node('input');
+  input.required = true;
+  input.placeholder = placeholder;
+  input.autocomplete = 'off';
+  input.setAttribute('aria-label', label + ' ergänzen');
+  const add = button('Hinzufügen', null, 'action', 'plus');
+  add.type = 'submit';
+  const form = node('form', 'add-entry', input, add);
+  if (!array) {
+    const allow = node('select', '', new Option('Erlauben', 'yes'), new Option('Sperren', 'no'));
+    allow.setAttribute('aria-label', 'Neue Regel');
+    form.insertBefore(allow, add);
+  }
+  input.oninput = () => input.setCustomValidity('');
+  form.onsubmit = event => {
+    event.preventDefault();
+    const text = input.value.trim();
+    if (!text || names.some(name => name.toLowerCase() === text.toLowerCase())) {
+      input.setCustomValidity(!text ? 'Bitte gib einen Eintrag ein.' : 'Dieser Eintrag ist bereits vorhanden.');
+      return input.reportValidity();
+    }
+    const result = array ? [...names, text] : {...values, [text]: form.querySelector('select').value === 'yes'};
+    save(app, key, result);
+  };
+
+  function remove(name) {
+    const result = array ? values.filter(v => v !== name) : {...values};
+    if (!array) delete result[name];
+    save(app, key, result, ['Filtereintrag entfernen?', services[app] + ' · ' + label + ' · ' + name, 'Entfernen']);
+  }
+  const entries = div(array ? 'ap-flex' : 'rule-grid');
+  for (const name of names) {
+    const del = config.editable ? iconButton(name + ' entfernen', 'x', () => remove(name)) : null;
+    if (array) entries.append(span('capsule', span('ellipsis', name), del));
+    else {
+      const control = toggle(name, values[name], () => save(app, key, {...values, [name]: !values[name]}),
+        config.editable, name);
+      control.title = values[name] ? 'Erlaubt' : 'Gesperrt';
+      entries.append(div('rule', control, del));
+    }
+  }
+  return div('filter-body ap-pad', node('h3', '', label + ' · ' + names.length), note(info),
+    config.editable ? form : null, names.length ? entries : note('Keine Einträge.'));
+}
+
+function appPicker() {
+  return choose(services, app, next => {
+    app = next;
+    render();
+  });
+}
+
+function filters() {
+  const tabs = {tags: 'Tags', res: 'Auflösungen', groups: 'Gruppen', indexers: 'Quellen'};
+  const views = {
+    tags: () => div('surface', filterList('ALLOWED_TAGS', 'Release-Tags',
+      'Aktive Tags sind erlaubt. Ausgeschaltete Tags sperren ein Release. Änderungen werden sofort gespeichert.', 'z. B. HDR10+')),
+    res: () => div('surface', filterList('ALLOWED_RESOLUTIONS', 'Auflösungen',
+      'Aktiviere alle erlaubten Auflösungen. Mindestens eine muss aktiv bleiben.', 'z. B. 1080p')),
+    groups: () => div('surface',
+      filterList('EXCLUDED_GROUPS', 'Gesperrte Gruppen', 'Gruppennamen ohne führenden Bindestrich eingeben.', 'Gruppenname'),
+      filterList('NFO_REQUIRED_GROUPS', 'Gruppen mit NFO-Pflicht',
+        'Releases dieser Gruppen benötigen eine NFO-Datei.', 'Gruppenname')),
+    indexers: () => div('surface', filterList('EXCLUDED_INDEXERS', 'Gesperrte Indexer und Tracker',
+      'Ein Teil des Namens oder Hostnamens genügt. Keinen kompletten Link oder Zugangsdaten eintragen.',
+      'z. B. tracker.example'))
+  };
+  return div('', appPicker(), choose(tabs, filterTab, next => {
+    filterTab = next;
+    render();
+  }, 'tabs'), configNotice(app), views[filterTab]());
+}
+
+// This is intentionally a local preview. The full import also checks metadata, paths and files.
+function preview(value) {
+  const config = data.settings?.[app]?.values;
+  if (!config?.ALLOWED_RESOLUTIONS || !config?.ALLOWED_TAGS) {
+    return notice('Für ' + services[app] + ' sind keine Filter verfügbar.', 'block');
+  }
+  const text = value.toLowerCase().replace(/\.mkv$/, '');
+  const separators = app === 'sonarr' ? '-. _/' : '-. _';
+  function matches(name) {
+    const token = name.toLowerCase();
+    if (!token) return false;
+    for (let i = text.indexOf(token); i !== -1; i = text.indexOf(token, i + 1)) {
+      if ((i === 0 || separators.includes(text[i - 1])) &&
+          (i + token.length === text.length || separators.includes(text[i + token.length]))) return true;
+    }
+    return false;
+  }
+  const group = name => text.endsWith('-' + name.toLowerCase());
+  const issues = [];
+  if (app === 'radarr') {
+    for (const name of config.EXCLUDED_INDEXERS || []) {
+      if (text.includes(name.toLowerCase())) issues.push('Gesperrter Name „' + name + '“');
+    }
+  }
+  for (const name of (config.EXCLUDED_GROUPS || []).filter(group)) issues.push('Gesperrte Gruppe „' + name + '“');
+  for (const [name, allowed] of Object.entries(config.ALLOWED_TAGS)) {
+    if (!allowed && matches(name)) issues.push('Gesperrter Tag „' + name + '“');
+  }
+  let resolution;
+  for (const [name, allowed] of Object.entries(config.ALLOWED_RESOLUTIONS)) {
+    if (!matches(name)) continue;
+    if (allowed) resolution = name;
+    else issues.push('Gesperrte Auflösung „' + name + '“');
+  }
+  if (!resolution && !issues.length) issues.push('Keine erlaubte Auflösung im Namen gefunden.');
+  const result = div('');
+  if (issues.length) result.append(...issues.map(issue => notice(issue, 'block')));
+  else result.append(notice('Keine Sperre im Namen erkannt. „' + resolution + '“ ist erlaubt.'));
+  if ((config.NFO_REQUIRED_GROUPS || []).some(group)) result.append(notice('Diese Gruppe benötigt eine NFO-Datei.', 'info'));
+  return result;
+}
+
+function test() {
+  const input = node('input');
+  input.id = 'release-name';
+  input.required = true;
+  input.placeholder = 'Titel.Jahr.1080p.BluRay-Gruppe';
+  input.value = testName;
+  input.autocomplete = 'off';
+  const label = node('label', '', 'Release-Name');
+  label.htmlFor = input.id;
+  const output = div('');
+  output.id = 'test-result';
+  output.setAttribute('aria-live', 'polite');
+  input.oninput = () => {
+    testName = input.value;
+    output.replaceChildren();
+  };
+  const submit = button('Namen prüfen', null, 'action', 'test');
+  submit.type = 'submit';
+  const form = node('form', 'ap-gap surface ap-pad', div('spread', label, appPicker()), input,
+    note('Lokale Vorschau der Namensfilter. Dateien, Quellen und Metadaten werden erst beim Import geprüft. Es erfolgt kein Upload.'),
+    div('choice', submit), output);
+  form.onsubmit = event => {
+    event.preventDefault();
+    if (input.value.trim()) output.replaceChildren(preview(input.value.trim()));
+  };
+  return form;
 }
 
 function render() {
-  const stamp = shortTime.format(new Date());
-  el('last-read').textContent = 'Abgerufen um ' + stamp;
-  el('mode-info').textContent = modes[data.mode];
-  el('config-only').hidden = data.canSetMode;
-  notice('restriction', data.extrasOnly
-    ? 'Sonarr übernimmt nur Extras. Die Wiederherstellung ist pausiert.'
-    : data.dryRun ? 'Der Testmodus ist aktiv. Die Übergabe an upPollo ist gesperrt.' : '');
-  el('workspace').hidden = !data.jobs.length;
-  el('empty').hidden = data.jobs.length > 0;
-  el('empty-title').textContent = 'Keine Aufträge vorhanden';
-  el('empty-message').textContent = inactive()
-    ? 'Die Wiederherstellung ist derzeit inaktiv.'
-    : '„Aufträge suchen“ prüft gespeicherte Importe, ohne einen Upload zu starten.';
-  showJobs();
+  navigation();
+  const views = {home, jobs: list, detail, settings, clean: cleanup, filters, origins, test};
+  const warnings = (data?.warnings || []).map(text => notice(text, 'block'));
+  if (data?.activity?.truncated && ['home', 'jobs', 'origins'].includes(page)) {
+    warnings.push(note('Aufträge und Summen beziehen sich auf die zuletzt geladenen Einträge.'));
+  }
+  $('warnings').replaceChildren(...warnings);
+  $('content').replaceChildren(data ? views[page]() :
+    div('empty surface', node('h2', '', 'Daten nicht verfügbar'), button('Erneut versuchen', () => update(), 'link', 'rotate')));
 }
 
 async function request(path, options) {
-  const response = await fetch(path, { cache: 'no-store', credentials: 'same-origin', ...options });
-  if (response.status === 401) throw new Error('Bitte lade die Seite neu und melde dich erneut an.');
+  const response = await fetch(path, {cache: 'no-store', credentials: 'same-origin', ...options});
   const result = await response.json().catch(() => null);
-  if (!response.ok || !result) {
+  if (!response.ok || !result || result.error) {
     throw new Error(result?.error || 'ArrPorter konnte die Anfrage nicht bearbeiten (HTTP ' + response.status + ').');
   }
   return result;
@@ -186,87 +753,43 @@ async function request(path, options) {
 async function update(payload) {
   if (busy) return;
   busy = true;
-  controls();
-  notice('problem', '');
-  notice('feedback', payload ? 'Auftrag wird verarbeitet …' : '');
+  document.body.setAttribute('aria-busy', 'true');
+  $('content').inert = true;
+  feedback(payload ? 'Änderung wird verarbeitet …' : '');
+  let success;
   let error;
   if (payload) {
     try {
       const result = await request('/api/action', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': data.csrf },
+        headers: {'Content-Type': 'application/json', 'X-CSRF-Token': data.csrf},
         body: JSON.stringify(payload)
       });
-      notice('feedback', result.message || 'Aktion abgeschlossen.');
+      success = result.message || 'Aktion abgeschlossen.';
     } catch (reason) {
-      notice('feedback', '');
       error = reason;
     }
   }
   try {
     const snapshot = await request('/api/jobs');
-    if (!Array.isArray(snapshot.jobs) || !snapshot.csrf || !Object.hasOwn(modes, snapshot.mode)) {
-      throw new Error('Auftragsdaten sind unvollständig.');
-    }
+    if (!Array.isArray(snapshot.jobs) || !snapshot.csrf) throw new Error('Auftragsdaten sind unvollständig.');
     data = snapshot;
-    render();
+    jobs = mergedJobs();
+    lastRead = new Date();
   } catch (reason) {
     data = null;
-    el('workspace').hidden = true;
-    el('empty').hidden = false;
-    el('empty-title').textContent = 'Aufträge nicht verfügbar';
-    el('empty-message').textContent = 'Bitte aktualisiere die Anzeige.';
-    el('last-read').textContent = '';
-    el('mode-info').textContent = '';
-    notice('restriction', '');
+    lastRead = null;
     error ||= reason;
   } finally {
     busy = false;
-    controls();
+    document.body.setAttribute('aria-busy', 'false');
+    $('content').inert = false;
   }
+  render();
   if (error) {
-    notice('problem', error instanceof TypeError ? 'Verbindung zu ArrPorter unterbrochen. Bitte aktualisiere die Anzeige.' : error.message);
-  }
+    feedback(error instanceof TypeError ? 'Verbindung zu ArrPorter unterbrochen. Bitte aktualisiere die Anzeige.' : error.message, true);
+  } else feedback(success);
 }
 
-function confirmAction(heading, text, label, payload) {
-  const dialog = el('confirm');
-  el('confirm-title').textContent = heading;
-  el('confirm-text').textContent = text;
-  el('confirm-action').textContent = label;
-  dialog.returnValue = '';
-  dialog.onclose = () => {
-    if (dialog.returnValue === 'yes') update(payload);
-  };
-  dialog.showModal();
-}
-
-el('reload').onclick = () => update();
-el('scan').onclick = () => update({ action: 'refresh' });
-el('filter').onchange = showJobs;
-el('query').oninput = showJobs;
-el('return').onclick = () => {
-  el('workspace').classList.remove('selected');
-  el('jobs').querySelector('[aria-current=true]')?.focus();
-};
-for (const button of el('modes').children) {
-  button.onclick = () => {
-    const payload = { action: 'mode', mode: button.dataset.mode };
-    if (payload.mode === 'auto') {
-      confirmAction('Automatische Übergabe aktivieren?',
-        'ArrPorter darf neue Liveimporte nach erfolgreicher Prüfung ohne weitere Freigabe an upPollo übergeben.',
-        'Automatik aktivieren', payload);
-    } else update(payload);
-  };
-}
-el('trial').onclick = () => update({ action: 'dry-run', job: selected });
-el('ignore').onclick = () => update({ action: 'ignore', job: selected });
-el('restore').onclick = () => update({ action: 'restore', job: selected });
-el('apply').onclick = () => {
-  const job = data.jobs.find(row => row.job === selected);
-  let description = [title(job), season(job), videoCount(job.videos)].filter(Boolean).join(' · ');
-  if (job.title && job.release) description += '\n' + job.release;
-  confirmAction('An upPollo übergeben?', description + '\n\nNach erfolgreicher Prüfung sendet ArrPorter dieses Paket an upPollo.',
-    'Jetzt übergeben', { action: 'apply', job: selected });
-};
+systemDark.addEventListener('change', navigation);
 update();

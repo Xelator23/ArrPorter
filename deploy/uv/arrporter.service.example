@@ -1,0 +1,18 @@
+[Unit]
+Description=ArrPorter HTTP Dashboard
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=arrporter
+Group=arrporter
+WorkingDirectory=/opt/arrporter
+ExecStart=/usr/local/bin/uv run --no-project --python 3.12 sonarr/recovery_ui.py --bind 127.0.0.1 --port 8781
+Restart=on-failure
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

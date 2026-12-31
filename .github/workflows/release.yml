@@ -1,0 +1,33 @@
+name: Linux packages
+on:
+  push:
+    tags: ["v*.*.*"]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: test "$GITHUB_REF_NAME" = "v$(cat VERSION)"
+      - run: bash scripts/test.sh
+      - run: bash scripts/test-deployment.sh
+  publish:
+    needs: verify
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: python3 -B scripts/package.py
+      - name: Publish versioned Linux packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "ArrPorter $GITHUB_REF_NAME" \
+            --notes-file docs/RELEASE.md dist/*.tar.gz dist/SHA256SUMS

@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Container version="2">
+  <Name>ArrPorter</Name>
+  <Repository>arrporter-ui:1.0.0</Repository>
+  <Registry/>
+  <Network>bridge</Network>
+  <MyIP/>
+  <Shell>bash</Shell>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/Xelator23/ArrPorter/issues</Support>
+  <Project>https://github.com/Xelator23/ArrPorter</Project>
+  <Overview>ArrPorter v1.0.0 · Echte Radarr- und Sonarr-Aufträge, Filter und Staffelwiederherstellung. HTTP ohne Anmeldung. Alle Geräte mit Zugriff können Einstellungen ändern und Übergaben auslösen. Ausschließlich in einem vertrauenswürdigen Netz betreiben. Lokales Image mit deploy/unraid/install.sh aktualisieren.</Overview>
+  <Category>Tools: MediaApp:Video</Category>
+  <WebUI>http://127.0.0.1:8781/</WebUI>
+  <TemplateURL/>
+  <Icon>https://raw.githubusercontent.com/Xelator23/ArrPorter/2eb592d1710dddd65f58490fb7998065eb8863b9/assets/arrporter-icon.png</Icon>
+  <ExtraParams>--publish=127.0.0.1:8781:8781/tcp --read-only --tmpfs /tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777 --user=99:100 --cap-drop=ALL --security-opt=no-new-privileges --pids-limit 96 --pull=never</ExtraParams>
+  <PostArgs/>
+  <CPUset/>
+  <ReadMe>https://github.com/Xelator23/ArrPorter/blob/main/docs/WEBUI.md</ReadMe>
+  <Config Name="WebUI-IP" Target="ARRPORTER_HOST" Default="127.0.0.1" Description="Muss mit der Bindung unter Extra Parameters und der WebUI-Adresse übereinstimmen." Type="Variable" Display="always" Required="true" Mask="false">127.0.0.1</Config>
+  <Config Name="ArrPorter-Konfiguration" Target="/app/config" Default="/mnt/user/appdata/scripts/arrporter/config" Mode="rw" Description="Von scripts/prepare-ui.sh vorbereitet." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/scripts/arrporter/config</Config>
+  <Config Name="Gemeinsame Daten" Target="/data" Default="/mnt/user/data" Mode="rw" Description="Derselbe Datenpfad wie bei Sonarr und Radarr für Hardlinks." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/data</Config>
+</Container>

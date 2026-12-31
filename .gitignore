@@ -1,4 +1,8 @@
 *.conf
+/config/
+/dist/
+/deploy/unraid/my-*.xml
+/.venv/
 *.env
 .env*
 *.bak

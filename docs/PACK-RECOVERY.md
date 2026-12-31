@@ -4,19 +4,6 @@ Alle Folgen liegen im Serienordner, aber das Auftragslog endet bei `Warte auf On
 
 **Starte mit `manual`.** Damit entscheidest du bei jedem wiederhergestellten Paket selbst über die Übergabe. Reguläre Sonarr-Importe mit vollständiger Abschlussmeldung laufen wie bisher. Radarr bleibt unverändert.
 
-## Testbranch parallel ausprobieren
-
-Wenn dein Git-Checkout auf Unraid unter `/mnt/user/appdata/scripts/arrporter` liegt und der Sonarr-Container den übergeordneten Ordner als `/scripts` einbindet, kannst du die Offline-Tests separat ausführen. Ersetze `UID:GID` durch den Sonarr-Dienstbenutzer. Der neue Ordner `arrporter-test` muss frei sein.
-
-```bash
-cd /mnt/user/appdata/scripts/arrporter &&
-git fetch origin feature/sonarr-pack-recovery &&
-git worktree add --detach ../arrporter-test FETCH_HEAD &&
-docker exec --user UID:GID -w /scripts/arrporter-test Sonarr bash scripts/test.sh
-```
-
-Diese Tests verwenden Beispieldaten. Die laufende Installation und ihre Konfiguration bleiben unverändert. Die folgenden Abschnitte beziehen sich auf die eingerichtete Installation, in der du die neue Version einsetzen möchtest.
-
 ## Einrichten und aktualisieren
 
 Verwende den [Sonarr-Hook](SONARR.md) mit **On Grab**, **On File Import**, **On File Upgrade** und **On Import Complete**. Der Hintergrundprozess nutzt die gemeinsame `arrporter.conf`. Du kannst die folgenden beiden Zeilen ergänzen oder die Standardwerte beibehalten.
@@ -37,7 +24,7 @@ Die Automatik gilt nur für Aufträge, deren erste Einzelmeldung bereits im akti
 - `SONARR_PACK_RECOVERY_DELAY` ist die Mindestwartezeit seit der letzten Einzelmeldung in Sekunden, zulässig sind 60 bis 86400. Sie gibt Sonarr Zeit für den regulären Abschluss. Erst die Datenprüfung bestätigt die Vollständigkeit.
 - `CLEANUP_INTERVAL` bestimmt den Abstand zwischen den Durchläufen des gemeinsamen Hintergrundprozesses. Stehen beide Werte auf 600, ist die Staffel nach zehn Minuten prüfbar. Der Hintergrundprozess berücksichtigt sie beim nächsten Durchlauf.
 - `SONARR_EXTRAS_ONLY=true` pausiert die Wiederherstellung. Aufträge aus dem reinen Extras-Modus sind ausgeschlossen.
-- `SONARR_DRY_RUN=true` sperrt echte Übergaben und pausiert den Sonarr-Hintergrundprozess einschließlich Cleanup. Die manuelle Suche und der Probelauf für einen Auftrag bleiben im Upload-Modus möglich. Für den Test eines einzelnen Pakets genügt **Probelauf** ohne Änderung der globalen Einstellung.
+- `SONARR_DRY_RUN=true` sperrt echte Übergaben und pausiert den Sonarr-Hintergrundprozess einschließlich Cleanup. Die manuelle Suche und der Probelauf für einen Auftrag bleiben im Upload-Modus möglich. Für den Test eines einzelnen Pakets genügt **Testlauf** ohne Änderung der globalen Einstellung.
 
 **Nach einem Update** warte laufende Importe ab und starte den Sonarr-Container neu, damit ein bereits laufender Hintergrundprozess die neue Programmversion verwendet. Bei nativer Installation starte den von dir verwendeten Dienst für den ArrPorter-Hintergrundprozess neu. Ein separat gestarteter Webserver benötigt ebenfalls einen Neustart.
 
@@ -96,47 +83,14 @@ Die Wiederherstellung verwendet eigene Befehle. Kombiniere sie nicht mit `--repl
 
 ## Optionale Weboberfläche
 
-Die Seite **Aufträge** verwendet dieselben Prüfungen wie die Kommandozeile. Der Hintergrundprozess funktioniert auch bei geschlossenem Browser. Die Weboberfläche startet separat.
+Mit der [Weboberfläche für Unraid, Docker Compose oder uv](WEBUI.md) kannst du dieselben Prüfungen und Freigaben im Browser ausführen. Die Oberfläche verwendet HTTP ohne Anmeldung. Beschränke den Zugriff auf vertrauenswürdige Geräte. Die Skripte und der Hintergrundprozess laufen auch bei geschlossener Oberfläche.
 
-### Anmeldung einrichten
+1. Wähle bei **Staffeln wiederherstellen** zunächst **Manuell**. Öffne **Aufträge** und klicke **Aufträge suchen**. Die Suche aktualisiert die Prüfberichte.
+2. Vergleiche bei der gewünschten Staffel die regulären Folgen, die Scene-Nummerierung, die Videodateien, Mehrfachmeldungen und Extras.
+3. Klicke **Testlauf**. Erst wenn die Prüfung erfolgreich war und die Staffel wirklich hochgeladen werden soll, wähle **An upPollo übergeben** und bestätige mit **Jetzt übergeben**.
+4. Mit **Ignorieren** und **Wieder aufnehmen** steuerst du einzelne Aufträge. Vorhandene Dateien bleiben dabei erhalten.
 
-Lege einmalig ein Passwort mit mindestens zwölf Zeichen fest. Verwende ein interaktives Terminal. Der Benutzername lautet `arrporter`. Der Passwortprüfwert liegt unter `SONARR_TRANSIT_BASE/_state/.recovery-ui.auth` mit Dateimodus `0600`. Starte die Oberfläche mit demselben Dienstbenutzer.
-
-```bash
-# Im Unraid-Terminal
-docker exec -it --user UID:GID -w /scripts/arrporter Sonarr python3 -B sonarr/recovery_ui.py --init
-```
-
-```bash
-# Alternativ nativ im Projektordner
-python3 -B sonarr/recovery_ui.py --init
-python3 -B sonarr/recovery_ui.py
-```
-
-Der native Start ohne weitere Optionen bindet den Webserver an [http://127.0.0.1:8780](http://127.0.0.1:8780). Im Container ist diese Adresse nur innerhalb des Containers erreichbar.
-
-### Zugriff im Heimnetz über HTTPS
-
-Für eine IPv4-Adresse außerhalb der lokalen Loopback-Schnittstelle verlangt ArrPorter `--cert` und `--key`. Verwende ein Zertifikat für den Namen, über den du die Seite aufrufst, und eine Zertifikatskette, der deine Geräte vertrauen. Halte den privaten Schlüssel außerhalb des Projektordners. Binde den Zertifikatsordner im Sonarr-Container nur lesbar ein, etwa unter `/certs`. Der Dienstbenutzer benötigt Leserechte auf beide Dateien.
-
-Im Bridge-Modus veröffentlichst du in der Unraid-Containerkonfiguration TCP-Port `8780` des Containers auf dem gewünschten Heimnetz-Port des Hosts. Beschränke den Zugriff auf dein Heimnetz. Im Beispiel lauscht die Oberfläche auf allen IPv4-Schnittstellen im Container.
-
-```bash
-docker exec -d --user UID:GID -w /scripts/arrporter Sonarr \
-  python3 -B sonarr/recovery_ui.py --bind 0.0.0.0 --port 8780 \
-  --cert /certs/fullchain.pem --key /certs/privkey.pem
-```
-
-Öffne im Browser beispielsweise `https://arrporter.home.arpa:8780` mit deinem eigenen Hostnamen und Host-Port. Nach einem Containerneustart musst du den über `docker exec -d` gestarteten Webserver erneut starten. Für den Dauerbetrieb kannst du denselben Python-Aufruf im Vordergrund über deine Prozessverwaltung starten. Bei Startproblemen lasse zum Testen `-d` weg, damit die Fehlermeldung im Terminal erscheint.
-
-### Bedienung
-
-1. **Aufträge suchen** prüft gespeicherte Importe wie `refresh`. **Anzeige aktualisieren** liest nur die vorhandene Liste neu ein.
-2. Wähle eine Staffel und vergleiche die regulären Folgen, die Scene-Nummerierung, die Videodateien, Mehrfachmeldungen und Extras.
-3. Wähle **Probelauf**. Soll die geprüfte Staffel an upPollo gehen, klicke auf **Wiederherstellen & übergeben** und bestätige den Auftrag.
-4. Mit **Ignorieren** und **Wieder aktivieren** steuerst du einzelne Aufträge.
-
-Die Schalter **Aus**, **Manuell** und **Automatisch** ändern nur `SONARR_PACK_RECOVERY`. Dafür muss die reguläre, einfach verlinkte `arrporter.conf` dem Dienstbenutzer gehören. Datei und Projektordner müssen für ihn beschreibbar sein. Bei schreibgeschützter Installation, alternativer Konfiguration oder dynamischer bzw. mehrfacher Zuweisung änderst du den Wert direkt in der Konfiguration.
+Der Wiederherstellungsmodus ändert nur `SONARR_PACK_RECOVERY`. Falls die Konfiguration in der Oberfläche schreibgeschützt ist, prüfe die [Dateirechte](WEBUI.md#bedienung-und-erster-test).
 
 ## Welche Pakete lassen sich wiederherstellen?
 
