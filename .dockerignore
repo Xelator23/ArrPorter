@@ -56,6 +56,7 @@ sonarr/*
 !sonarr/ui_settings.py
 !sonarr/ui_sources.py
 !sonarr/ui_activity.py
+!sonarr/ui_radarr.py
 !sonarr/ui_logs.py
 !sonarr/web/
 sonarr/web/*

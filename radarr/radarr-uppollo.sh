@@ -79,10 +79,10 @@ trap 'log "ERROR: Abbruch in Zeile $LINENO."; if [[ -f "$STATE" ]]; then log "St
 log "START: Modus=$DRY_RUN (true=Test), Job=$JOB"
 log "Quelle: $SOURCE_KIND; Client-Typ: $CLIENT_TYPE"
 # Display metadata is optional and never controls the import.
-if [[ -n ${radarr_download_client:-} ]] &&
-   client_name=$(python3 -IB -X utf8 "$SCRIPT_DIR/../scripts/client_label.py" 2>/dev/null) &&
-   [[ -n "$client_name" ]]; then
-    log "Client-Name: $client_name"
+if labels=$(python3 -IB -X utf8 "$SCRIPT_DIR/../scripts/client_label.py" --radarr 2>/dev/null); then
+    while IFS= read -r label; do
+        if [[ -n "$label" ]]; then log "$label"; fi
+    done <<< "$labels"
 fi
 if [[ "$DRY_RUN" == false && ${RADARR_AUTO_CLEANUP:-false} == true ]]; then
     python3 -B "$SCRIPT_DIR/../scripts/auto_cleanup.py" radarr start --expected-transit "$TRANSIT_BASE" ||
@@ -134,6 +134,7 @@ else
     log "Usenet-Indexer geprüft: $INDEXER. Keine qBittorrent-Quellabfrage erforderlich."
 fi
 RELEASE=${radarr_moviefile_scenename:-${radarr_release_title:-${radarr_download_client_release_title:-}}}
+INITIAL_RELEASE="$RELEASE"
 SOURCE_FOLDER=${radarr_moviefile_sourcefolder:-}
 [[ "$SOURCE_FOLDER" == /* ]] || die 'Originaler Downloadordner fehlt oder ist nicht absolut.'
 while [[ "$SOURCE_FOLDER" == */ && "$SOURCE_FOLDER" != / ]]; do SOURCE_FOLDER=${SOURCE_FOLDER%/}; done
@@ -158,6 +159,11 @@ if [[ -z "$RELEASE" ]]; then
       | if length == 1 then .[0] else error("Kein eindeutiger Release-Name") end' <<<"$HISTORY")
 fi
 [[ -n "$RELEASE" && "$RELEASE" != .* && "$RELEASE" != */* && "$RELEASE" != *\\* && ${#RELEASE} -le 200 && ! "$RELEASE" =~ [[:cntrl:]] ]] || die 'Unsicherer oder zu langer Release-Name.'
+if [[ "$RELEASE" != "$INITIAL_RELEASE" ]] &&
+   release_label=$(ARRPORTER_RELEASE="$RELEASE" python3 -IB -X utf8 "$SCRIPT_DIR/../scripts/client_label.py" --release 2>/dev/null) &&
+   [[ -n "$release_label" ]]; then
+    log "Release-Name: $release_label"
+fi
 UPPER=${RELEASE^^}
 for blocked in "${EXCLUDED_INDEXERS[@]}"; do
     [[ ${RELEASE,,} != *"${blocked,,}"* ]] || filter_skip "Gesperrter Name: $blocked (kein Tracker-Nachweis)."

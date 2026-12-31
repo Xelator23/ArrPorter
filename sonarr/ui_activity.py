@@ -8,7 +8,7 @@ import stat
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
-from client_label import client_text
+from client_label import client_text, movie_metadata
 
 
 MAX_JOBS = 64  # Per service. Keep old jobs from turning a refresh into a full archive scan.
@@ -100,7 +100,7 @@ class _Reader:
         self.truncated = False
         self.active = {}
 
-    def read(self, path, tail=0):
+    def read(self, path, tail=0, head=0):
         """Read only regular files in place. Never parse truncated JSON or a partial first log line."""
         try:
             if self.budget <= 0:
@@ -117,16 +117,21 @@ class _Reader:
                 if self.watch and (tail or path.parent.name == '_state'):
                     self.watch(path, meta)
                 limit = min(tail or MAX_RECORD, self.budget)
+                initial = b''
                 if meta.st_size > limit:
                     if not tail:
                         self.truncated = True
                         return ''
+                    if head and self.budget > limit:
+                        # The Radarr hook emits its identity in the first four lines.
+                        lines = stream.read(min(head, self.budget - limit)).split(b'\n', 4)
+                        initial = b''.join(line + b'\n' for line in lines[:-1])
                     stream.seek(-limit, os.SEEK_END)
                 raw = stream.read(limit)
-                self.budget -= len(raw)
+                self.budget -= len(raw) + len(initial)
                 if meta.st_size > limit:
                     raw = raw.partition(b'\n')[2]
-                return raw.decode('utf-8', errors='replace')
+                return (initial + raw).decode('utf-8', errors='replace')
         except PermissionError:
             self.truncated = True
             return ''
@@ -271,8 +276,30 @@ def _cleanup(reader, path):
     return None, 'unknown'
 
 
-def _log_fields(log, job):
+def _movie_label(line):
+    try:
+        fields = json.loads(line.removeprefix('Film-Metadaten: '))
+    except (ValueError, RecursionError):
+        return {}
+    if not isinstance(fields, dict):
+        return {}
+    return movie_metadata(fields.get('title'), fields.get('year'), fields.get('release'))
+
+
+def _legacy_release(line):
+    """Only take the release field from a known log message, never its free-text suffix."""
+    for pattern in (r'xREL: Release-Eintrag "([^"]+)" gefunden;',
+                    r'xREL: Kein Eintrag für (.+)\. Weiter mit lokalen Prüfungen\.$',
+                    r'srrDB: Kein Eintrag für (.+)\. Übergabe mit lokalen Prüfungen\.$'):
+        match = re.match(pattern, line)
+        if match and re.search(r'\b(?:\d{3,4}p|german|bluray|web[-.]?dl)\b', match[1], re.I):
+            return movie_metadata(release=match[1]).get('release', '')
+    return ''
+
+
+def _log_fields(log, job, service):
     source, release, status = 'Unbekannt', '', 'pending'
+    movie, cause = {}, ''
     client = client_type = ''
     previous_source = None
     same_job = False
@@ -287,31 +314,84 @@ def _log_fields(log, job):
             previous_source = (source, client, client_type) if same_job and client_type else None
             same_job = line.endswith(', Job=' + job)
             source, release, status = 'Unbekannt', '', 'pending'
+            movie, cause = {}, ''
             client = client_type = ''
         elif line.startswith('Quelle: '):
             kind, _, raw_type = line[8:].partition('; Client-Typ: ')
             source = SOURCES.get(kind.split(';', 1)[0], 'Unbekannt')
             client, client_type = '', client_text(raw_type)
             expect_name = bool(client_type)
+        elif service == 'radarr' and same_job and line.startswith('Film-Metadaten: '):
+            movie = _movie_label(line)
+            release = movie.pop('release', '')
+        elif service == 'radarr' and same_job and line.startswith('Release-Name: '):
+            release = movie_metadata(release=line[len('Release-Name: '):]).get('release', release)
+        elif service == 'radarr' and same_job and not release and line.startswith(('xREL: ', 'srrDB: ')):
+            release = _legacy_release(line)
         elif line.startswith('Prüfung OK: Release='):
-            release = _text(line.partition('Release=')[2].partition('; Video=')[0])
+            release = _text(line.partition('Release=')[2].partition('; Video=')[0]) or release
+        elif service == 'radarr' and line.startswith('SKIP: Gesperrter Tracker:'):
+            status, cause = 'skipped', line
         elif line.startswith(('SKIP: Gesperrt', 'ERROR: FILTER:', 'Wiederherstellung angehalten:')):
-            status = 'blocked'
+            status, cause = 'blocked', line
         elif line.startswith('ERROR:'):
+            # Bash's ERR trap prints the line number after the actual diagnostic.
+            if status != 'error' or not line.startswith('ERROR: Abbruch in Zeile '):
+                cause = line
             status = 'error'
         elif line.startswith('DRY RUN OK:'):
-            status = 'tested'
+            status, cause = 'tested', ''
         elif line.startswith(('SKIP:', 'EXTRAS OK:')):
             if same_job and previous_source and not client_type and line.startswith('SKIP: Vorgang bereits angelegt.'):
                 source, client, client_type = previous_source
-            status = 'skipped'
-    return source, release, status, client, client_type
+            status, cause = 'skipped', line
+    return source, release, status, client, client_type, movie, cause
+
+
+def _radarr_reason(status, cause, state):
+    """Only static explanations and numeric HTTP codes are public. Keep raw logs private."""
+    if state:
+        if state.get('status') == 'outcome_unknown':
+            return 'Übergabe unklar', 'Die Antwort von upPollo fehlt. Prüfe dort den Auftrag vor einem erneuten Versuch.'
+        if state.get('status') == 'http_error':
+            return 'upPollo hat abgelehnt', 'upPollo meldete einen HTTP-Fehler. Prüfe das Auftragsprotokoll.'
+        return None
+    if status == 'skipped' and cause.startswith('SKIP: Gesperrter Tracker:'):
+        return ('Quelltracker ausgeschlossen', 'Der Quelltracker steht auf deiner Sperrliste. '
+                'ArrPorter hat diesen Import übersprungen. Es gab keine Übergabe an upPollo und es folgt kein automatischer Neuversuch.')
+    if status == 'skipped' and cause.startswith(('SKIP: Keine brauchbare NFO', 'SKIP: Keine eindeutige, brauchbare NFO')):
+        return 'NFO fehlt oder ist unklar', 'Diese Release-Gruppe erfordert eine eindeutig zugeordnete, brauchbare NFO.'
+    if status == 'skipped' and cause.startswith('SKIP: Keine erlaubte Auflösung'):
+        return 'Auflösung nicht erkannt', 'ArrPorter konnte keine zugelassene Auflösung erkennen.'
+    if status == 'blocked':
+        for marker, label in (('Usenet-Indexer', 'Usenet-Indexer'), ('Name', 'Release-Name'),
+                              ('Gruppe', 'Release-Gruppe'), ('Tag', 'Tag'), ('Auflösung', 'Auflösung')):
+            if re.match(r'SKIP: Gesperrter? ' + marker + ':', cause):
+                return label + ' gesperrt', 'Der Radarr-Filter für ' + label + ' hat die Übergabe an upPollo verhindert.'
+        return 'Filter aktiv', 'Ein Filter hat die Übergabe angehalten. Prüfe das Auftragsprotokoll.'
+    if status != 'error':
+        return None
+    if cause.startswith('ERROR: srrDB: Untertitel unter '):
+        return ('srrDB · Untertitel nicht prüfbar', 'srrDB kündigt Untertitel an. Die Originalnamen lassen sich '
+                'nicht bestätigen. Deshalb hat ArrPorter die Übergabe an upPollo gestoppt.')
+    if cause.startswith('ERROR: srrDB: CRC32'):
+        return 'srrDB · CRC32-Prüfung', 'Die Prüfsumme fehlt oder weicht ab. Die Übergabe wurde gestoppt.'
+    if cause.startswith(('ERROR: srrDB: fehlt:', 'ERROR: srrDB: unerwarteter Name/Pfad:')):
+        return 'srrDB · Dateiliste weicht ab', 'Dateien fehlen oder ihre Namen und Pfade stimmen nicht mit srrDB überein.'
+    for name in ('xREL', 'srrDB'):
+        if cause.startswith('ERROR: ' + name + ':'):
+            code = re.search(r'\(HTTP ([1-5]\d\d)\)', cause)
+            if code:
+                return (name + ' · HTTP ' + code[1], name + ' hat die Anfrage mit HTTP ' + code[1] +
+                        ' beantwortet. Die Prüfung ist fehlgeschlagen. Es gab keine Übergabe an upPollo.')
+            return name + ' · Prüfung fehlgeschlagen', 'Die Prüfung mit ' + name + ' ist fehlgeschlagen. Details stehen im Protokoll.'
+    return 'Verarbeitung abgebrochen', 'ArrPorter konnte den Auftrag nicht abschließen. Prüfe das Auftragsprotokoll.'
 
 
 def _job(reader, service, base, job, mtime):
     folder = base / '_events' / job
     state = reader.record(base / '_state' / (job + '.json'))
-    log = reader.read(base / '_logs' / (job + '.log'), tail=16384)
+    log = reader.read(base / '_logs' / (job + '.log'), tail=16384, head=4096 if service == 'radarr' else 0)
     event = plan = {}
     if service == 'sonarr' and _directory(folder):
         if reader.watch:
@@ -322,7 +402,7 @@ def _job(reader, service, base, job, mtime):
         return None
     if state.get('job', job) != job or state.get('application', service) != service:
         return None
-    source, release, status, client, client_type = _log_fields(log, job)
+    source, release, status, client, client_type, movie, cause = _log_fields(log, job, service)
     if service == 'sonarr':
         client = client_text(event.get('sonarr_download_client'))
         client_type = client_text(event.get('sonarr_download_client_type'))
@@ -341,7 +421,9 @@ def _job(reader, service, base, job, mtime):
         status = STATUS.get(_text(state.get('status')), 'error')
     release = (_text(state.get('release')) or _text(plan.get('release'))
                or _text(event.get('sonarr_release_title')) or release)
-    title = _text(event.get('sonarr_series_title')) or _title(release) or ('Film' if service == 'radarr' else 'Serie')
+    title = movie.get('title') or _text(event.get('sonarr_series_title')) or _title(release)
+    if not title:
+        title = 'Titel unbekannt · ' + job[:12] if service == 'radarr' else 'Serie'
     season = str(event.get('sonarr_episodefile_seasonnumber') or event.get('sonarr_release_seasonnumber') or '')
     updated = next((stamp for key in ('archivedAt', 'cleanupUpdatedAt', 'updatedAt')
                     if (stamp := _utc(state.get(key)))), None)
@@ -349,6 +431,14 @@ def _job(reader, service, base, job, mtime):
                client=client, clientType=client_type,
                status=status, updatedAt=updated or _utc(mtime), submittedAt=_utc(state.get('submittedAt')),
                files=None, sizeBytes=None, season=int(season) if re.fullmatch('[0-9]{1,3}', season) else None)
+    if service == 'radarr':
+        if movie.get('year'):
+            row['year'] = movie['year']
+        if not movie and not state and status in ('skipped', 'blocked', 'error'):
+            row['legacyMovie'] = True
+        reason = _radarr_reason(status, cause, state)
+        if reason:
+            row['issue'], row['message'] = reason
     reader.inventory(base, state, plan, row)
     return row
 

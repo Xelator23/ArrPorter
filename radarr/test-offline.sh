@@ -267,9 +267,31 @@ assert_state http_error
 echo 'PASS: HTTP error'
 setup_case blocked
 export MOCK_TRACKER=blocked-indexer.invalid
-run
+calls_before=$(wc -l < "$MOCK_CALLS")
+(
+  export radarr_movie_title='Café: Wer ist „Léo“?' radarr_movie_year=2026 radarr_download_client='qBittorrent'
+  run
+)
 [[ ! -d "$ROOT/transit-blocked/$FOLDER" ]]
-echo 'PASS: blocked tracker'
+[[ $(wc -l < "$MOCK_CALLS") == "$calls_before" ]]
+grep -Fq 'SKIP: Gesperrter Tracker: blocked-indexer' "$ROOT/transit-$CASE/_logs/"*.log
+grep -Fq 'Client-Name: qBittorrent' "$ROOT/transit-$CASE/_logs/"*.log
+sed -n 's/^.* Film-Metadaten: //p' "$ROOT/transit-$CASE/_logs/"*.log |
+  jq -se --arg release "$radarr_moviefile_scenename" '. == [{title:"Café: Wer ist „Léo“?",year:2026,release:$release}]' >/dev/null
+echo 'PASS: blocked tracker retains movie metadata without staging or POST'
+(
+  setup_case unsafe_movie
+  export MOCK_TRACKER=blocked-indexer.invalid
+  export radarr_movie_title=$'private\nERROR: injected' radarr_movie_year='unknown'
+  export radarr_moviefile_scenename='https://private.invalid/access' radarr_release_title='API_KEY: private'
+  unset radarr_download_client_release_title
+  run
+  grep -Fq 'SKIP: Gesperrter Tracker' "$ROOT/transit-$CASE/_logs/"*.log
+  if grep -Eq 'Film-Metadaten|private|injected|API_KEY' "$ROOT/transit-$CASE/_logs/"*.log; then
+    echo 'FAIL: unsafe movie metadata logged'; exit 1
+  fi
+  echo 'PASS: unsafe display metadata omitted without changing filter results'
+)
 setup_case login
 export MOCK_LOGIN=Fails.
 if run; then echo 'FAIL: bad login accepted'; exit 1; fi
@@ -424,6 +446,7 @@ echo 'PASS: required NFO restored into directory layout for direct-MKV group'
   printf 'existing\n' > "$ROOT/media/existing.nfo"
   setup_case loose_blackhole
   bash "$HERE/radarr-import-chain.sh"
+  grep -Fq "Release-Name: $release" "$ROOT/transit-$CASE/_logs/"*.log
   grep -Fq 'Extras: Einzeldatei' "$ROOT/transit-$CASE/_logs/"*.log
   [[ ! -e "$ROOT/media/Other.Movie" && $(cat "$ROOT/media/existing.nfo") == existing ]]
   [[ ! -e "$ROOT/transit-$CASE/movies" && ! -e "$ROOT/transit-$CASE/$release" ]]

@@ -1,4 +1,4 @@
-# ArrPorter v1.2.2 · Optionale Weboberfläche
+# ArrPorter v1.2.3 · Optionale Weboberfläche
 
 Die [Skriptinstallation](ANLEITUNG.md) genügt für Importe, Extras, Cleanup und die [Wiederherstellung von Staffeln](PACK-RECOVERY.md). Radarr startet weiter `radarr/radarr-import-chain.sh`, Sonarr `sonarr/sonarr-uppollo.sh`. Ergänze bei Bedarf **eine** der drei Varianten unten. Die Oberfläche arbeitet mit deinen echten Aufträgen und Einstellungen.
 
@@ -71,6 +71,18 @@ uv run --no-project --python 3.12 sonarr/recovery_ui.py --bind 127.0.0.1
 
 Wenn ein Bereich nur lesbar ist, prüfe Eigentümer, Schreibrechte der Datei und des Elternordners sowie die Schreibweise laut Vorlage. Mehrfache oder dynamische Zuweisungen können die Bearbeitung sperren. Bei gleichzeitig geänderten Einstellungen lade die Ansicht neu.
 
+## Filmtitel und Fehlergründe
+
+Bei neuen Radarr-Importen protokolliert das Skript den von Radarr gemeldeten Filmtitel und das Jahr vor der ersten Filterprüfung. In **Letzte Aufträge** und **Aufträge** steht der Kurzgrund direkt unter dem Titel. Du kannst nach Titel, Jahr oder Kurzgrund suchen.
+
+- **Übersprungen · Quelltracker ausgeschlossen** bedeutet, dass der Tracker auf der Sperrliste steht. ArrPorter übergibt den Film nicht an upPollo und versucht den Upload für diesen Import auch später nicht erneut.
+- **Blockiert** zeigt andere Filtertreffer an, etwa eine gesperrte Release-Gruppe oder Auflösung.
+- **Fehler** öffnet mit einem Klick auf den Auftrag die **Fehlerbeschreibung**. Sie nennt beispielsweise den HTTP-Code von xREL oder erklärt, weshalb srrDB die Untertitel nicht bestätigen konnte. Das Protokoll neben der Auftrags-ID enthält weitere Details.
+
+Bei älteren Radarr-Abbrüchen ohne gespeicherten Titel nutzt die Oberfläche nach Möglichkeit den Radarr-Verlauf. Dafür muss Radarr über `RADARR_URL` und `RADARR_API_KEY` aus der gemeinsamen Konfiguration für die Oberfläche erreichbar sein. Sie liest bei Bedarf die letzten 200 Ereignisse und speichert das Ergebnis für 15 Minuten im Arbeitsspeicher. Nur wenn Download-ID und importierter Dateipfad exakt dieselbe Auftrags-ID ergeben und der Film eindeutig ist, erscheint in den Details **Filmtitel aus · Radarr-Verlauf**.
+
+Ohne Treffer bleibt der Name aus dem Release sichtbar. Fehlt auch dieser, zeigt die Liste **Titel unbekannt** und den Anfang der Auftrags-ID. Der Abgleich ändert keine Aufträge oder Dateien und löst keine Übergabe aus.
+
 ## Automatische Aktualisierung
 
 Auf der **Übersicht** siehst du unter **Letzte Aufträge** die sieben zuletzt aktualisierten Aufträge. Wenn du eine Quelle auswählst, zeigt die Liste die letzten sieben Aufträge dieser Quelle. Die Transitsumme oben gilt weiterhin für alle geladenen Quellen.
@@ -102,13 +114,13 @@ Diese Prüfung liest nur Metadaten. Sie entfernt weder Dateien noch Aufträge un
 
 Die UI liest beim Öffnen ausschließlich `_logs/<Auftrags-ID>.log` aus dem Transit des gewählten Dienstes. Du siehst bekannte Meldungen, etwa Filterentscheidungen, Extras und den HTTP-Status. Private Pfade, vertrauliche Felder und unbekannte Diagnoseausgaben werden ausgeblendet. Lange Logs zeigen bis zu 200 Zeilen aus dem Anfang und dem neuesten Abschnitt. Das vollständige Original bleibt auf dem Server. Fehlt das Protokoll, prüfe den Transitpfad und die Leserechte der UI. Das allgemeine Cleanup-Log und die Logs von upPollo gehören nicht zur Auftragsansicht.
 
-![Auftragsprotokoll mit Beispieldaten](https://raw.githubusercontent.com/Xelator23/ArrPorter/v1.2.2/assets/job-log.png)
+![Auftragsprotokoll mit Beispieldaten](https://raw.githubusercontent.com/Xelator23/ArrPorter/v1.2.3/assets/job-log.png)
 
 ## Quellen verwalten
 
 Unter **Quellen** siehst du die zuletzt erkannten Clients. Klicke einen davon an oder wähle **Quelle hinzufügen**. Das Stiftsymbol ändert Anzeigename und Zuordnung. Der Papierkorb entfernt den Eintrag nach Bestätigung. Dabei bleiben Aufträge, Dateien, Importfilter und die Download-Clients selbst unverändert. **Standard wiederherstellen** setzt die Liste auf Torrent, Usenet, Blackhole und Sonstige zurück.
 
-![Quellenverwaltung mit Beispielaufträgen](https://raw.githubusercontent.com/Xelator23/ArrPorter/v1.2.2/assets/sources.png)
+![Quellenverwaltung mit Beispielaufträgen](https://raw.githubusercontent.com/Xelator23/ArrPorter/v1.2.3/assets/sources.png)
 
 ### Mehrere Blackholes unterscheiden
 
@@ -173,7 +185,7 @@ Beim Containerstart erscheint im Docker-Log **ArrPorter-Hooks bereit unter confi
 
 ArrPorter legt vollständige Skriptversionen in `config/versions/` ab und schaltet `config/live` erst nach der Prüfung um. Laufende Importe behalten ihre Version. Der integrierte Cleanup wechselt zwischen Durchläufen. Der Git-Checkout und die Einstellungen bleiben unverändert. Bei einem Fehler bleibt die vorherige Skriptversion erhalten. Prüfe bei einer Warnung im Containerlog die beiden Versionsausgaben und die Dateirechte. Ändere die Dateien unter `versions/` nicht von Hand. Die bisherigen Versionen bleiben für laufende Prozesse und einen Wechsel zurück erhalten.
 
-**Feste Version** – Wähle ab v1.2.0 beispielsweise `ghcr.io/xelator23/arrporter:1.2.2` als Repository oder als `ARRPORTER_IMAGE` in der Compose-Datei `.env`. Erstelle den Container neu. Die bisherigen Versionen v1.0 und v1.1 kennen den Pfad `config/live` noch nicht.
+**Feste Version** – Wähle ab v1.2.0 beispielsweise `ghcr.io/xelator23/arrporter:1.2.3` als Repository oder als `ARRPORTER_IMAGE` in der Compose-Datei `.env`. Erstelle den Container neu. Die bisherigen Versionen v1.0 und v1.1 kennen den Pfad `config/live` noch nicht.
 
 ### Lokal bauen
 

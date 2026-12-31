@@ -276,7 +276,13 @@ function visibleSources() {
 }
 
 function title(job) {
-  return job.title || job.release || 'Auftrag';
+  const name = job.title || job.release;
+  if (job.service !== 'radarr') return name || 'Auftrag';
+  if (!name || (name === 'Film' && !job.release && !job.year)) {
+    return 'Titel unbekannt · ' + job.job.slice(0, 12);
+  }
+  const year = Number.isInteger(job.year) ? ' (' + job.year + ')' : '';
+  return name.endsWith(year) ? name : name + year;
 }
 
 function season(job) {
@@ -288,7 +294,7 @@ function jobRow(job) {
   const clientHint = job.source === 'Blackhole' && job.client && sourceRule(job)?.kind !== 'client'
     && origin(job).toLowerCase() !== job.client.toLowerCase() ? job.client : '';
   const art = span('poster h' + ((parseInt(job.job.slice(0, 4), 16) || 0) % 6), icon(job.service === 'radarr' ? 'movie' : 'tv'));
-  const details = [season(job), job.videos ? count(job.videos, 'Video', 'Videos') : '',
+  const details = [job.issue, season(job), job.videos ? count(job.videos, 'Video', 'Videos') : '',
     Number.isFinite(job.sizeBytes) ? bytes(job.sizeBytes).join(' ') : '', job.recovery ? 'Staffelprüfung' : ''].filter(Boolean);
   if (!details.length) details.push(job.service === 'radarr' ? 'Film' : 'Serie');
   const name = span('ap-grow', span('jt', title(job)), span('js', details.join(' · '),
@@ -298,7 +304,7 @@ function jobRow(job) {
     go('detail');
   }, 'jobline');
   row.dataset.job = job.service + '/' + job.job;
-  row.title = job.release || title(job);
+  row.title = [job.release || title(job), job.issue].filter(Boolean).join(' · ');
   const updated = span('r-time', timestamp(job.updatedAt, true));
   updated.title = timestamp(job.updatedAt);
   const source = span('oh-label', icon(sourceIcon(sourceRule(job))),
@@ -492,7 +498,7 @@ function list() {
     const search = tableFilter.query.trim().toLowerCase();
     const matches = jobs.filter(job => (!source || origin(job) === source) && (!service || service === job.service)
       && (!status || status === job.status || (status === 'recovery' && job.recovery))
-      && [job.title, job.release, season(job), job.job, origin(job), job.client, job.clientType]
+      && [title(job), job.release, job.issue, season(job), job.job, origin(job), job.client, job.clientType]
         .some(value => value?.toLowerCase().includes(search)));
     if (tableFilter.offset >= matches.length) tableFilter.offset = 0;
     const offset = tableFilter.offset;
@@ -609,6 +615,7 @@ function detail() {
     if (value != null) facts.append(div('fact', node('dt', '', label), node('dd', '', value)));
   }
   add('Dienst', services[job.service]);
+  if (job.titleFromHistory) add('Filmtitel aus', 'Radarr-Verlauf');
   add('Quelle', origin(job));
   if (job.sourceViaType) add('Zuordnung', 'Über den Client-Typ, da kein Name gespeichert ist');
   if (job.client) add('Client-Name', job.client);
@@ -655,10 +662,13 @@ function detail() {
     superseded: 'Ein neuerer Auftrag hat diesen Auftrag abgelöst. Die Dateien werden nur einmal gezählt.',
     transit: job.partial ? 'Nur ein Teil der erwarteten Dateien liegt noch im Transit. Die Angaben zeigen den aktuellen Bestand.' : ''
   }[job.status] || job.message;
+  const description = message && job.issue
+    ? span('job-reason', node('strong', '', job.status === 'error' ? 'Fehlerbeschreibung' : 'Grund'), message)
+    : message;
   return div('', div('surface ap-pad ap-gap',
     div('spread detail-heading', node('h2', '', [title(job), season(job)].filter(Boolean).join(' · ')), badge(job)),
     job.release ? node('code', 'release', job.release) : null,
-    message ? notice(message, ['blocked', 'error', 'unverified'].includes(job.status) ? 'block' : 'info') : null, facts,
+    description ? notice(description, ['blocked', 'error', 'unverified'].includes(job.status) ? 'block' : 'info') : null, facts,
     div('identity-bar', jobId(job.job), showLog),
     actions.childElementCount ? actions : null), job.recovery ? div('spaced', recovery()) : null);
 }

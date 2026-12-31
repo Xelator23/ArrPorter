@@ -269,6 +269,72 @@ class ActivityTests(unittest.TestCase):
         self.assertEqual((rows['sonarr']['client'], rows['sonarr']['clientType']), ('Client #2', 'unlisted'))
         self.assertIsNone(rows['radarr']['files'])
 
+    def movie_log(self, text):
+        prefix = NOW + ' START: Modus=false (true=Test), Job=' + JOB + '\n'
+        (self.radarr / '_logs' / (JOB + '.log')).write_text(prefix + text, encoding='utf-8')
+        row, = activity.snapshot(self.bases)['jobs']
+        return row
+
+    def test_excluded_radarr_tracker_is_an_intentional_skip(self):
+        row = self.movie_log(
+            'Quelle: torrent; Client-Typ: qbittorrent\nClient-Name: qBittorrent\n'
+            'Film-Metadaten: {"title":"Über den See: Wer?","year":2024,"release":"See.2024.1080p-G"}\n'
+            'SKIP: Gesperrter Tracker: private.invalid/secret\n')
+        self.assertEqual((row['title'], row['year'], row['release']), ('Über den See: Wer?', 2024, 'See.2024.1080p-G'))
+        self.assertEqual((row['status'], row['issue']), ('skipped', 'Quelltracker ausgeschlossen'))
+        self.assertIn('keine Übergabe', row['message'])
+        self.assertNotIn('secret', json.dumps(row))
+        self.assertNotIn('legacyMovie', row)
+        self.assertFalse(list((self.radarr / '_state').iterdir()))
+        tag = self.movie_log('SKIP: Gesperrter Tag: TEST\n')
+        self.assertEqual((tag['status'], tag['issue']), ('blocked', 'Tag gesperrt'))
+
+    def test_xrel_error_survives_trap_and_long_log(self):
+        row = self.movie_log('Quelle: usenet; Client-Typ: sabnzbd\n'
+                             'Film-Metadaten: {"title":"Sommer","year":"2020"}\n'
+                             'Release-Name: Sommer.2020.720p-G\n' + 'Diagnose\n' * 3000 +
+                             'xREL: HTTP 403 bei api.example.invalid. Wechsel zu example.invalid.\n'
+                             'ERROR: xREL: Abruf fehlgeschlagen (HTTP 400). Keine Übergabe an upPollo.\n'
+                             + NOW + ' ERROR: Abbruch in Zeile 245.\n')
+        self.assertEqual((row['title'], row['year'], row['release']), ('Sommer', 2020, 'Sommer.2020.720p-G'))
+        self.assertEqual((row['status'], row['issue']), ('error', 'xREL · HTTP 400'))
+        self.assertNotIn('403', row['message'])
+        self.assertNotIn('invalid', json.dumps(row))
+
+    def test_legacy_subtitle_diagnosis_reuses_only_release(self):
+        row = self.movie_log('xREL: Release-Eintrag "Blaues.Licht.2022.German.1080p-G" gefunden; /private\n'
+                             'ERROR: srrDB: Untertitel unter Subs angekündigt, Originalnamen nicht belegbar.\n'
+                             'ERROR: Abbruch in Zeile 245.\n')
+        self.assertEqual((row['title'], row['status']), ('Blaues Licht', 'error'))
+        self.assertIn('Originalnamen', row['message'])
+        self.assertNotIn('private', json.dumps(row))
+        self.assertTrue(row['legacyMovie'])
+
+    def test_movie_identity_and_reason_stay_in_current_attempt(self):
+        row = self.movie_log('Film-Metadaten: {"title":"Alt","year":2020}\n'
+                             'ERROR: xREL: Abruf fehlgeschlagen (HTTP 400).\n'
+                             'START: Modus=false (true=Test), Job=' + JOB + '\n'
+                             'Film-Metadaten: {"title":"Neu","year":2021}\nDRY RUN OK: done\n')
+        self.assertEqual((row['title'], row['status']), ('Neu', 'tested'))
+        self.assertNotIn('message', row)
+        self.save(self.radarr / '_state' / (JOB + '.json'), status='cleaned', job=JOB)
+        row = self.movie_log('SKIP: Gesperrter Tracker: test\n')
+        self.assertEqual(row['status'], 'cleaned')
+        self.assertNotIn('issue', row)
+
+    def test_unsafe_labels_and_unknown_errors_never_leak(self):
+        for label in ('{"title":"https://private.invalid","release":"/private/path"}',
+                      '{"title":"API_KEY=private","year":2000}', '{"title":"private\\nERROR: injection"}',
+                      '{"title":[],"release":{"secret":"private"}}', '[]', 'invalid'):
+            row = self.movie_log('Film-Metadaten: ' + label + '\nRelease-Name: /private\n'
+                                 'ERROR: https://private.invalid/?key=private\n')
+            self.assertNotIn('private', json.dumps(row))
+            self.assertIn(JOB[:12], row['title'])
+            self.assertNotIn('year', row)
+        row = self.movie_log('START: Modus=false (true=Test), Job=' + 'b' * 64 +
+                             '\nFilm-Metadaten: {"title":"Fremder Film"}\n')
+        self.assertNotIn('Fremder Film', json.dumps(row))
+
     def test_sonarr_hook_keeps_distinct_blackholes_of_same_type(self):
         import sonarr_uppollo as hook
         clients = {'FTP 1.2', 'OCH [B]'}

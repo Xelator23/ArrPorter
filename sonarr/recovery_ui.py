@@ -22,6 +22,7 @@ sys.path.insert(0, str(HERE))
 from recovery_mode import config_root
 import ui_activity
 import ui_logs
+import ui_radarr
 import ui_settings
 import ui_sources
 
@@ -54,19 +55,24 @@ def runtime_env():
     return {k: os.environ[k] for k in keys if k in os.environ} | {'PYTHONDONTWRITEBYTECODE': '1'}
 
 
-def transit_bases():
+def _read_config(*keys):
     conf = config_root(ROOT) / 'arrporter.conf'
     if not conf.is_file() or conf.resolve() != conf:
-        return {}
-    # Use the same trusted Bash settings as the hooks. Only return the two paths.
-    script = ('set -e; source "$1" >/dev/null; '
-              'printf "%s\\0%s\\0" "$RADARR_TRANSIT_BASE" "$SONARR_TRANSIT_BASE"')
-    result = subprocess.run(['bash', '--noprofile', '--norc', '-c', script, 'bash', str(conf)],
+        return [''] * len(keys)
+    # The caller selects fixed keys. No browser input goes to Bash.
+    script = ('set -e; source "$1" >/dev/null; shift; '
+              'for key in "$@"; do printf "%s\\0" "${!key-}"; done')
+    result = subprocess.run(['bash', '--noprofile', '--norc', '-c', script, 'bash', str(conf), *keys],
                             cwd=ROOT, env=runtime_env(), capture_output=True,
                             stdin=subprocess.DEVNULL, timeout=8, check=False)
     fields = result.stdout.decode().split('\0')
-    if result.returncode or len(fields) != 3 or fields[-1]:
+    if result.returncode or len(fields) != len(keys) + 1 or fields[-1]:
         raise RuntimeError('Gemeinsame Konfiguration prüfen.')
+    return fields[:-1]
+
+
+def transit_bases():
+    fields = _read_config('RADARR_TRANSIT_BASE', 'SONARR_TRANSIT_BASE')
     bases = {}
     for service, raw in zip(('radarr', 'sonarr'), fields):
         path = Path(raw)
@@ -105,7 +111,7 @@ class ActivityWatch:
         return str(hash(tuple(sorted(self.stamps.items()))))
 
 
-def overview(watch):
+def overview(watch, history):
     warnings = []
     config = config_root(ROOT)
     watch(config / 'arrporter.conf')
@@ -126,6 +132,8 @@ def overview(watch):
     except (ValueError, RuntimeError, OSError):
         result['activity'] = dict(jobs=[], services={}, truncated=False)
         warnings.append('Die letzten Aufträge sind momentan nicht lesbar.')
+    history.apply(result['activity']['jobs'], config / 'arrporter.conf',
+                  lambda: _read_config('RADARR_URL', 'RADARR_API_KEY'))
     if 'sonarr' in bases:
         try:
             data = invoke('list')
@@ -199,6 +207,7 @@ class Server(ThreadingHTTPServer):
         self.csrf = secrets.token_urlsafe(32)
         self.writer = threading.Lock()
         self.watched = ()
+        self.history = ui_radarr.MovieHistory()
         self.readers = threading.BoundedSemaphore(4)
         self.clients = threading.BoundedSemaphore(32)
         super().__init__(address, Handler)
@@ -271,7 +280,7 @@ class Handler(BaseHTTPRequestHandler):
                             return self.reply(404, {'error': 'Kein lesbares Protokoll für diesen Auftrag gefunden.'})
                         return self.reply(200, log)
                     changes = ActivityWatch()
-                    result = overview(changes.watch)
+                    result = overview(changes.watch, self.server.history)
                     self.server.watched = tuple(changes.stamps)
                     return self.reply(200, dict(result, revision=changes.revision(), csrf=self.server.csrf))
                 finally:

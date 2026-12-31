@@ -2,6 +2,12 @@
 
 [Zur Projektübersicht](README.md) · [Bestehende Installation aktualisieren](docs/ANLEITUNG.md#7-updates-und-bestehende-installationen) · [Alle Commits](https://github.com/Xelator23/ArrPorter/commits/main/)
 
+## v1.2.3
+
+- Radarr protokolliert Filmtitel und Jahr vor der Filterprüfung. Die Weboberfläche zeigt bei frühen Abbrüchen einen Kurzgrund in der Liste und die Fehlerbeschreibung in den Auftragsdetails.
+- Treffer auf der Quelltracker-Sperrliste erscheinen als **Übersprungen**. Die Sperre verhindert weiterhin die Übergabe an upPollo.
+- Für ältere Aufträge ohne Filmtitel kann die Oberfläche die letzten 200 Radarr-Ereignisse anhand der exakten Auftrags-ID abgleichen. Der Abgleich liest nur Daten.
+
 ## v1.2.2
 
 - **Letzte Aufträge** und die Transitsumme aktualisieren sich bei neuen Importen, Statuswechseln und Bereinigungen automatisch. Die Übersicht prüft alle drei Sekunden auf Änderungen und behält den Quellenfilter bei.

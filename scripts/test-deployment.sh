@@ -19,7 +19,7 @@ for kind in scripts unraid compose uv; do
         [[ ! -e arrporter.conf && -f sonarr/pack_recovery.py && -f upload_cleanup/run-local.sh ]]
         if [[ $kind == scripts ]]; then
             [[ ! -e sonarr/web && ! -e sonarr/recovery_ui.py && ! -e sonarr/ui_sources.py && ! -e Dockerfile ]]
-            [[ ! -e sonarr/ui_logs.py && ! -e scripts/publish_hooks.py ]]
+            [[ ! -e sonarr/ui_logs.py && ! -e sonarr/ui_radarr.py && ! -e scripts/publish_hooks.py ]]
         else
             [[ $(python3 -IB sonarr/recovery_ui.py --version) == "ArrPorter v$version" ]]
         fi
@@ -157,6 +157,17 @@ assert inventory() == ('absent', None, None)
 assert json.loads(state.read_text())['status'] == 'accepted_unverified'
 print('PASS: current transit inventory follows files, leaves job history untouched')
 print('PASS: dashboard detects configuration, imports, log-only updates and transit removal')
+job = 'f' * 64
+log = base / 'radarr' / '_logs' / (job + '.log')
+log.write_text(f'START: Modus=false (true=Test), Job={job}\nQuelle: torrent; Client-Typ: qbittorrent\n'
+               'Film-Metadaten: {"title":"Im Nebel","year":2024}\nSKIP: Gesperrter Tracker: private.invalid\n')
+response = json.loads(urlopen(origin + '/api/jobs').read())
+row, = [r for r in response['activity']['jobs'] if r['job'] == job]
+assert (row['title'], row['year'], row['status']) == ('Im Nebel', 2024, 'skipped')
+assert row['issue'] == 'Quelltracker ausgeschlossen' and 'keine Übergabe' in row['message']
+assert 'private.invalid' not in json.dumps(row)
+assert not (base / 'radarr' / '_state' / (job + '.json')).exists()
+print('PASS: early movie title and tracker exclusion without upload state or private data')
 print('PASS: isolated HTTP UI, shared config, recovery modes, filters and packaged scripts')
 PY
 test -L config/live
