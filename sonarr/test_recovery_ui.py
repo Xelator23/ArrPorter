@@ -63,6 +63,43 @@ class RecoveryHTTPTests(unittest.TestCase):
         self.assertTrue(self.server.verify_request(None, ('192.168.3.2', 80)))
         self.invoke.assert_not_called()
 
+    def test_log_route_allows_only_a_service_and_a_job(self):
+        url = '/api/log/radarr/' + JOB
+        with patch.object(ui, 'transit_bases', return_value={}) as bases:
+            for bad in [url + '.log', url + '?raw=1', url[:-1], url.upper(), url + '/../config',
+                        '/api/log/other/' + JOB, url + '%2f', '/api/log/sonarr/cleanup']:
+                self.assertEqual(self.request(bad)[0], 404, bad)
+            self.assertEqual(self.request(url, **{'Sec-Fetch-Site':'cross-site'})[0], 403)
+            self.assertEqual(self.request(url, Host='evil.invalid')[0], 403)
+            self.assertEqual(self.request(url, {})[0], 403)
+            bases.assert_not_called()
+            status, _, body = self.request(url)
+            self.assertEqual(status, 404)
+            self.assertNotIn(JOB.encode(), body)
+        self.invoke.assert_not_called()
+
+    @unittest.skipUnless(hasattr(os, 'O_PATH'), 'Log reader requires Linux')
+    def test_log_route_isolated_no_store_and_sanitized(self):
+        with tempfile.TemporaryDirectory() as root:
+            bases = {service: Path(root) / service for service in ('radarr', 'sonarr')}
+            with patch.object(ui, 'transit_bases', return_value=bases):
+                for count, (service, base) in enumerate(bases.items(), 1):
+                    folder = base / '_logs'
+                    folder.mkdir(parents=True)
+                    msg = f'Extras: {count} aktuelle Dateien übernommen.'
+                    (folder / (JOB + '.log')).write_text(msg + '\nAPI_KEY=private\n/data/private\n', encoding='utf-8')
+                    url = f'/api/log/{service}/{JOB}'
+                    status, headers, body = self.request(url)
+                    self.assertEqual(status, 200)
+                    self.assertEqual(headers['Cache-Control'], 'no-store')
+                    self.assertNotIn(b'private', body)
+                    data = json.loads(body)
+                    self.assertEqual(data['lines'][0], msg)
+                    self.assertTrue(data['redacted'])
+                    self.assertFalse(data['truncated'])
+                    self.assertEqual(self.request(url.replace(JOB, 'b' * 64))[0], 404)
+        self.invoke.assert_not_called()
+
     def test_setting_actions_and_no_custom_paths(self):
         payload = dict(action='settings', section='sonarr', version='hash', values={'EXCLUDED_GROUPS':['G']})
         with patch.object(ui.ui_settings, 'save_settings', return_value={'message':'OK'}) as save:
@@ -168,6 +205,17 @@ class RecoveryHTTPTests(unittest.TestCase):
 
 
 class RecoveryCLITests(unittest.TestCase):
+    @unittest.skipUnless(os.name == 'posix', 'Docker config symlinks')
+    def test_published_config_path_only_for_active_version(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp).resolve()
+            release = base / 'versions' / ('1.2.0-' + 'a' * 16)
+            release.mkdir(parents=True)
+            (release / 'arrporter.conf').symlink_to('../../arrporter.conf')
+            self.assertEqual(ui.config_root(release), release)
+            (base / 'live').symlink_to('versions/' + release.name)
+            self.assertEqual(ui.config_root(release), base)
+
     @unittest.skipUnless(os.name=='posix','Linux Bash config integration')
     def test_live_config_paths_and_symlink(self):
         with tempfile.TemporaryDirectory() as temp:

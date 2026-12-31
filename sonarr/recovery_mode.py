@@ -9,11 +9,16 @@ from pack_recovery import MODES
 
 
 def config_root(root):
-    """Allow only the documented relative link to the isolated UI config directory."""
+    """Allow the documented checkout link and the active Docker hook snapshot."""
     shared = root / 'arrporter.conf'
     config = root / 'config'
     if shared.is_symlink() and os.readlink(shared) == 'config/arrporter.conf' and config.resolve() == config:
         return config
+    if (root.parent.name == 'versions' and re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+-[a-f0-9]{16}', root.name)
+            and root.resolve() == root and shared.is_symlink() and os.readlink(shared) == '../../arrporter.conf'):
+        live = root.parent.parent / 'live'
+        if live.is_symlink() and os.readlink(live) == 'versions/' + root.name:
+            return live.parent
     return root
 
 

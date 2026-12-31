@@ -2,6 +2,13 @@
 
 [Zur Projektübersicht](README.md) · [Bestehende Installation aktualisieren](docs/ANLEITUNG.md#7-updates-und-bestehende-installationen) · [Alle Commits](https://github.com/Xelator23/ArrPorter/commits/main/)
 
+## v1.2.0
+
+- Für Unraid und Compose gibt es das Linux-Image `ghcr.io/xelator23/arrporter:latest` und einen festen Tag pro Version. Das lokale Bauen bleibt möglich.
+- [Gemeinsame Updates](docs/WEBUI.md#gemeinsame-updates) versorgen die Weboberfläche und die Skripte über denselben Container. Nach der einmaligen Umstellung der Pfade nutzen neue Importe die aktive Version unter `config/live`. Laufende Aufträge behalten ihre Skripte. Der integrierte Cleanup wechselt zwischen Durchläufen.
+- In der [Auftragsansicht](docs/WEBUI.md#auftragsprotokoll) lässt sich das Protokoll direkt neben der ID öffnen und aktualisieren. Vertrauliche Angaben bleiben verborgen. Lange Logs zeigen bis zu 200 Zeilen.
+- Das P2-Motiv verbindet GitHub-Banner, Logo, App-Icon und den Datenfluss in der Weboberfläche.
+
 ## v1.1.0
 
 - Im Menü [Quellen](docs/WEBUI.md#quellen-verwalten) lassen sich bis zu 32 Einträge anlegen, umbenennen, neu zuordnen und entfernen. Die Einstellungen gelten für alle Browser. Die Standardquellen lassen sich wiederherstellen.

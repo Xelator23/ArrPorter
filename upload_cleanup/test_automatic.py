@@ -24,6 +24,27 @@ class WorkerTaskTests(unittest.TestCase):
         self.logger = MagicMock()
         self.stopped = threading.Event()
 
+    def test_only_published_workers_follow_live_and_never_as_root(self):
+        with patch.object(automatic, 'ROOT', self.base / 'standalone'), \
+             patch.object(os, 'readlink', side_effect=AssertionError):
+            self.assertIsNone(automatic.next_worker())
+        release = self.base / 'versions' / ('1.2.0-' + 'a' * 16)
+        with patch.object(automatic, 'ROOT', release), patch.object(os, 'geteuid', return_value=0, create=True):
+            with self.assertRaisesRegex(ValueError, 'Root'):
+                automatic.settings('radarr')
+            with self.assertRaisesRegex(ValueError, 'Root'):
+                automatic.next_worker()
+        with patch.object(automatic, 'ROOT', release), patch.object(os, 'geteuid', return_value=99, create=True), \
+             patch.object(os, 'readlink', return_value='../versions/1.2.1-' + 'b' * 16):
+            with self.assertRaisesRegex(ValueError, 'Link'):
+                automatic.next_worker()
+
+    def test_failed_worker_exec_restores_lock_flag(self):
+        with tempfile.TemporaryFile() as lock, patch.object(os, 'execve', side_effect=OSError('unavailable')):
+            with self.assertRaises(OSError):
+                automatic.switch_worker(self.base / 'worker.py', 'sonarr', self.base, lock.fileno())
+            self.assertFalse(os.get_inheritable(lock.fileno()))
+
     def test_scan_only_runs_in_sonarr_and_has_no_stale_hook_flags(self):
         old = {'SONARR_PACK_RECOVERY': 'auto', 'SONARR_PACK_RECOVERY_DELAY': '10',
                'SONARR_API_KEY': 'old', 'API_KEY': 'old', 'QBIT_PASS': 'old', 'UPPOLLO_URL': 'old',
@@ -81,6 +102,88 @@ class AutomaticTests(unittest.TestCase):
         logs = self.root / 'uppollo-logs'
         logs.mkdir()
         self.config = dict(enabled=True, cleanup=True, recovery='off', base=self.base, interval=600, logs=logs)
+
+    def test_hook_pins_physical_folder_and_refuses_root(self):
+        release = self.root / 'versions' / ('1.2.0-' + 'a' * 16)
+        live = self.root / 'live'
+        live.symlink_to(release.relative_to(self.root))
+        (release / 'scripts').mkdir(parents=True)
+        (release / 'VERSION').write_text('1.2.0\n')
+        (release / 'scripts/load-config.sh').write_text('echo "$HERE $PYTHONDONTWRITEBYTECODE"; exit 0\n')
+        (release / 'radarr').mkdir()
+        (release / 'radarr/radarr_move_extras.sh').write_text('exit 0\n')
+        (release / 'radarr/radarr-uppollo.sh').write_text('echo "${0%/*} $PYTHONDONTWRITEBYTECODE"\n')
+        (release / 'sonarr').mkdir()
+        for path in ('sonarr/sonarr-uppollo.sh', 'radarr/radarr-import-chain.sh'):
+            shutil.copyfile(automatic.ROOT / path, release / path)
+            command = ['bash', str(live / path)]
+            self.assertEqual(subprocess.check_output([*command, '--version'], text=True).strip(), 'ArrPorter v1.2.0')
+            result = subprocess.run(command, env={**os.environ, 'radarr_eventtype': 'Test'},
+                                    capture_output=True, text=True)
+            if os.geteuid() == 0:
+                self.assertEqual(result.returncode, 1)
+                self.assertIn('Root', result.stderr)
+            else:
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout.strip(), f'{(release / path).parent} 1')
+
+    @unittest.skipIf(getattr(os, 'geteuid', lambda: 0)() == 0, 'Published hooks require a service user')
+    def test_published_worker_switches_between_runs_retaining_pid_and_lock(self):
+        old = self.root / 'versions' / ('1.2.0-' + 'a' * 16)
+        new = self.root / 'versions' / ('1.2.1-' + 'b' * 16)
+        for folder in (old.parent, old, new, new / 'scripts'):
+            folder.mkdir(mode=0o700)
+        live = self.root / 'live'
+        live.symlink_to(old.relative_to(self.root))
+        (new / 'arrporter.conf').symlink_to('../../arrporter.conf')
+        (new / 'VERSION').write_text('1.2.1\n')
+        worker = new / 'scripts/auto_cleanup.py'
+        worker.write_text('''
+import fcntl, json, os, sys
+from pathlib import Path
+lock = Path(sys.argv[4]) / '_state' / '.auto-cleanup-daemon.lock'
+with lock.open('r+') as another:
+    try:
+        fcntl.flock(another, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        print(json.dumps([os.getpid(), sys.argv[1:-1], os.fstat(int(sys.argv[-1])).st_ino]))
+    else:
+        raise AssertionError('Daemon lock lost during handoff')
+''')
+        code = '''
+import sys, auto_cleanup as a
+old, new, base = map(a.Path, sys.argv[1:])
+a.ROOT = old
+a.settings = lambda app: dict(enabled=True, base=base, interval=0)
+def run_once(app, config, logger, stopped):
+    live = old.parent.parent / 'live'
+    assert live.resolve() == old
+    live.unlink()
+    live.symlink_to(new.relative_to(live.parent))
+a.run_tasks = run_once
+a.run('sonarr', base)
+'''
+        command = [sys.executable, '-B', '-c', code, str(old), str(new), str(self.base)]
+        with subprocess.Popen(command, cwd=automatic.ROOT / 'scripts', stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, text=True) as process:
+            try:
+                output, error = process.communicate(timeout=10)
+            finally:
+                if process.poll() is None:
+                    process.kill()
+            self.assertEqual(process.returncode, 0, error)
+            pid, arguments, inode = json.loads(output)
+            self.assertEqual(pid, process.pid)
+            self.assertEqual(arguments, ['sonarr', 'run', '--expected-transit', str(self.base), '--lock-fd'])
+            self.assertEqual(inode, (self.base / '_state/.auto-cleanup-daemon.lock').stat().st_ino)
+        with patch.object(automatic, 'ROOT', old):
+            worker.chmod(0o666)
+            with self.assertRaisesRegex(ValueError, 'Versionsdatei'):
+                automatic.next_worker()
+            worker.unlink()
+            worker.symlink_to(automatic.__file__)
+            with self.assertRaisesRegex(ValueError, 'Versionsdatei'):
+                automatic.next_worker()
 
     def setup_loader(self):
         repo = Path(__file__).resolve().parents[1]

@@ -121,9 +121,9 @@ const count = (n, singular, plural) => n + ' ' + (n === 1 ? singular : plural);
 const duration = seconds => seconds % 60 === 0 ? seconds / 60 + ' Min.' : seconds + ' Sek.';
 const brand = () => {
   const logo = node('img');
-  logo.src = '/icon.png';
-  logo.alt = '';
-  return button(span('ap-flex', logo, 'ArrPorter'), () => go('home'), 'brand');
+  logo.src = '/arrporter-logo.png';
+  logo.alt = 'ArrPorter';
+  return button(logo, () => go('home'), 'brand');
 };
 
 function go(next, options = {}) {
@@ -513,6 +513,89 @@ function list() {
   return div('', recovery(), controls, results);
 }
 
+function jobId(id) {
+  const code = node('code', '', id);
+  const status = span('ap-small');
+  status.setAttribute('role', 'status');
+  const copy = iconButton('Auftrags-ID kopieren', 'copy', async () => {
+    try {
+      await navigator.clipboard.writeText(id);
+      status.textContent = 'Kopiert';
+    } catch {
+      // The Clipboard API may be unavailable over HTTP on the local network.
+      if (!code.isConnected) return;
+      const range = document.createRange();
+      range.selectNodeContents(code);
+      const selection = window.getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+      status.textContent = 'ID markiert. Jetzt kopieren.';
+    }
+  });
+  return div('job-id ap-grow', div('ap-flex', 'Auftrags-ID', copy, status), code);
+}
+
+function openLog(job) {
+  const dialog = node('dialog', 'job-log');
+  const caption = node('h2', 'ap-flex', icon('log'), 'Auftragsprotokoll');
+  caption.id = 'log-title';
+  dialog.setAttribute('aria-labelledby', caption.id);
+  const close = iconButton('Protokoll schließen', 'x', () => dialog.close());
+  const refresh = button('Aktualisieren', read, 'link', 'rotate');
+  const status = span('ap-small');
+  status.setAttribute('role', 'status');
+  const content = div('log-content');
+  const service = services[job.service];
+  dialog.append(div('spread', caption, close),
+    node('p', 'ellipsis', service + ' · ' + (job.release || title(job))),
+    div('log-bar', status, refresh), content, jobId(job.job));
+  document.body.append(dialog);
+  const controller = new AbortController();
+  dialog.onclose = () => {
+    controller.abort();
+    dialog.remove();
+  };
+  dialog.showModal();
+  read();
+
+  async function read() {
+    refresh.disabled = true;
+    status.textContent = 'Protokoll wird geladen …';
+    content.setAttribute('aria-busy', 'true');
+    try {
+      if (!Object.hasOwn(services, job.service) || !/^[a-f0-9]{64}$/.test(job.job)) {
+        throw new Error('Die Auftrags-ID ist ungültig.');
+      }
+      const result = await request('/api/log/' + job.service + '/' + job.job, {signal: controller.signal});
+      if (!Array.isArray(result.lines) || !result.lines.every(line => typeof line === 'string')) {
+        throw new Error('Die Protokolldaten sind unvollständig.');
+      }
+      const hints = [count(result.lines.length, 'Zeile', 'Zeilen')];
+      if (result.truncated) hints.push('Gekürzte Ansicht');
+      if (result.redacted) hints.push('Vertrauliche Angaben ausgeblendet');
+      status.textContent = hints.join(' · ');
+      if (!result.lines.length) {
+        content.replaceChildren(notice('Das Protokoll ist noch leer.', 'info'));
+        return;
+      }
+      const log = node('pre', 'log-lines', result.lines.join('\n'));
+      log.tabIndex = 0;
+      log.setAttribute('role', 'region');
+      log.setAttribute('aria-label', 'Protokollzeilen');
+      content.replaceChildren(log);
+      log.scrollTop = log.scrollHeight;
+    } catch (reason) {
+      if (controller.signal.aborted) return;
+      status.textContent = 'Protokoll nicht verfügbar';
+      content.replaceChildren(notice(reason instanceof TypeError
+        ? 'Verbindung zu ArrPorter unterbrochen. Versuche es erneut.' : reason.message, 'block'));
+    } finally {
+      content.setAttribute('aria-busy', 'false');
+      refresh.disabled = false;
+    }
+  }
+}
+
 function detail() {
   const job = jobs.find(row => row.service === selected?.service && row.job === selected.job);
   if (!job) return notice('Dieser Auftrag ist in der aktuellen Ansicht nicht mehr enthalten.', 'info');
@@ -558,11 +641,13 @@ function detail() {
       if (ready) control('apply', 'An upPollo übergeben', true);
     }
   }
+  const showLog = button('Protokoll anzeigen', () => openLog(job), 'action outline', 'log');
+  showLog.setAttribute('aria-haspopup', 'dialog');
   return div('', div('surface ap-pad ap-gap',
     div('spread detail-heading', node('h2', '', [title(job), season(job)].filter(Boolean).join(' · ')), badge(job)),
     job.release ? node('code', 'release', job.release) : null,
     job.message ? notice(job.message, ['blocked', 'error'].includes(job.status) ? 'block' : 'info') : null, facts,
-    node('details', '', node('summary', '', 'Auftrags-ID'), node('code', '', job.job)),
+    div('identity-bar', jobId(job.job), showLog),
     actions.childElementCount ? actions : null), job.recovery ? div('spaced', recovery()) : null);
 }
 

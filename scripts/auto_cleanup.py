@@ -4,13 +4,61 @@ import logging
 from logging.handlers import RotatingFileHandler
 import os
 from pathlib import Path
+import re
 import signal
+import stat
 import subprocess
 import sys
 import threading
 
 
 ROOT = Path(__file__).resolve().parents[1]
+RELEASE = re.compile(r'versions/([0-9]+\.[0-9]+\.[0-9]+)-[0-9a-f]{16}')
+
+
+def published():
+    return RELEASE.fullmatch(ROOT.parent.name + '/' + ROOT.name) is not None
+
+
+def next_worker():
+    """Only a worker started in a published snapshot follows its publisher."""
+    if not published():
+        return None
+    uid = os.geteuid()
+    if not uid:
+        raise ValueError('Veröffentlichte Worker nur als Dienstbenutzer ohne Root-Rechte ausführen.')
+    config = ROOT.parent.parent
+    target = os.readlink(config / 'live')
+    match = RELEASE.fullmatch(target)
+    if not match:
+        raise ValueError('Ungültiger Link auf die aktive Version.')
+    release = config / target
+    if release == ROOT:
+        return None
+    for path in (config, ROOT.parent, release, release / 'scripts'):
+        info = path.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != uid or info.st_mode & 0o077:
+            raise ValueError('Unsicheres Versionsverzeichnis.')
+    worker = release / 'scripts' / 'auto_cleanup.py'
+    for path in (release / 'VERSION', worker):
+        info = path.lstat()
+        if not (stat.S_ISREG(info.st_mode) and info.st_uid == uid and info.st_nlink == 1
+                and not info.st_mode & 0o022):
+            raise ValueError('Unsichere Versionsdatei.')
+    if (os.readlink(release / 'arrporter.conf') != '../../arrporter.conf'
+            or (release / 'VERSION').read_text(encoding='ascii').strip() != match[1]):
+        raise ValueError('Version oder Konfigurationslink stimmt nicht überein.')
+    return worker
+
+
+def switch_worker(worker, app, base, fd):
+    # Keep the daemon lock across exec, including workers originally started by "run".
+    os.set_inheritable(fd, True)
+    try:
+        os.execve(sys.executable, [sys.executable, '-IB', str(worker), app, 'run',
+                                   '--expected-transit', str(base), '--lock-fd', str(fd)], worker_env(app))
+    finally:  # exec failed. Keep the old process locked until the next interval.
+        os.set_inheritable(fd, False)
 
 
 def worker_env(app):
@@ -28,6 +76,8 @@ def worker_env(app):
 
 
 def settings(app):
+    if published() and os.geteuid() == 0:
+        raise ValueError('Veröffentlichte Worker nur als Dienstbenutzer ohne Root-Rechte ausführen.')
     if not (ROOT / 'arrporter.conf').is_file():
         raise ValueError('Automatischer Cleanup benötigt die gemeinsame arrporter.conf.')
     script = r'''
@@ -158,6 +208,7 @@ def run(app, expected_base=None, lock_fd=None):
     fd = acquire(base) if lock_fd is None else lock_fd
     if fd is None:
         return
+    os.set_inheritable(fd, False)
     log_path = base / '_logs' / 'cleanup.log'
     if log_path.is_symlink() or log_path.parent.resolve() != log_path.parent:
         os.close(fd)
@@ -176,13 +227,17 @@ def run(app, expected_base=None, lock_fd=None):
     try:
         while not stopped.is_set():
             try:
+                worker = next_worker()
+                if worker is not None:
+                    logger.info('Worker wechselt zur veröffentlichten Version %s.', worker.parents[1].name)
+                    switch_worker(worker, app, base, fd)
                 config = settings(app)
                 if not config['enabled'] or config['base'] != base:
                     logger.info('Aufgaben deaktiviert, Probelauf aktiv oder Transit geändert. Worker beendet.')
                     break
                 run_tasks(app, config, logger, stopped)
             except (OSError, ValueError):
-                logger.exception('Worker konnte die Konfiguration nicht laden. Neuer Versuch im nächsten Intervall.')
+                logger.exception('Worker konnte Konfiguration oder Version nicht laden. Neuer Versuch im nächsten Intervall.')
             stopped.wait(config['interval'])
     finally:
         logger.info('Worker beendet.')

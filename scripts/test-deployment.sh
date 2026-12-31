@@ -19,18 +19,21 @@ for kind in scripts unraid compose uv; do
         [[ ! -e arrporter.conf && -f sonarr/pack_recovery.py && -f upload_cleanup/run-local.sh ]]
         if [[ $kind == scripts ]]; then
             [[ ! -e sonarr/web && ! -e sonarr/recovery_ui.py && ! -e sonarr/ui_sources.py && ! -e Dockerfile ]]
+            [[ ! -e sonarr/ui_logs.py && ! -e scripts/publish_hooks.py ]]
         else
             [[ $(python3 -IB sonarr/recovery_ui.py --version) == "ArrPorter v$version" ]]
         fi
         if [[ $kind == unraid ]]; then
             bash -n deploy/unraid/install.sh
+            grep -q '<Repository>ghcr.io/xelator23/arrporter:latest</Repository>' deploy/unraid/ArrPorter.xml
+            if grep -q -- '--pull=never' deploy/unraid/ArrPorter.xml; then exit 1; fi
             python3 -c 'from xml.etree import ElementTree as E; xml=E.parse("deploy/unraid/ArrPorter.xml"); assert xml.findtext("Icon").endswith(".png") and xml.findtext("WebUI").startswith("http://")'
         fi
     )
 done
 cd "$testroot/compose/arrporter"
 export COMPOSE_PROJECT_NAME="arrporter-test-$$"
-printf 'services:\n  ui:\n    image: %s:ci\n' "$COMPOSE_PROJECT_NAME" > compose.override.yaml
+printf 'services:\n  ui:\n    image: %s:ci\n    build: .\n    pull_policy: build\n' "$COMPOSE_PROJECT_NAME" > compose.override.yaml
 cp arrporter.conf.example arrporter.conf
 cp sonarr/filters.conf.example sonarr/filters.conf
 cp radarr/filters.conf.example radarr/filters.conf
@@ -39,6 +42,7 @@ export ARRPORTER_DATA="$testroot/data" ARRPORTER_HOST=127.0.0.1 ARRPORTER_PORT=1
 export ARRPORTER_UID="$(id -u)" ARRPORTER_GID="$(id -g)"
 mkdir -p "$ARRPORTER_DATA"/arrporter-transit/{radarr,sonarr}/{_state,_events,_logs}
 bash scripts/prepare-ui.sh "$ARRPORTER_UID:$ARRPORTER_GID"
+docker compose -f compose.yaml config --images | grep -Fx ghcr.io/xelator23/arrporter:latest
 docker compose config -q
 cleanup_check() {
     docker compose logs --tail 8 ui || true
@@ -64,7 +68,7 @@ for attempt in range(60):
         time.sleep(0.5)
 else:
     raise SystemExit('Health check failed')
-for path in ('/', '/icon.png', '/app.js', '/style.css'):
+for path in ('/', '/icon.png', '/arrporter-logo.png', '/app.js', '/style.css'):
     assert urlopen(origin+path).status == 200
 raw = urlopen(origin+'/api/jobs').read()
 assert b'do-not-export-this' not in raw
@@ -100,6 +104,40 @@ post(action='sources', version=saved['sources']['version'], items=[])
 cleared = json.loads(urlopen(origin+'/api/jobs').read())
 assert cleared['sources']['items'] == [] and len(cleared['activity']['jobs']) == 3
 assert all(job['sourceIndex'] == -1 for job in cleared['activity']['jobs'])
+from urllib.error import HTTPError
+for service in ('radarr','sonarr'):
+    job = 'd' * 64
+    log = base / service / '_logs' / (job + '.log')
+    url = origin + '/api/log/' + service + '/' + job
+    try:
+        urlopen(url)
+    except HTTPError as exc:
+        assert exc.code == 404
+    else:
+        raise AssertionError('No log expected before first write')
+    log.write_text('Extras: 3 aktuelle Dateien übernommen.\nAPI_KEY=do-not-export-this\n')
+    response = urlopen(url)
+    assert response.headers['Cache-Control'] == 'no-store'
+    body = response.read()
+    assert b'do-not-export-this' not in body
+    assert json.loads(body)['lines'][0].startswith('Extras: 3') and json.loads(body)['redacted']
+    with log.open('a') as out:
+        out.write('ERROR: Abbruch in Zeile 123.\n')
+    assert json.loads(urlopen(url).read())['lines'][-1].endswith('123.')
+print('PASS: Radarr and Sonarr logs by ID, redaction, refresh, absent logs')
 print('PASS: independent Blackholes, legacy logs, durable source settings, jobs retained')
 print('PASS: isolated HTTP UI, shared config, recovery modes, filters and packaged scripts')
 PY
+test -L config/live
+for hook in sonarr/sonarr-uppollo.sh radarr/radarr-import-chain.sh; do
+    [[ $(config/live/"$hook" --version) == "ArrPorter v$version" ]]
+done
+for app in radarr sonarr; do
+    test config/live/"$app"/filters.conf -ef "$app"/filters.conf
+    test -x config/live/upload_cleanup/"$app"/cleanup-confirmed.sh
+done
+test config/live/arrporter.conf -ef arrporter.conf
+snapshot=$(readlink config/live)
+docker compose exec -T ui python3 -IB /app/scripts/publish_hooks.py | grep 'Hooks bereit'
+[[ $(readlink config/live) == "$snapshot" ]]
+echo "PASS: both hook entrypoints, config, filters and cleanup in $snapshot"

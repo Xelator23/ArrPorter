@@ -12,7 +12,13 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - run: test "$GITHUB_REF_NAME" = "v$(cat VERSION)"
+      - name: Verify stable version and commit on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "$GITHUB_REF_NAME" = "v$(cat VERSION)"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/compare/$GITHUB_SHA...main" --jq .merge_base_commit.sha)" = "$GITHUB_SHA"
       - run: bash scripts/test.sh
       - run: bash scripts/test-deployment.sh
   publish:
@@ -31,3 +37,42 @@ jobs:
         run: |
           gh release create "$GITHUB_REF_NAME" --verify-tag --title "ArrPorter $GITHUB_REF_NAME" \
             --notes-file docs/RELEASE.md dist/*.tar.gz dist/SHA256SUMS
+  image:
+    if: github.repository == 'Xelator23/ArrPorter'
+    needs: publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      contents: read
+      packages: write
+    concurrency: arrporter-stable-image
+    env:
+      IMAGE: ghcr.io/xelator23/arrporter
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Build and verify the versioned image
+        run: |
+          version=$(cat VERSION)
+          docker build --label "org.opencontainers.image.version=$version" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" -t "$IMAGE:$version" .
+          test "$(docker run --rm --network none --read-only "$IMAGE:$version" --version)" = "ArrPorter v$version"
+      - name: Publish stable image and advance latest only for the newest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(cat VERSION)
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          trap 'docker logout ghcr.io' EXIT
+          docker push "$IMAGE:$version"
+          newest=$(gh release list --exclude-pre-releases --exclude-drafts --limit 100 --json tagName --jq '.[].tagName' |
+            grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)
+          if [[ "$newest" == "$GITHUB_REF_NAME" ]]; then
+            docker tag "$IMAGE:$version" "$IMAGE:latest"
+            docker push "$IMAGE:latest"
+          fi
+      - name: Check anonymous access to the package
+        run: |
+          docker manifest inspect "$IMAGE:$(cat VERSION)" >/dev/null ||
+            echo "::warning::Check package visibility on GitHub. Anonymous pulls are currently unavailable."

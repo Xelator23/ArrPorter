@@ -1,8 +1,15 @@
 #!/usr/bin/env bash
 # Single Radarr hook: extras first, transit second. Keep siblings together.
 set -Eeuo pipefail
-HERE=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+# Pin this invocation to one physical release even if config/live changes.
+unset CDPATH
+HERE=$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 if [[ ${1:-} == --version ]]; then printf 'ArrPorter v%s\n' "$(<"$HERE/../VERSION")"; exit 0; fi
+if (( EUID == 0 )) && [[ ${HERE%/*} =~ /versions/[0-9]+\.[0-9]+\.[0-9]+-[0-9a-f]{16}$ ]]; then
+    echo 'ERROR: Veröffentlichte Hooks nur als Dienstbenutzer ohne Root-Rechte ausführen.' >&2
+    exit 1
+fi
+export PYTHONDONTWRITEBYTECODE=1
 case "${radarr_eventtype:-}" in
     Test)
         bash "$HERE/radarr_move_extras.sh"

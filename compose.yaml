@@ -1,12 +1,12 @@
 name: arrporter
 services:
   ui:
-    image: arrporter-ui:1.1.0
-    build: .
-    pull_policy: build
+    image: "${ARRPORTER_IMAGE:-ghcr.io/xelator23/arrporter:latest}"
+    pull_policy: "${ARRPORTER_PULL_POLICY:-always}"
     user: "${ARRPORTER_UID:-99}:${ARRPORTER_GID:-100}"
     environment:
       ARRPORTER_HOST: "${ARRPORTER_HOST:-127.0.0.1}"
+      ARRPORTER_PUBLISH_HOOKS: "${ARRPORTER_PUBLISH_HOOKS:-true}"
     ports:
       - "${ARRPORTER_HOST:-127.0.0.1}:${ARRPORTER_PORT:-8781}:8781"
     volumes:

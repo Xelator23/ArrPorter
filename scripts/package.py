@@ -13,9 +13,10 @@ import tarfile
 ROOT = Path(__file__).resolve().parents[1]
 UI_FILES = {
     'sonarr/recovery_ui.py', 'sonarr/ui_settings.py', 'sonarr/ui_activity.py',
-    'sonarr/ui_sources.py', 'scripts/prepare-ui.sh', 'assets/arrporter-icon.png',
+    'sonarr/ui_sources.py', 'sonarr/ui_logs.py', 'scripts/prepare-ui.sh',
 }
-CORE = {'README.md', 'CHANGELOG.md', 'VERSION', 'arrporter.conf.example', 'assets/arrporter-xelavie.png'}
+CORE = {'README.md', 'CHANGELOG.md', 'VERSION', 'arrporter.conf.example',
+        'assets/arrporter-banner.png', 'assets/arrporter-logo.png', 'assets/arrporter-icon.png'}
 FORMATS = ('scripts', 'unraid', 'compose', 'uv')
 
 
@@ -25,7 +26,7 @@ def include(name, target):
         return True
     if name in UI_FILES or name.startswith('sonarr/web/'):
         return target != 'scripts'
-    if name in ('Dockerfile', '.dockerignore'):
+    if name in ('Dockerfile', '.dockerignore', 'scripts/publish_hooks.py', 'scripts/docker-entrypoint.sh'):
         return target in ('compose', 'unraid')
     if name in ('deploy/unraid/ArrPorter.xml', 'deploy/unraid/install.sh'):
         return target == 'unraid'
@@ -50,8 +51,8 @@ def package(out):
     if not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', version):
         raise SystemExit('Invalid VERSION')
     for path in ('compose.yaml', 'deploy/unraid/ArrPorter.xml'):
-        if f'arrporter-ui:{version}'.encode() not in files[path]:
-            raise SystemExit(f'Update version in {path}')
+        if b'ghcr.io/xelator23/arrporter:latest' not in files[path]:
+            raise SystemExit(f'Check container image in {path}')
     out.mkdir(parents=True, exist_ok=True)
     sums = []
     for target in FORMATS:

@@ -151,8 +151,8 @@ h3{overflow-wrap:anywhere}
 .diagram .input-node[aria-pressed=true] svg{color:#7cffe1}
 .diagram .arr svg{width:clamp(18px,4.52cqi,27px);height:auto}
 .diagram .arr{left:26%;width:18%}
-.diagram .to-sonarr{top:26%;--wire:#3194c9}
-.diagram .to-radarr{top:71%;--wire:#ad8340}
+.diagram .to-sonarr{top:71%;--wire:#3194c9}
+.diagram .to-radarr{top:26%;--wire:#ad8340}
 .diagram .to-uppollo{left:81.3%;top:48.35%;width:18.7%;--wire:#45c6ad}
 .diagram .to-transit{left:64%;top:48.35%;transform:translate(-50%,-50%);width:29%;height:172px;display:flex;flex-direction:column;justify-content:center;gap:0;background:transparent;box-shadow:none;border:0;font-size:13px;font-weight:650;letter-spacing:-.015em}
 .diagram .to-transit >svg{width:100%;height:auto;max-height:150px;overflow:visible}
@@ -183,7 +183,7 @@ h3{overflow-wrap:anywhere}
  .diagram svg.lines.desktop{display:none}
  .diagram .input-node svg{width:clamp(14px,4.8cqi,18px)}
  .diagram .arr{left:0;width:27%;top:46%;height:44px;font-size:clamp(11.2px,3.35cqi,13px);border-radius:9px}
- .diagram .to-radarr{top:80%}
+ .diagram .to-sonarr{top:80%}
  .diagram .to-uppollo{left:72%;width:28%;top:63%}
  .diagram .to-transit{left:50%;width:38%;height:130px;top:63%;font-size:12px}
  .diagram .to-transit svg{max-height:130px}
@@ -224,7 +224,8 @@ h3{overflow-wrap:anywhere}
 [hidden] {display:none!important}
 :focus-visible {outline:2px solid var(--a);outline-offset:2px}
 .symbols{position:absolute}
-.brand img{width:34px;aspect-ratio:1;border-radius:22%}
+.brand img{width:100%;height:auto;border-radius:9px}
+.side .brand{width:calc(100% - 14px);max-width:154px}
 .side{position:sticky;top:0;max-height:100dvh;overflow-y:auto}
 .version{font-size:12px;color:var(--sub);font-variant-numeric:tabular-nums;font-weight:450;letter-spacing:0}
 .brand .version{font-size:11px}
@@ -321,9 +322,30 @@ dialog::backdrop{background:#010a18a0;backdrop-filter:blur(4px)}
 .facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(168px,100%),1fr));gap:16px 27px}
 .fact dt{font-size:12px;color:var(--sub);margin-bottom:4px}
 .fact dd{font-weight:550;overflow-wrap:anywhere}
-details{border-top:1px solid var(--line);padding-top:13px;font-size:12px;color:var(--sub)}
-summary{cursor:pointer}
-details code{display:block;overflow-wrap:anywhere;margin-top:8px}
+.identity-bar{border-top:1px solid var(--line);padding-top:10px;display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.identity-bar .job-id{flex:0 1 auto}
+.identity-bar .outline{margin-top:5px;color:var(--a)}
+.job-id{font-size:12px;color:var(--sub)}
+.job-id .icon-btn{width:28px;height:28px;--isz:15px}
+.job-id code{display:block;overflow-wrap:anywhere;user-select:all;letter-spacing:0;color:var(--ink)}
+.job-log{width:min(980px,94vw);max-height:92dvh;padding:18px 22px;overscroll-behavior:contain}
+.job-log h2 .ico{--isz:22px;color:var(--a)}
+.job-log p{margin:4px 0 16px}
+.log-bar{display:flex;justify-content:space-between;align-items:center;gap:10px;border-top:1px solid var(--line);padding:11px 0}
+.log-bar button{flex-shrink:0}
+.log-lines{margin:0;padding:16px;background:var(--floor);border:1px solid var(--line);border-radius:9px;
+  white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.65 Consolas,monospace;letter-spacing:0;
+  overflow:auto;max-height:55dvh;overscroll-behavior:contain;tab-size:4;unicode-bidi:plaintext}
+.log-lines:focus-visible{outline:2px solid var(--a);outline-offset:2px}
+.job-log .job-id{margin-top:10px}
+@media(max-width:540px){
+  .facts{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+  .fact dd{font-size:13px}
+  .job-log{padding:10px 13px 15px}
+  .log-bar{align-items:flex-start;flex-wrap:wrap}
+  .log-lines{font-size:12px;padding:10px;max-height:44dvh}
+  .identity-bar .outline{margin-top:0;width:100%}
+}
 .choice{display:flex;gap:9px;align-items:center;justify-content:flex-end;flex-wrap:wrap}
 .recovery-actions{border-top:1px solid var(--line);padding-top:14px}
 .pref .ap-grow{min-width:0}
@@ -372,7 +394,7 @@ label[for=release-name]{display:block;font-size:13px;font-weight:550}
   .jobline .js,.r-time{font-size:12px}
 }
 @media(max-width:900px){
-  .brand img{width:28px}
+  .mobilehead .brand{width:clamp(94px,30vw,117px);flex-shrink:0}
   .job-tools{grid-template-columns:repeat(3,minmax(0,1fr))}
   .job-tools .search{grid-column:1/-1}
 }

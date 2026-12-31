@@ -21,6 +21,7 @@ ROOT = HERE.parent
 sys.path.insert(0, str(HERE))
 from recovery_mode import config_root
 import ui_activity
+import ui_logs
 import ui_settings
 import ui_sources
 
@@ -31,6 +32,7 @@ TYPES = {'.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8',
 WEB = HERE / 'web'
 FILES = {p.name: p for p in WEB.iterdir() if p.suffix in TYPES and p.is_file() and p.resolve() == p}
 FILES['icon.png'] = ROOT / 'assets' / 'arrporter-icon.png'
+FILES['arrporter-logo.png'] = ROOT / 'assets' / 'arrporter-logo.png'
 ACTIONS = {'dry-run', 'apply', 'ignore', 'restore'}
 NETWORKS = tuple(ipaddress.ip_network(n) for n in ('127.0.0.0/8', '10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16'))
 MAX_BODY = 128 * 1024
@@ -226,10 +228,18 @@ class Handler(BaseHTTPRequestHandler):
             if name in FILES:
                 file = FILES[name]
                 return self.reply(200, file.read_bytes(), TYPES[file.suffix])
-            if self.path == '/api/jobs':
+            log_request = re.fullmatch(r'/api/log/(radarr|sonarr)/([0-9a-f]{64})', self.path)
+            if self.path == '/api/jobs' or log_request:
                 if not self.server.readers.acquire(blocking=False):
                     return self.reply(503, {'error': 'Bitte in Kürze erneut laden.'})
                 try:
+                    if log_request:
+                        bases = transit_bases()
+                        try:
+                            log = ui_logs.read_log(bases, *log_request.groups())
+                        except FileNotFoundError:
+                            return self.reply(404, {'error': 'Kein lesbares Protokoll für diesen Auftrag gefunden.'})
+                        return self.reply(200, log)
                     return self.reply(200, dict(overview(), csrf=self.server.csrf))
                 finally:
                     self.server.readers.release()

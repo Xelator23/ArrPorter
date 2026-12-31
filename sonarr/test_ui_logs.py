@@ -1,0 +1,180 @@
+"""Offline job-log privacy, bounded reads and Linux filesystem checks."""
+import json
+import os
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import ui_logs as logs
+
+
+JOB = 'a' * 64
+NOW = '2026-03-10T11:40:00Z '
+START = NOW + 'START: Modus=false (true=Test), Job=' + JOB
+END = NOW + 'ERROR: Abbruch in Zeile 239.'
+
+
+def transcript(data):
+    with tempfile.TemporaryFile() as stream:
+        size = stream.write(data)
+        stream.seek(0)
+        rows, truncated = logs._window(stream.fileno(), size)
+    return logs._format(rows, truncated, JOB)
+
+
+class TranscriptTests(unittest.TestCase):
+    def test_radarr_import(self):
+        lines = [
+            START, NOW + 'Quelle: blackhole; Client-Typ: usenet blackhole',
+            NOW + 'Client-Name: Büro [B] & OCH', 'Extras: 3 aktuelle Dateien übernommen.',
+            'xREL: HTTP 403 bei api.xrel.to. Wechsel zu api-alternate.xrel.top.',
+            'srrDB OK: Test.2026-G, 4 Dateinamen, Pfade und CRC32-Prüfsummen stimmen überein.',
+            NOW + 'Prüfung OK: Release=Test; Video=/private path/Film.mkv; Kategorie=null; NFO=true',
+            NOW + 'Transit: directory; Pfad=/private path/Film',
+            NOW + 'HTTP 200: Übergabe beantwortet. Verarbeitung NICHT bestätigt; Transit bleibt erhalten.',
+            NOW + 'Status: /private path/status.json',
+        ]
+        result = transcript(('\n'.join(lines) + '\n').encode())
+        self.assertTrue(result['redacted'])
+        self.assertFalse(result['truncated'])
+        public = result['lines']
+        self.assertEqual(public[:4], lines[:4])
+        self.assertIn('HTTP 403', public[4])
+        self.assertIn('4 Dateinamen', public[5])
+        self.assertIn('Transit: directory', public[7])
+        self.assertEqual(public[8], lines[8])
+        self.assertNotIn('private', str(result))
+        self.assertNotIn('xrel.to', str(result))
+
+    def test_sonarr_preserves_status_and_filter_reason(self):
+        lines = [
+            NOW + 'GRAB gespeichert: ' + JOB,
+            NOW + 'Zusatzzeile aus fremdem Programm',
+            NOW + 'PLAN OK: SeasonPack; 12 Videos; 1 Extras; Job=' + JOB + '; Path=/secret',
+            NOW + 'ERROR: FILTER: Gesperrter tag: COMPLETE',
+            NOW + 'QUEUED: Ein Auftrag an upPollo übergeben. Transit bleibt bis zum geprüften Cleanup erhalten. Job=' + JOB,
+        ]
+        result = transcript('\r\n'.join(lines).encode())
+        public = result['lines']
+        self.assertEqual(public[0], lines[0])
+        self.assertEqual(public[1], NOW + logs.HIDDEN)
+        self.assertIn('12 Videos; 1 Extras', public[2])
+        self.assertNotIn('secret', str(result))
+        self.assertEqual(public[3:], lines[3:])
+
+    def test_no_raw_diagnostics_credentials_or_controls(self):
+        rows = [
+            'ERROR: HTTP 401 response: private', 'curl: (6) Could not resolve host: private',
+            'ERROR: Invalid header value b"private"', 'Authorization: Basic cHJpdmF0ZQ==',
+            'DEBUG: FTP://user:private@host/', 'ERROR: srrDB: Abruf von https://private.invalid/key',
+            'Client-Name: Bearer private', 'Client-Name: ftp://private', 'Client-Name: 192.168.10.1',
+            'SKIP: Gesperrte Gruppe: API-Key private', 'ERROR: qBittorrent cookie SID=private',
+            'WARNING: password private', 'ERROR: secret=private', 'ERROR: token private',
+            'ERROR: {"password":"private"}', r'ERROR: C:\Users\private\AppData',
+            'ERROR: /data/private/Film 1.mkv', 'ERROR: [fe80::1]', 'ERROR: 203.0.113.8',
+            'Client-Name: private\x00', 'ERROR: \x1b[31mprivate', 'ERROR: private\u202e',
+        ]
+        data = ('\n'.join(rows) + '\n').encode() + b'ERROR: \xffprivate\n'
+        result = transcript(data)
+        self.assertTrue(result['redacted'])
+        body = json.dumps(result)
+        for word in ('private', 'cHJpdmF0ZQ', 'SID', 'token', 'secret', '192.168', 'fe80', '203.0.113'):
+            self.assertNotIn(word, body)
+        self.assertIn('HTTP 401', body)
+
+    def test_empty_short_and_oversized(self):
+        self.assertEqual(transcript(b''), dict(lines=[], redacted=False, truncated=False))
+        self.assertEqual(transcript(END.encode()), dict(lines=[END], redacted=False, truncated=False))
+        self.assertEqual(transcript(b'x' * (logs.MAX_LINE + 1))['lines'], [logs.HIDDEN])
+        for count in (300, 18000):
+            data = (START + '\n' + ('Extras: 2 aktuelle Dateien übernommen.\n' * count) + END).encode()
+            result = transcript(data)
+            self.assertTrue(result['truncated'])
+            self.assertFalse(result['redacted'])
+            self.assertEqual(len(result['lines']), logs.MAX_LINES)
+            self.assertEqual((result['lines'][0], result['lines'][-1]), (START, END))
+
+    def test_never_return_partial_lines_at_a_tail_cut(self):
+        data = (START + '\n' + 'x' * 125000 + END + '\n' + START).encode()
+        with patch.object(logs.os, 'read', wraps=os.read) as read:
+            result = transcript(data)
+        self.assertLessEqual(sum(call.args[1] for call in read.call_args_list), logs.HEAD + logs.TAIL + 1)
+        self.assertTrue(result['truncated'])
+        self.assertEqual(result['lines'], [START, START])
+
+
+@unittest.skipUnless(hasattr(os, 'O_PATH'), 'Linux openat')
+class LogPathTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        self.base = self.root / 'sonarr'
+        self.logs = self.base / '_logs'
+        self.logs.mkdir(parents=True)
+        self.log = self.logs / (JOB + '.log')
+        self.bases = {'sonarr': self.base}
+
+    def reject(self, service='sonarr', job=JOB):
+        with self.assertRaises(FileNotFoundError) as failed:
+            logs.read_log(self.bases, service, job)
+        self.assertIsNone(failed.exception.filename)
+        self.assertEqual(str(failed.exception), 'Auftragsprotokoll nicht verfügbar.')
+
+    def test_scope_and_names(self):
+        self.reject()
+        self.log.write_text(START + '\n', encoding='utf-8')
+        self.assertEqual(logs.read_log(self.bases, 'sonarr', JOB)['lines'], [START])
+        self.bases['radarr'] = self.root / 'radarr'
+        (self.bases['radarr'] / '_logs').mkdir(parents=True)
+        (self.bases['radarr'] / '_logs' / self.log.name).write_text(END, encoding='utf-8')
+        self.assertEqual(logs.read_log(self.bases, 'radarr', JOB)['lines'], [END])
+        for job in ['../' + JOB, JOB.upper(), JOB + '\n', 'cleanup', 'f' * 65, JOB + '.log', None, []]:
+            self.reject(job=job)
+        for service in ('../sonarr', str(self.base), 'unknown', None, []):
+            self.reject(service=service)
+        self.log.chmod(0)
+        self.reject()
+        for bad in (Path('/'), Path('.'), self.base / 'other' / '..'):
+            self.bases['sonarr'] = bad
+            self.reject()
+
+    def test_links_fifo_socket_and_redirected_parents(self):
+        import socket
+        target = self.root / 'private'
+        target.write_text(END, encoding='utf-8')
+        for link in (os.symlink, os.link):
+            link(target, self.log)
+            self.reject()
+            self.log.unlink()
+        os.mkfifo(self.log)
+        self.reject()
+        self.log.unlink()
+        with socket.socket(socket.AF_UNIX) as server:
+            server.bind(str(self.root / 'socket'))
+            (self.root / 'socket').rename(self.log)
+            self.reject()
+        self.log.unlink()
+        self.log.write_text(END, encoding='utf-8')
+        moved = self.logs.rename(self.root / 'elsewhere')
+        self.logs.symlink_to(moved, target_is_directory=True)
+        self.reject()
+        self.logs.unlink()
+        moved.rename(self.logs)
+        (self.root / 'redirect').symlink_to(self.root, target_is_directory=True)
+        self.bases['sonarr'] = self.root / 'redirect' / 'sonarr'
+        self.reject()
+
+    def test_reject_replacement_between_open_and_return(self):
+        self.log.write_text(START, encoding='utf-8')
+        original = logs._window
+
+        def swapped(fd, size):
+            data = original(fd, size)
+            self.log.rename(self.root / 'old')
+            self.log.write_text(END, encoding='utf-8')
+            return data
+
+        with patch.object(logs, '_window', swapped):
+            self.reject()
