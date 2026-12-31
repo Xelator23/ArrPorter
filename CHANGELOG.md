@@ -2,6 +2,11 @@
 
 [Zur Projektübersicht](README.md) · [Bestehende Installation aktualisieren](docs/ANLEITUNG.md#7-updates-und-bestehende-installationen) · [Alle Commits](https://github.com/Xelator23/ArrPorter/commits/main/)
 
+## v1.2.2
+
+- **Letzte Aufträge** und die Transitsumme aktualisieren sich bei neuen Importen, Statuswechseln und Bereinigungen automatisch. Die Übersicht prüft alle drei Sekunden auf Änderungen und behält den Quellenfilter bei.
+- Auf anderen Seiten und in ausgeblendeten Tabs pausiert die Prüfung. Beim Zurückkehren wird die Übersicht direkt neu geladen. Falls die Verbindung kurz ausfällt, bleiben die letzten Daten sichtbar.
+
 ## v1.2.1
 
 - **Im Transit** zählt vorhandene Dateien anhand der Radarr- und Sonarr-Aufträge. Historische Größenangaben, wiederverwendete Pfade und alte Sonarr-Übergabemeldungen verfälschen die Summe nicht mehr. Die Auftragsdetails erklären fehlende oder nicht prüfbare Dateien.

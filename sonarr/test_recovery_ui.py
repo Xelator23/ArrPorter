@@ -54,6 +54,9 @@ class RecoveryHTTPTests(unittest.TestCase):
     def test_no_login_and_reject_untrusted_hosts(self):
         for bad in ['evil.invalid', '127.0.0.1.invalid:8781', 'user@127.0.0.1', '127.0.0.1/path']:
             self.assertEqual(self.request('/api/jobs', Host=bad)[0], 403)
+            self.assertEqual(self.request('/api/changes', Host=bad)[0], 403)
+        self.assertEqual(self.request('/api/changes', **{'Sec-Fetch-Site': 'cross-site'})[0], 403)
+        self.assertEqual(self.request('/api/changes?path=/tmp')[0], 404)
         self.assertEqual(self.request('/', **{'Sec-Fetch-Site': 'cross-site'})[0], 403)
         code, headers, body = self.request('/healthz')
         self.assertEqual(code, 200)
@@ -62,6 +65,70 @@ class RecoveryHTTPTests(unittest.TestCase):
         self.assertFalse(self.server.verify_request(None, ('198.51.100.1', 80)))
         self.assertTrue(self.server.verify_request(None, ('192.168.3.2', 80)))
         self.invoke.assert_not_called()
+
+    def changes(self):
+        code, headers, body = self.request('/api/changes')
+        self.assertEqual(code, 200)
+        self.assertEqual(headers['Cache-Control'], 'no-store')
+        result = json.loads(body)
+        self.assertEqual(set(result), {'revision'})
+        self.assertIsInstance(result['revision'], str)
+        self.assertNotIn(JOB.encode(), body)
+        return result['revision']
+
+    def test_changes_track_both_services_without_rerunning_overview(self):
+        self.invoke.return_value = {'jobs': []}
+        with tempfile.TemporaryDirectory() as root, \
+                patch.object(ui.ui_settings, 'read_settings', return_value={}), \
+                patch.object(ui.ui_sources, 'read_sources', return_value={'items': []}), \
+                patch.object(ui, 'transit_bases') as load:
+            bases = load.return_value = {s: Path(root).resolve() / s for s in ('radarr', 'sonarr')}
+            for base in bases.values():
+                for folder in ('_state', '_events', '_logs'):
+                    (base / folder).mkdir(parents=True)
+            movie = bases['radarr'] / '_state' / (JOB + '.json')
+            log = bases['sonarr'] / '_logs' / (JOB + '.log')
+            cleanup = bases['radarr'] / '_logs' / 'cleanup.log'
+            new_log = bases['radarr'] / '_logs' / ('b' * 64 + '.log')
+            event = bases['sonarr'] / '_events' / JOB
+            event.mkdir()
+            log.write_text('Import\n')
+            cleanup.write_text('Start\n')
+            movie.write_text('{"status":"preparing"}')
+            first = json.loads(self.request('/api/jobs')[2])['revision']
+            self.assertEqual(self.changes(), first)
+            # A second tab with the same data must not trigger an endless refresh loop.
+            self.assertEqual(json.loads(self.request('/api/jobs')[2])['revision'], first)
+            with patch.object(ui.ui_activity, 'snapshot', side_effect=AssertionError('unexpected scan')):
+                for path, content in ((log, 'Import\nERROR\n'), (movie, '{"status":"cleaned"}'),
+                                      (cleanup, 'Start\nEnd\n'), (event / 'plan.json', '{}'),
+                                      (new_log, 'New\n')):
+                    before = self.changes()
+                    path.write_text(content)
+                    if path.parent == event or path == new_log:
+                        os.utime(path.parent, (1600000000, 1600000000))
+                    self.assertNotEqual(self.changes(), before, path)
+            self.assertEqual(load.call_count, 2)
+            self.assertEqual(self.invoke.call_count, 2)
+            self.assertEqual(json.loads(self.request('/api/jobs')[2])['revision'], self.changes())
+
+    def test_change_during_slow_list_is_not_lost(self):
+        with tempfile.TemporaryDirectory() as root, \
+                patch.object(ui.ui_settings, 'read_settings', return_value={}), \
+                patch.object(ui.ui_sources, 'read_sources', return_value={'items': []}), \
+                patch.object(ui, 'transit_bases', return_value={'sonarr': Path(root).resolve()}):
+            folder = Path(root) / '_logs'
+            folder.mkdir()
+            log = folder / (JOB + '.log')
+            log.write_text('Start\n')
+
+            def slow_list(action):
+                log.write_text('Start\nDone\n')
+                return {'jobs': []}
+
+            self.invoke.side_effect = slow_list
+            first = json.loads(self.request('/api/jobs')[2])['revision']
+            self.assertNotEqual(self.changes(), first)
 
     def test_log_route_allows_only_a_service_and_a_job(self):
         url = '/api/log/radarr/' + JOB

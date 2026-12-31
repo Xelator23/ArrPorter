@@ -84,8 +84,32 @@ def public_message(value):
     return ui_activity._text(value) or 'Details im lokalen Auftragsprotokoll prüfen.'
 
 
-def overview():
+class ActivityWatch:
+    """Keep only a bounded set of metadata probes, never a shared copy of job data."""
+    def __init__(self, paths=()):
+        self.stamps = {}
+        for path in paths:
+            self.watch(path)
+
+    def watch(self, path, meta=None):
+        try:
+            if meta is None:
+                meta = path.lstat()
+            stamp = (meta.st_dev, meta.st_ino, meta.st_mtime_ns, meta.st_size)
+        except OSError as exc:
+            stamp = exc.errno
+        self.stamps[path] = stamp
+
+    def revision(self):
+        # A process-local change hint, independent of directory iteration order.
+        return str(hash(tuple(sorted(self.stamps.items()))))
+
+
+def overview(watch):
     warnings = []
+    config = config_root(ROOT)
+    watch(config / 'arrporter.conf')
+    watch(config / 'sources.json')
     if os.getenv('ARRPORTER_HOOKS_WARNING') == '1':
         warnings.append('Skripte unter config/live konnten nicht aktualisiert werden. '
                         'Bitte das ArrPorter-Containerlog prüfen. Die bisherigen Skriptpfade bleiben nutzbar.')
@@ -98,7 +122,7 @@ def overview():
     if not bases:
         warnings.append('Keine Transitpfade gefunden. Prüfe arrporter.conf und die eingebundenen Verzeichnisse.')
     try:
-        result['activity'] = ui_activity.snapshot(bases)
+        result['activity'] = ui_activity.snapshot(bases, watch=watch)
     except (ValueError, RuntimeError, OSError):
         result['activity'] = dict(jobs=[], services={}, truncated=False)
         warnings.append('Die letzten Aufträge sind momentan nicht lesbar.')
@@ -174,6 +198,7 @@ class Server(ThreadingHTTPServer):
             self.hosts.add('localhost')
         self.csrf = secrets.token_urlsafe(32)
         self.writer = threading.Lock()
+        self.watched = ()
         self.readers = threading.BoundedSemaphore(4)
         self.clients = threading.BoundedSemaphore(32)
         super().__init__(address, Handler)
@@ -232,10 +257,12 @@ class Handler(BaseHTTPRequestHandler):
                 file = FILES[name]
                 return self.reply(200, file.read_bytes(), TYPES[file.suffix])
             log_request = re.fullmatch(r'/api/log/(radarr|sonarr)/([0-9a-f]{64})', self.path)
-            if self.path == '/api/jobs' or log_request:
+            if self.path in ('/api/jobs', '/api/changes') or log_request:
                 if not self.server.readers.acquire(blocking=False):
                     return self.reply(503, {'error': 'Bitte in Kürze erneut laden.'})
                 try:
+                    if self.path == '/api/changes':
+                        return self.reply(200, {'revision': ActivityWatch(self.server.watched).revision()})
                     if log_request:
                         bases = transit_bases()
                         try:
@@ -243,7 +270,10 @@ class Handler(BaseHTTPRequestHandler):
                         except FileNotFoundError:
                             return self.reply(404, {'error': 'Kein lesbares Protokoll für diesen Auftrag gefunden.'})
                         return self.reply(200, log)
-                    return self.reply(200, dict(overview(), csrf=self.server.csrf))
+                    changes = ActivityWatch()
+                    result = overview(changes.watch)
+                    self.server.watched = tuple(changes.stamps)
+                    return self.reply(200, dict(result, revision=changes.revision(), csrf=self.server.csrf))
                 finally:
                     self.server.readers.release()
             if self.path == '/healthz':
@@ -274,6 +304,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         try:
             self.request_api(self.command == 'POST')
+        except (BrokenPipeError, ConnectionResetError):
+            return  # The browser can cancel an in-flight read when leaving the dashboard.
         except (json.JSONDecodeError, UnicodeError, RecursionError):
             self.reply(400, {'error': 'Ungültiges JSON.'})
         except ValueError as exc:

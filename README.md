@@ -1,6 +1,6 @@
 ![ArrPorter · P2 Datenfluss](assets/arrporter-banner.png)
 
-# ArrPorter v1.2.1
+# ArrPorter v1.2.2
 
 **Originalname bleibt. Release kommt an.** Radarr und Sonarr können Videos beim Import umbenennen. ArrPorter legt im Transit einen Hardlink mit dem ursprünglichen Dateinamen an und übergibt das Release an upPollo. Das funktioniert unter Linux mit und ohne Docker. Bibliothek und Transit müssen Hardlinks auf demselben Dateisystem erlauben.
 
@@ -12,12 +12,12 @@ Wähle ein Paket. Alle vier enthalten dieselben Importskripte für Radarr und So
 
 | Download | Einrichtung |
 |---|---|
-| [Nur Skripte](https://github.com/Xelator23/ArrPorter/releases/download/v1.2.1/ArrPorter-v1.2.1-scripts.tar.gz) | [Importskripte unter Linux](docs/ANLEITUNG.md) |
-| [Skripte und Unraid-Vorlage](https://github.com/Xelator23/ArrPorter/releases/download/v1.2.1/ArrPorter-v1.2.1-unraid.tar.gz) | [Unraid mit :latest und P2-Icon](docs/WEBUI.md#1-unraid-mit-vorlage) |
-| [Skripte und Docker Compose](https://github.com/Xelator23/ArrPorter/releases/download/v1.2.1/ArrPorter-v1.2.1-compose.tar.gz) | [Compose mit eigener .env](docs/WEBUI.md#2-docker-compose-unter-linux) |
-| [Skripte und uv](https://github.com/Xelator23/ArrPorter/releases/download/v1.2.1/ArrPorter-v1.2.1-uv.tar.gz) | [Nativ starten, optional mit systemd](docs/WEBUI.md#3-nativ-unter-linux-mit-uv) |
+| [Nur Skripte](https://github.com/Xelator23/ArrPorter/releases/download/v1.2.2/ArrPorter-v1.2.2-scripts.tar.gz) | [Importskripte unter Linux](docs/ANLEITUNG.md) |
+| [Skripte und Unraid-Vorlage](https://github.com/Xelator23/ArrPorter/releases/download/v1.2.2/ArrPorter-v1.2.2-unraid.tar.gz) | [Unraid mit :latest und P2-Icon](docs/WEBUI.md#1-unraid-mit-vorlage) |
+| [Skripte und Docker Compose](https://github.com/Xelator23/ArrPorter/releases/download/v1.2.2/ArrPorter-v1.2.2-compose.tar.gz) | [Compose mit eigener .env](docs/WEBUI.md#2-docker-compose-unter-linux) |
+| [Skripte und uv](https://github.com/Xelator23/ArrPorter/releases/download/v1.2.2/ArrPorter-v1.2.2-uv.tar.gz) | [Nativ starten, optional mit systemd](docs/WEBUI.md#3-nativ-unter-linux-mit-uv) |
 
-[Release und SHA256SUMS](https://github.com/Xelator23/ArrPorter/releases/tag/v1.2.1) · Installierte Version mit `bash sonarr/sonarr-uppollo.sh --version` oder `bash radarr/radarr-import-chain.sh --version` prüfen.
+[Release und SHA256SUMS](https://github.com/Xelator23/ArrPorter/releases/tag/v1.2.2) · Installierte Version mit `bash sonarr/sonarr-uppollo.sh --version` oder `bash radarr/radarr-import-chain.sh --version` prüfen.
 
 ## Optionale Weboberfläche
 
@@ -25,14 +25,15 @@ Die [Weboberfläche](docs/WEBUI.md) zeigt Aufträge und Quellen, bearbeitet die 
 
 > **HTTP ohne Anmeldung auf Port 8781.** Jeder mit Zugriff kann Einstellungen ändern und Übergaben auslösen. Verwende die UI nur lokal oder im vertrauenswürdigen Heimnetz.
 
-![ArrPorter mit P2-Logo, Energiering und Aufträgen aus Beispieldaten](https://raw.githubusercontent.com/Xelator23/ArrPorter/v1.2.1/assets/dashboard.png)
+![ArrPorter mit P2-Logo, Energiering und Aufträgen aus Beispieldaten](https://raw.githubusercontent.com/Xelator23/ArrPorter/v1.2.2/assets/dashboard.png)
 
 ## Was ist neu?
 
+- **[Letzte Aufträge](docs/WEBUI.md#automatische-aktualisierung)** – Die offene Übersicht erkennt neue Importe, Statuswechsel und Cleanup-Läufe automatisch. Die Transitsumme aktualisiert sich mit der Liste. Deine Quellenauswahl bleibt erhalten.
 - **[Aktueller Transitbestand](docs/WEBUI.md#transitbestand)** – Die Übersicht zählt die tatsächlich vorhandenen Dateien der geladenen Aufträge. Wenn mehrere Übergaben denselben Pfad nutzen, zählt er nur einmal. Die Auftragshistorie bleibt erhalten.
 - **[Quellen](docs/WEBUI.md#quellen-verwalten)** – Die UI erkennt bei älteren Importen auch passende Client-Typen und zeigt, wie viele Aufträge pro Dienst noch keine Zuordnung haben.
 
-- **[Ein Update für UI und Importskripte](docs/WEBUI.md#gemeinsame-updates)** – Unraid und Compose verwenden `ghcr.io/xelator23/arrporter:latest`. Stell Radarr und Sonarr einmal auf die Skripte unter `config/live` um. Ab dann aktiviert ein Container-Update die passende Version für beide Dienste und den Cleanup. Wer eine Version festlegen möchte, verwendet zum Beispiel `:1.2.1`.
+- **[Ein Update für UI und Importskripte](docs/WEBUI.md#gemeinsame-updates)** – Unraid und Compose verwenden `ghcr.io/xelator23/arrporter:latest`. Stell Radarr und Sonarr einmal auf die Skripte unter `config/live` um. Ab dann aktiviert ein Container-Update die passende Version für beide Dienste und den Cleanup. Wer eine Version festlegen möchte, verwendet zum Beispiel `:1.2.2`.
 - **[Auftragsprotokoll](docs/WEBUI.md#auftragsprotokoll)** – Öffne in den Auftragsdetails neben der ID die letzten Meldungen von Radarr oder Sonarr. Die ID lässt sich direkt kopieren. Vertrauliche Angaben werden ausgeblendet.
 - **P2 Datenfluss** – [Logo](assets/arrporter-logo.png), [App-Icon](assets/arrporter-icon.png) und [Banner](assets/arrporter-banner.png) verwenden das gemeinsame Motiv mit dem goldenen und blauen Datenstrom.
 

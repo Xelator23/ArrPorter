@@ -93,7 +93,8 @@ def _relative_parts(item):
 
 
 class _Reader:
-    def __init__(self):
+    def __init__(self, watch=None):
+        self.watch = watch
         self.budget = MAX_BYTES
         self.stats = MAX_STATS
         self.truncated = False
@@ -112,6 +113,9 @@ class _Reader:
                 meta = os.fstat(stream.fileno())
                 if not stat.S_ISREG(meta.st_mode):
                     return ''
+                # Appending to an existing log does not touch the parent directory.
+                if self.watch and (tail or path.parent.name == '_state'):
+                    self.watch(path, meta)
                 limit = min(tail or MAX_RECORD, self.budget)
                 if meta.st_size > limit:
                     if not tail:
@@ -176,6 +180,8 @@ class _Reader:
             raise ValueError  # Includes symlinks, even dangling ones.
         if not os.access(path, os.R_OK | os.X_OK if directory else os.R_OK):
             raise PermissionError
+        if self.watch and directory:
+            self.watch(path, meta)
         return meta
 
     def _present(self, root, kind, items):
@@ -308,6 +314,8 @@ def _job(reader, service, base, job, mtime):
     log = reader.read(base / '_logs' / (job + '.log'), tail=16384)
     event = plan = {}
     if service == 'sonarr' and _directory(folder):
+        if reader.watch:
+            reader.watch(folder)
         event = reader.record(folder / 'latest-event.json') or reader.record(folder / 'grab.json')
         plan = reader.record(folder / 'plan.json') or reader.record(folder / 'recovery-plan.json')
     if not (state or event or plan or log):
@@ -345,16 +353,22 @@ def _job(reader, service, base, job, mtime):
     return row
 
 
-def snapshot(bases: dict[str, Path]) -> dict:
+def snapshot(bases: dict[str, Path], *, watch=None) -> dict:
     jobs, services = [], {}
     truncated = False
     for service in ('radarr', 'sonarr'):
         base = Path(bases.get(service) or '.')
+        # Stamp before reading so a change during the scan triggers another refresh.
+        if watch and service in bases:
+            watch(base)
         available = _directory(base)
         summary = services[service] = dict(available=available, latestAt=None, cleanupAt=None, cleanupStatus='unknown')
         if not available:
             continue
-        reader = _Reader()
+        reader = _Reader(watch)
+        if watch:
+            for name in ('_state', '_logs', '_events'):
+                watch(base / name)
         summary['cleanupAt'], summary['cleanupStatus'] = _cleanup(reader, base / '_logs' / 'cleanup.log')
         for job, mtime in reader.candidates(base):
             row = _job(reader, service, base, job, mtime)

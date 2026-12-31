@@ -73,6 +73,11 @@ for path in ('/', '/icon.png', '/arrporter-logo.png', '/app.js', '/style.css'):
 raw = urlopen(origin+'/api/jobs').read()
 assert b'do-not-export-this' not in raw
 data = json.loads(raw)
+def revision():
+    response = json.loads(urlopen(origin + '/api/changes').read())
+    assert set(response) == {'revision'}
+    return response['revision']
+assert revision() == data['revision']
 assert not data['warnings'], data['warnings']
 assert data['canSetMode'] and data['mode'] == 'manual' and data['dryRun']
 assert all(data['settings'][s]['editable'] for s in ('radarr','sonarr','general'))
@@ -88,11 +93,14 @@ assert 'CLEANUP_INTERVAL=900' in Path('arrporter.conf').read_text()
 assert 'do-not-export-this' in Path('arrporter.conf').read_text()
 assert 'SONARR_PACK_RECOVERY=off' in Path('arrporter.conf').read_text()
 assert 'TEST' in Path('radarr/filters.conf').read_text()
-assert json.loads(urlopen(origin+'/api/jobs').read())['mode']=='off'
+assert revision() != data['revision']
+updated = json.loads(urlopen(origin+'/api/jobs').read())
+assert updated['mode']=='off' and revision() == updated['revision']
 base = Path(os.environ['ARRPORTER_DATA']) / 'arrporter-transit'
 for prefix, name in [('a','JDownloader'), ('b','FTP'), ('c','')]:
     path = base / 'radarr' / '_logs' / (prefix * 64 + '.log')
     path.write_text('Quelle: blackhole; Client-Typ: usenet blackhole\nClient-Name: ' + name + '\n')
+assert revision() != updated['revision']
 rules = data['sources']['items'] + [dict(kind='client',match='jdownloader',name='OCH'),
                                    dict(kind='client',match='FTP',name='FTP-Import')]
 post(action='sources',version=data['sources']['version'],items=rules)
@@ -121,8 +129,11 @@ for service in ('radarr','sonarr'):
     body = response.read()
     assert b'do-not-export-this' not in body
     assert json.loads(body)['lines'][0].startswith('Extras: 3') and json.loads(body)['redacted']
+    stamp = json.loads(urlopen(origin+'/api/jobs').read())['revision']
+    assert revision() == stamp
     with log.open('a') as out:
         out.write('ERROR: Abbruch in Zeile 123.\n')
+    assert revision() != stamp
     assert json.loads(urlopen(url).read())['lines'][-1].endswith('123.')
 print('PASS: Radarr and Sonarr logs by ID, redaction, refresh, absent logs')
 print('PASS: independent Blackholes, legacy logs, durable source settings, jobs retained')
@@ -139,10 +150,13 @@ transit.mkdir()
 assert inventory() == ('absent', None, None)
 (transit / 'video.mkv').write_bytes(b'video')
 assert inventory() == ('transit', 1, 5)
+previous = revision()
 (transit / 'video.mkv').unlink()
+assert revision() != previous
 assert inventory() == ('absent', None, None)
 assert json.loads(state.read_text())['status'] == 'accepted_unverified'
 print('PASS: current transit inventory follows files, leaves job history untouched')
+print('PASS: dashboard detects configuration, imports, log-only updates and transit removal')
 print('PASS: isolated HTTP UI, shared config, recovery modes, filters and packaged scripts')
 PY
 test -L config/live

@@ -33,6 +33,10 @@ let testName = '';
 let busy = false;
 let lastRead;
 let expanded = false;
+let refreshTimer;
+let refreshRequest;
+const pollInterval = 3000;
+const fullInterval = 60000;
 
 try {
   const theme = localStorage.getItem('arrporter-theme');
@@ -129,17 +133,20 @@ const brand = () => {
 
 function go(next, options = {}) {
   if (busy) return;
+  const returning = page !== 'home' && next === 'home';
+  if (next !== 'home') stopRefresh();
   if (next === 'detail' || next === 'test') previous = page;
   if (next === 'jobs' && !options.back) {
     Object.assign(tableFilter, {query: '', status: '', source: '', service: '', offset: 0}, options);
   }
-  if (next === 'home') activeSource = '';
+  if (next === 'home' && !options.back) activeSource = '';
   if (next === 'test') testName = options.name || '';
   page = next;
   expanded = false;
   feedback('');
   render();
   window.scrollTo(0, 0);
+  if (returning) refreshHome(true);
 }
 
 function navigation() {
@@ -290,6 +297,7 @@ function jobRow(job) {
     selected = {service: job.service, job: job.job};
     go('detail');
   }, 'jobline');
+  row.dataset.job = job.service + '/' + job.job;
   row.title = job.release || title(job);
   const updated = span('r-time', timestamp(job.updatedAt, true));
   updated.title = timestamp(job.updatedAt);
@@ -337,7 +345,7 @@ function drawInputs(graph) {
   function picker() {
     const items = div('origin-picker');
     const dialog = sourceDialog('Quelle auswählen', items);
-    for (const {rule, name, total} of sources) {
+    for (const {rule, name, total} of visibleSources()) {
       const option = button(span('ap-grow ellipsis', name), () => {
         dialog.close();
         filter(name);
@@ -1048,9 +1056,7 @@ function test() {
   return form;
 }
 
-function render() {
-  navigation();
-  const views = {home, jobs: list, detail, settings, clean: cleanup, filters, origins, test};
+function renderWarnings() {
   const warnings = (data?.warnings || []).map(text => notice(text, 'block'));
   if (data?.activity?.truncated && ['home', 'jobs', 'origins'].includes(page)) {
     warnings.push(note('Pro Dienst werden bis zu 64 aktuelle Aufträge geladen. Die Summen beziehen sich auf die geladenen Einträge.'));
@@ -1059,6 +1065,12 @@ function render() {
     warnings.push(note('Aufträge mit dem Status „Nicht prüfbar“ sind in der Transitsumme nicht enthalten.'));
   }
   $('warnings').replaceChildren(...warnings);
+}
+
+function render() {
+  navigation();
+  renderWarnings();
+  const views = {home, jobs: list, detail, settings, clean: cleanup, filters, origins, test};
   $('content').replaceChildren(data ? views[page]() :
     div('empty surface', node('h2', '', 'Daten nicht verfügbar'), button('Erneut versuchen', () => update(), 'link', 'rotate')));
 }
@@ -1072,8 +1084,97 @@ async function request(path, options) {
   return result;
 }
 
+function acceptSnapshot(snapshot) {
+  if (!Array.isArray(snapshot.jobs) || !snapshot.csrf) throw new Error('Auftragsdaten sind unvollständig.');
+  data = snapshot;
+  jobs = mergedJobs();
+  const names = new Set(visibleSources().map(entry => entry.name));
+  if (!names.has(activeSource)) activeSource = '';
+  if (!names.has(tableFilter.source)) tableFilter.source = '';
+  lastRead = new Date();
+}
+
+function redrawHome(previousData) {
+  if (!previousData) {
+    feedback('');
+    render();
+    return;
+  }
+  const availability = snapshot => Object.keys(services).map(id => snapshot.activity?.services?.[id]?.available).join();
+  if (previousData.version !== data.version || availability(previousData) !== availability(data)) navigation();
+  else document.querySelector('.last-read').textContent = 'Stand ' + shortTime.format(lastRead);
+  renderWarnings();
+
+  // Keep the energy animation, focus and scroll position when only a job changes.
+  const focused = document.activeElement?.dataset.job;
+  const current = $('content').firstElementChild;
+  const next = home();
+  const replaceChanged = (before, after) => {
+    if (!before.isEqualNode(after)) before.replaceWith(after);
+  };
+  for (const selector of ['.illustration', '.volume', '.sectionbar']) {
+    replaceChanged(current.querySelector(selector), next.querySelector(selector));
+  }
+  replaceChanged(current.lastElementChild, next.lastElementChild);
+  if (focused && document.activeElement?.dataset.job !== focused) {
+    const row = Array.from(current.querySelectorAll('button.jobline')).find(item => item.dataset.job === focused);
+    row?.focus({preventScroll: true});
+  }
+}
+
+function stopRefresh() {
+  clearTimeout(refreshTimer);
+  refreshRequest?.abort();
+  refreshRequest = null;
+}
+
+function scheduleRefresh() {
+  clearTimeout(refreshTimer);
+  if (page === 'home' && !document.hidden && !busy && !refreshRequest) {
+    refreshTimer = setTimeout(refreshHome, pollInterval);
+  }
+}
+
+// Read-only polling. Never run the Sonarr recovery action or block user input.
+async function refreshHome(force = false) {
+  if (page !== 'home' || document.hidden || busy || refreshRequest) return;
+  clearTimeout(refreshTimer);
+  const controller = new AbortController();
+  refreshRequest = controller;
+  const signal = controller.signal;
+  const timeout = setTimeout(() => controller.abort(), 45000);
+  try {
+    if (!force && data?.revision && Date.now() - lastRead < fullInterval) {
+      const {revision} = await request('/api/changes', {signal});
+      if (signal.aborted) return;
+      if (revision === data.revision) {
+        $('refresh-warning')?.remove();
+        return;
+      }
+    }
+    const snapshot = await request('/api/jobs', {signal});
+    if (signal.aborted) return;
+    const previousData = data;
+    acceptSnapshot(snapshot);
+    redrawHome(previousData);
+  } catch {
+    if (refreshRequest === controller && data && !$('refresh-warning')) {
+      const warning = note('Aktualisierung fehlgeschlagen. Letzter Stand bleibt sichtbar. ArrPorter versucht es erneut.');
+      warning.id = 'refresh-warning';
+      $('warnings').append(warning);
+    }
+  } finally {
+    clearTimeout(timeout);
+    if (refreshRequest === controller) {
+      refreshRequest = null;
+      scheduleRefresh();
+    }
+  }
+}
+
 async function update(payload) {
   if (busy) return;
+  stopRefresh();
   busy = true;
   document.body.setAttribute('aria-busy', 'true');
   $('content').inert = true;
@@ -1093,14 +1194,7 @@ async function update(payload) {
     }
   }
   try {
-    const snapshot = await request('/api/jobs');
-    if (!Array.isArray(snapshot.jobs) || !snapshot.csrf) throw new Error('Auftragsdaten sind unvollständig.');
-    data = snapshot;
-    jobs = mergedJobs();
-    const names = new Set(visibleSources().map(entry => entry.name));
-    if (!names.has(activeSource)) activeSource = '';
-    if (!names.has(tableFilter.source)) tableFilter.source = '';
-    lastRead = new Date();
+    acceptSnapshot(await request('/api/jobs'));
   } catch (reason) {
     data = null;
     lastRead = null;
@@ -1114,7 +1208,12 @@ async function update(payload) {
   if (error) {
     feedback(error instanceof TypeError ? 'Verbindung zu ArrPorter unterbrochen. Bitte aktualisiere die Anzeige.' : error.message, true);
   } else feedback(success);
+  scheduleRefresh();
 }
 
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) stopRefresh();
+  else refreshHome(true);
+});
 systemDark.addEventListener('change', navigation);
 update();
