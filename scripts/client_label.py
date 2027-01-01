@@ -51,11 +51,22 @@ def movie_metadata(title=None, year=None, release=None):
     return result
 
 
+def library_id(raw):
+    """Keep local library IDs separate from the external TMDB/TVDB identifiers."""
+    if type(raw) in (str, int) and re.fullmatch(r'[1-9][0-9]{0,9}', str(raw)):
+        return int(raw)
+    return None
+
+
 def radarr_labels():
     client = client_text(os.getenv('radarr_download_client'))
     if client:
         print('Client-Name:', client)
     data = movie_metadata(os.getenv('radarr_movie_title'), os.getenv('radarr_movie_year'))
+    if movie_id := library_id(os.getenv('radarr_movie_id')):
+        data['movieId'] = movie_id
+        if tmdb := library_id(os.getenv('radarr_movie_tmdbid')):
+            data['tmdbId'] = tmdb
     for key in ('radarr_moviefile_scenename', 'radarr_release_title', 'radarr_download_client_release_title'):
         data.update(movie_metadata(release=os.getenv(key)))
         if 'release' in data:

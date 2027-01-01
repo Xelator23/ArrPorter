@@ -26,7 +26,11 @@ if [[ -e "$target" || -L "$target" ]]; then
 elif docker container inspect ArrPorter >/dev/null 2>&1; then
     fail 'Container ArrPorter existiert ohne passende Vorlage. Bitte zuerst prüfen.'
 fi
-[[ -r arrporter.conf && -r .dockerignore ]] || fail 'Zuerst arrporter.conf einrichten und .dockerignore prüfen.'
+[[ -r .dockerignore ]] || fail '.dockerignore prüfen.'
+if [[ ! -e arrporter.conf && ! -L arrporter.conf && ! -e config && ! -e "$target" ]]; then
+    bash scripts/initialize.sh
+fi
+[[ -r arrporter.conf ]] || fail 'Vorhandene Konfiguration prüfen.'
 image=ghcr.io/xelator23/arrporter:latest
 grep -Fq "<Repository>$image</Repository>" deploy/unraid/ArrPorter.xml || fail 'Container-Image in Vorlage prüfen.'
 if [[ ! -f "$target" ]]; then

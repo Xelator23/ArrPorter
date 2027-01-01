@@ -28,6 +28,8 @@ let jobs = [];
 let selected;
 let activeSource = '';
 let app = 'sonarr';
+let recoveryId = 'sonarr';
+let settingTab = 'instances';
 let filterTab = 'tags';
 let testName = '';
 let busy = false;
@@ -37,6 +39,19 @@ let refreshTimer;
 let refreshRequest;
 const pollInterval = 3000;
 const fullInterval = 60000;
+
+function profiles(snapshot = data) {
+  return snapshot?.profiles?.items ?? Object.entries(services).map(([id, name]) =>
+    ({id, name, service: id, enabled: true, mode: snapshot?.mode, dryRun: snapshot?.dryRun,
+      canSetMode: snapshot?.canSetMode, extrasOnly: snapshot?.extrasOnly}));
+}
+
+const profile = id => profiles().find(item => item.id === id);
+const instanceOf = job => job.instance || job.service;
+const instanceName = id => profile(id)?.name || services[id] || id;
+const instanceOptions = items => Object.fromEntries(items.map(item => [item.id, item.name]));
+const jobKey = job => instanceOf(job) + '/' + job.job;
+const recoveryProfiles = () => profiles().filter(item => item.service === 'sonarr' && item.enabled);
 
 try {
   const theme = localStorage.getItem('arrporter-theme');
@@ -138,6 +153,7 @@ function go(next, options = {}) {
   if (next === 'detail' || next === 'test') previous = page;
   if (next === 'jobs' && !options.back) {
     Object.assign(tableFilter, {query: '', status: '', source: '', service: '', offset: 0}, options);
+    if (recoveryProfiles().some(i => i.id === options.service)) recoveryId = options.service;
   }
   if (next === 'home' && !options.back) activeSource = '';
   if (next === 'test') testName = options.name || '';
@@ -173,13 +189,13 @@ function navigation() {
   const mainLinks = node('nav', 'railnav', ...Object.keys(menu).slice(0, -1).map(link));
   mainLinks.setAttribute('aria-label', 'Hauptmenü');
   const serviceList = div('services', span('ap-tiny', 'Dienste'));
-  for (const [id, label] of Object.entries(services)) {
+  for (const {id, name: label, service: kind, enabled} of profiles()) {
     const service = data?.activity?.services?.[id];
-    const item = button(label, () => go('jobs', {service: id}), 'srv');
-    item.prepend(icon(label, true));
-    const status = service?.available ? 'Auftragsdaten verfügbar' : 'Keine Auftragsdaten verfügbar';
+    const item = button(span('srv-name', label), () => go('jobs', {service: id}), 'srv');
+    item.prepend(icon(services[kind], true));
+    const status = !enabled ? 'Deaktiviert' : service?.available ? 'Auftragsdaten verfügbar' : 'Keine Auftragsdaten verfügbar';
     item.title = label + ' · ' + status;
-    const dot = span('orb' + (service?.available ? ' available' : ''));
+    const dot = span('orb' + (enabled && service?.available ? ' available' : ''));
     dot.setAttribute('role', 'img');
     dot.setAttribute('aria-label', status);
     item.append(dot);
@@ -214,9 +230,9 @@ function navigation() {
     tools.append(button('Release prüfen', () => go('test'), 'action', 'test'));
   }
   if (data && page === 'jobs') {
-    const scan = button('Aufträge suchen', () => update({action: 'refresh'}), 'action', 'test');
+    const scan = button('Aufträge suchen', () => update({action: 'refresh', instance: recoveryId}), 'action', 'test');
     scan.disabled = inactive();
-    scan.title = 'Offene Sonarr-Staffeln neu prüfen';
+    scan.title = 'Offene Staffeln von ' + instanceName(recoveryId) + ' neu prüfen';
     tools.append(scan);
   }
   $('header').replaceChildren(title, tools);
@@ -226,15 +242,16 @@ function navigation() {
 function mergedJobs() {
   const all = new Map();
   for (const item of data.activity?.jobs || []) {
-    if (Object.hasOwn(services, item.service)) all.set(item.service + '/' + item.job, item);
+    if (Object.hasOwn(services, item.service)) all.set(jobKey(item), item);
   }
   for (const report of data.jobs || []) {
-    const key = 'sonarr/' + report.job;
+    const key = (report.instance || 'sonarr') + '/' + report.job;
     const existing = all.get(key);
     // A previous log error may still have an actionable recovery report.
     const resolved = ['cleaned', 'duplicate', 'transit', 'absent', 'unverified', 'superseded'].includes(existing?.status)
       || (existing?.status === 'error' && report.status === 'queued');
     const row = {...existing, ...report, service: 'sonarr', recovery: !resolved};
+    if (existing?.title) row.title = existing.title;
     if (resolved) Object.assign(row, existing, {message: existing.message});
     all.set(key, row);
   }
@@ -289,29 +306,44 @@ function season(job) {
   return Number.isInteger(job.season) ? 'Staffel ' + job.season : '';
 }
 
+function poster(job) {
+  const art = span('poster h' + ((parseInt(job.job.slice(0, 4), 16) || 0) % 6), icon(job.service === 'radarr' ? 'movie' : 'tv'));
+  if (job.cover && /^[0-9a-f]{64}$/.test(job.job)) {
+    const img = node('img');
+    img.alt = '';
+    img.loading = 'lazy';
+    img.decoding = 'async';
+    img.onerror = () => img.remove();
+    img.src = '/api/cover/' + encodeURIComponent(instanceOf(job)) + '/' + job.job;
+    art.append(img);
+  }
+  return art;
+}
+
 function jobRow(job) {
-  const service = services[job.service];
+  const service = instanceName(instanceOf(job));
   const clientHint = job.source === 'Blackhole' && job.client && sourceRule(job)?.kind !== 'client'
     && origin(job).toLowerCase() !== job.client.toLowerCase() ? job.client : '';
-  const art = span('poster h' + ((parseInt(job.job.slice(0, 4), 16) || 0) % 6), icon(job.service === 'radarr' ? 'movie' : 'tv'));
+  const art = poster(job);
   const details = [job.issue, season(job), job.videos ? count(job.videos, 'Video', 'Videos') : '',
     Number.isFinite(job.sizeBytes) ? bytes(job.sizeBytes).join(' ') : '', job.recovery ? 'Staffelprüfung' : ''].filter(Boolean);
   if (!details.length) details.push(job.service === 'radarr' ? 'Film' : 'Serie');
   const name = span('ap-grow', span('jt', title(job)), span('js', details.join(' · '),
     span('compact-origin', ' · ' + service + ' · ' + (clientHint || origin(job)))));
   const row = button(span('ap-flex', art, name), () => {
-    selected = {service: job.service, job: job.job};
+    selected = jobKey(job);
     go('detail');
   }, 'jobline');
-  row.dataset.job = job.service + '/' + job.job;
+  row.dataset.job = jobKey(job);
   row.title = [job.release || title(job), job.issue].filter(Boolean).join(' · ');
   const updated = span('r-time', timestamp(job.updatedAt, true));
   updated.title = timestamp(job.updatedAt);
   const source = span('oh-label', icon(sourceIcon(sourceRule(job))),
     span('source-label', origin(job), clientHint ? node('small', '', clientHint) : null));
   source.title = clientHint ? origin(job) + ' · ' + clientHint : origin(job);
-  row.append(source,
-    span('ap-flex src', icon(service, true), service), badge(job), updated, span('r-chevron', icon('next')));
+  const serviceCell = span('ap-flex src', icon(services[job.service], true), span('srv-name', service));
+  serviceCell.title = service;
+  row.append(source, serviceCell, badge(job), updated, span('r-chevron', icon('next')));
   return row;
 }
 
@@ -391,7 +423,9 @@ function diagram() {
   graph.querySelector('.to-transit').onclick = () => go('jobs');
   drawInputs(graph);
   for (const [key, label] of Object.entries({...services, uppollo: 'upPollo'})) {
-    const item = button(label, () => go('jobs', key === 'uppollo' ? {status: 'transit'} : {service: key}), 'arr to-' + key);
+    const group = profiles().some(p => p.service === key && p.id !== key);
+    const item = button(label, () => go('jobs', key === 'uppollo' ? {status: 'transit'} :
+      {service: group ? '*' + key : key}), 'arr to-' + key);
     item.prepend(icon(label, true));
     item.title = key === 'uppollo' ? 'Aufträge im Transit' : 'Aufträge von ' + label;
     graph.append(item);
@@ -408,7 +442,7 @@ function transit() {
   const files = sum('files');
   const config = data.settings?.general?.values;
   const cleanup = !config?.CLEANUP_INTERVAL ? 'Cleanup ansehen'
-    : config.RADARR_AUTO_CLEANUP || config.SONARR_AUTO_CLEANUP
+    : profiles().some(p => p.enabled && (p.values || config)[p.service.toUpperCase() + '_AUTO_CLEANUP'])
       ? 'Cleanup alle ' + duration(config.CLEANUP_INTERVAL) : 'Cleanup aus';
   const volume = div('volume', span('ov ap-flex', icon('box'), 'Im Transit'),
     node('strong', '', amount, node('small', '', unit)),
@@ -439,29 +473,37 @@ function confirmAction(title, text, label, payload) {
   dialog.showModal();
 }
 
-function inactive() {
-  return !data || !['manual', 'auto'].includes(data.mode) || data.extrasOnly;
+function inactive(id = recoveryId) {
+  const instance = profile(id);
+  return !instance?.enabled || !['manual', 'auto'].includes(instance.mode) || instance.extrasOnly;
 }
 
-function recovery() {
+function recovery(id = recoveryId, picker = false) {
+  const instance = profile(id);
+  if (!instance?.enabled) return null;
   const explanation = {
     off: 'Die Wiederherstellung ist ausgeschaltet.',
     manual: 'Du gibst jedes geprüfte Staffelpaket einzeln für upPollo frei.',
     auto: 'Neue Liveimporte werden nach erfolgreicher Prüfung automatisch an upPollo übergeben.'
   };
   function setMode(mode) {
-    const payload = {action: 'mode', mode};
+    const payload = {action: 'mode', instance: id, mode};
     if (mode === 'auto') {
-      confirmAction('Automatische Übergabe aktivieren?', explanation.auto, 'Automatik aktivieren', payload);
+      confirmAction('Automatische Übergabe aktivieren?', instance.name + ' · ' + explanation.auto, 'Automatik aktivieren', payload);
     } else update(payload);
   }
-  const status = data.extrasOnly ? 'Sonarr übernimmt nur Extras. Die Wiederherstellung ist pausiert.'
-    : data.dryRun && !inactive() ? 'Der Sonarr-Testmodus sperrt die Übergabe an upPollo.'
-      : explanation[data.mode] || 'Die Wiederherstellung ist nicht eingerichtet.';
+  const status = instance.extrasOnly ? 'Nur Extras ist aktiv. Die Wiederherstellung ist pausiert.'
+    : instance.dryRun && !inactive(id) ? 'Der Testmodus sperrt die Übergabe an upPollo.'
+      : explanation[instance.mode] || 'Die Wiederherstellung ist nicht eingerichtet.';
+  const apps = recoveryProfiles();
+  const target = picker && apps.length > 1 ? instanceSelect(apps, id, key => {
+    recoveryId = key;
+    render();
+  }, 'Instanz für die Staffelsuche') : instance.name;
   return div('surface recovery',
-    div('ap-grow', node('h3', 'ap-flex', icon('Sonarr', true), 'Staffeln wiederherstellen'),
-      note(status + (data.canSetMode ? '' : ' Der Modus ist schreibgeschützt.'))),
-    choose(modes, data.mode, setMode, 'seg', !data.canSetMode));
+    div('ap-grow', node('h3', 'ap-flex ap-wrap', icon('Sonarr', true), 'Staffeln wiederherstellen · ', target),
+      note(status + (instance.canSetMode ? '' : ' Der Modus ist schreibgeschützt.'))),
+    choose(modes, instance.mode, setMode, 'seg', !instance.canSetMode));
 }
 
 function list() {
@@ -475,6 +517,12 @@ function list() {
   function refresh(key, value) {
     tableFilter[key] = value;
     tableFilter.offset = 0;
+    if (key === 'service' && recoveryProfiles().some(p => p.id === value)) {
+      recoveryId = value;
+      navigation();
+      const current = document.querySelector('#content .recovery');
+      if (current) current.replaceWith(recovery(recoveryId, true));
+    }
     showResults();
   }
   query.oninput = () => refresh('query', query.value);
@@ -488,7 +536,11 @@ function list() {
     select.onchange = () => refresh(key, select.value);
     controls.append(select);
   }
-  selector('service', 'Alle Dienste', services);
+  const groups = {};
+  for (const [service, name] of Object.entries(services)) {
+    if (profiles().filter(i => i.service === service).length > 1) groups['*' + service] = name + ' · alle Instanzen';
+  }
+  selector('service', 'Alle Instanzen', {...groups, ...instanceOptions(profiles())});
   selector('source', 'Alle Quellen', Object.fromEntries(visibleSources().map(({name}) => [name, name])));
   selector('status', 'Alle Status', {recovery: 'Staffelprüfung',
     ...Object.fromEntries(Object.entries(statuses).map(([v, item]) => [v, item[0]]))});
@@ -496,9 +548,10 @@ function list() {
   function showResults() {
     const {source, service, status} = tableFilter;
     const search = tableFilter.query.trim().toLowerCase();
-    const matches = jobs.filter(job => (!source || origin(job) === source) && (!service || service === job.service)
+    const matches = jobs.filter(job => (!source || origin(job) === source)
+      && (!service || service === instanceOf(job) || service === '*' + job.service)
       && (!status || status === job.status || (status === 'recovery' && job.recovery))
-      && [title(job), job.release, job.issue, season(job), job.job, origin(job), job.client, job.clientType]
+      && [title(job), job.release, job.issue, season(job), job.job, instanceName(instanceOf(job)), origin(job), job.client, job.clientType]
         .some(value => value?.toLowerCase().includes(search)));
     if (tableFilter.offset >= matches.length) tableFilter.offset = 0;
     const offset = tableFilter.offset;
@@ -521,14 +574,14 @@ function list() {
       Math.ceil(matches.length / pageSize)), forward));
   }
   showResults();
-  return div('', recovery(), controls, results);
+  return div('', recovery(recoveryId, true), controls, results);
 }
 
-function jobId(id) {
+function jobId(id, label = 'Auftrags-ID') {
   const code = node('code', '', id);
   const status = span('ap-small');
   status.setAttribute('role', 'status');
-  const copy = iconButton('Auftrags-ID kopieren', 'copy', async () => {
+  const copy = iconButton(label + ' kopieren', 'copy', async () => {
     try {
       await navigator.clipboard.writeText(id);
       status.textContent = 'Kopiert';
@@ -540,10 +593,10 @@ function jobId(id) {
       const selection = window.getSelection();
       selection.removeAllRanges();
       selection.addRange(range);
-      status.textContent = 'ID markiert. Jetzt kopieren.';
+      status.textContent = 'Markiert. Jetzt kopieren.';
     }
   });
-  return div('job-id ap-grow', div('ap-flex', 'Auftrags-ID', copy, status), code);
+  return div('job-id ap-grow', div('ap-flex ap-wrap', label, copy, status), code);
 }
 
 function openLog(job) {
@@ -556,7 +609,7 @@ function openLog(job) {
   const status = span('ap-small');
   status.setAttribute('role', 'status');
   const content = div('log-content');
-  const service = services[job.service];
+  const service = instanceName(instanceOf(job));
   dialog.append(div('spread', caption, close),
     node('p', 'ellipsis', service + ' · ' + (job.release || title(job))),
     div('log-bar', status, refresh), content, jobId(job.job));
@@ -577,7 +630,7 @@ function openLog(job) {
       if (!Object.hasOwn(services, job.service) || !/^[a-f0-9]{64}$/.test(job.job)) {
         throw new Error('Die Auftrags-ID ist ungültig.');
       }
-      const result = await request('/api/log/' + job.service + '/' + job.job, {signal: controller.signal});
+      const result = await request('/api/log/' + encodeURIComponent(instanceOf(job)) + '/' + job.job, {signal: controller.signal});
       if (!Array.isArray(result.lines) || !result.lines.every(line => typeof line === 'string')) {
         throw new Error('Die Protokolldaten sind unvollständig.');
       }
@@ -608,13 +661,14 @@ function openLog(job) {
 }
 
 function detail() {
-  const job = jobs.find(row => row.service === selected?.service && row.job === selected.job);
+  const job = jobs.find(row => jobKey(row) === selected);
   if (!job) return notice('Dieser Auftrag ist in der aktuellen Ansicht nicht mehr enthalten.', 'info');
+  const id = instanceOf(job);
   const facts = node('dl', 'facts');
   function add(label, value) {
     if (value != null) facts.append(div('fact', node('dt', '', label), node('dd', '', value)));
   }
-  add('Dienst', services[job.service]);
+  add('Instanz', instanceName(id));
   if (job.titleFromHistory) add('Filmtitel aus', 'Radarr-Verlauf');
   add('Quelle', origin(job));
   if (job.sourceViaType) add('Zuordnung', 'Über den Client-Typ, da kein Name gespeichert ist');
@@ -629,22 +683,22 @@ function detail() {
   add('Extras', job.extras);
   add('Dateien', job.files);
   if (Number.isFinite(job.sizeBytes)) add('Größe', bytes(job.sizeBytes).join(' '));
-  if (job.recovery && data.mode === 'auto' && typeof job.autoEligible === 'boolean' && !job.locked && job.status !== 'queued') {
+  if (job.recovery && profile(id)?.mode === 'auto' && typeof job.autoEligible === 'boolean' && !job.locked && job.status !== 'queued') {
     add('Übergabe', job.autoEligible ? 'Automatisch' : 'Manuell');
   }
   const actions = div('choice recovery-actions');
   if (job.recovery) {
     const ready = ['ready', 'tested'].includes(job.status);
     function control(action, text, primary = false) {
-      const payload = {action, job: job.job};
+      const payload = {action, instance: id, job: job.job};
       const item = button(text, () => {
         if (action !== 'apply') return update(payload);
-        const info = [title(job), season(job), Number.isFinite(job.videos) ? count(job.videos, 'Video', 'Videos') : '']
+        const info = [instanceName(id), title(job), season(job), Number.isFinite(job.videos) ? count(job.videos, 'Video', 'Videos') : '']
           .filter(Boolean).join(' · ');
         confirmAction('An upPollo übergeben?', info + '\n' + (job.release || '') +
           '\n\nNach erfolgreicher Prüfung sendet ArrPorter dieses Paket an upPollo.', 'Jetzt übergeben', payload);
       }, primary ? 'action' : 'action outline');
-      item.disabled = inactive() || (action === 'apply' && data.dryRun);
+      item.disabled = inactive(id) || (action === 'apply' && profile(id)?.dryRun);
       actions.append(item);
     }
     if (job.status === 'ignored') control('restore', 'Wieder aufnehmen');
@@ -666,11 +720,12 @@ function detail() {
     ? span('job-reason', node('strong', '', job.status === 'error' ? 'Fehlerbeschreibung' : 'Grund'), message)
     : message;
   return div('', div('surface ap-pad ap-gap',
-    div('spread detail-heading', node('h2', '', [title(job), season(job)].filter(Boolean).join(' · ')), badge(job)),
-    job.release ? node('code', 'release', job.release) : null,
+    div('ap-flex detail-art', poster(job), div('ap-gap ap-grow',
+      div('spread detail-heading', node('h2', '', [title(job), season(job)].filter(Boolean).join(' · ')), badge(job)),
+      job.release ? node('code', 'release', job.release) : null)),
     description ? notice(description, ['blocked', 'error', 'unverified'].includes(job.status) ? 'block' : 'info') : null, facts,
     div('identity-bar', jobId(job.job), showLog),
-    actions.childElementCount ? actions : null), job.recovery ? div('spaced', recovery()) : null);
+    actions.childElementCount ? actions : null), job.recovery ? div('spaced', recovery(id)) : null);
 }
 
 function sourcePayload(items) {
@@ -836,15 +891,6 @@ function toggle(label, checked, onClick, editable, display) {
   return item;
 }
 
-function toggleSetting(key, label, info, confirmation) {
-  const config = data.settings.general;
-  const value = config.values[key];
-  if (typeof value !== 'boolean') return null;
-  const prompt = key.endsWith('AUTO_CLEANUP') ? !value : value;
-  return setting(label, info, toggle(label, value,
-    () => save('general', key, !value, prompt ? confirmation : null), config.editable));
-}
-
 function secondsSetting(key, name, info, min) {
   const config = data.settings.general;
   if (!Number.isInteger(config.values[key])) return null;
@@ -880,40 +926,451 @@ function section(name, ...items) {
 
 function cleanup() {
   const conf = data.settings?.general;
-  const rows = Object.entries(services).map(([id, name]) => {
+  const rows = profiles().map(({id, service, name, values, enabled}) => {
     const status = data.activity?.services?.[id];
     const label = {ok: 'Erfolgreich', error: 'Fehler', unknown: 'Unklar'}[status?.cleanupStatus];
-    const result = status?.cleanupAt ? (label || 'Unklar') + ' · ' + timestamp(status.cleanupAt)
-      : 'Kein Cleanup-Protokoll verfügbar';
-    const key = id.toUpperCase() + '_AUTO_CLEANUP';
-    if (typeof conf?.values?.[key] !== 'boolean') return setting(name, result);
-    return toggleSetting(key, name, result, ['Cleanup für ' + name + ' aktivieren?',
-      'ArrPorter darf geprüfte Transitdateien automatisch entfernen. Die Bibliothek bleibt erhalten.', 'Aktivieren']);
+    const result = !enabled ? 'Instanz deaktiviert' : status?.cleanupAt
+      ? (label || 'Unklar') + ' · ' + timestamp(status.cleanupAt) : 'Kein Cleanup-Protokoll verfügbar';
+    const key = service.toUpperCase() + '_AUTO_CLEANUP';
+    const active = (values || conf?.values)?.[key];
+    if (typeof active !== 'boolean') return setting(name, result);
+    const payload = profileAction('save', id, {[key]: !active});
+    return setting(name, result, toggle('Cleanup für ' + name, active,
+      () => active ? update(payload) : confirmAction('Cleanup für ' + name + ' aktivieren?',
+        'ArrPorter darf geprüfte Transitdateien automatisch entfernen. Die Bibliothek bleibt erhalten.',
+        'Aktivieren', payload), enabled && data.profiles?.editable));
   });
   return div('ap-gap', configNotice('general'), section('Automatischer Cleanup', ...rows,
-    conf?.values ? secondsSetting('CLEANUP_INTERVAL', 'Prüfintervall', 'Für beide Dienste.', 10) : null),
+    conf?.values ? secondsSetting('CLEANUP_INTERVAL', 'Prüfintervall', 'Für alle Instanzen.', 10) : null),
     note('Die Schalter zeigen die Konfiguration. Der letzte protokollierte Lauf gibt Auskunft über das Ergebnis.'),
     button('Bereinigte Aufträge anzeigen', () => go('jobs', {status: 'cleaned'}), 'link', 'arrow'));
 }
 
-function settings() {
-  const panel = div('ap-gap', configNotice('general'));
-  if (!data.settings?.general?.values) return panel;
-  for (const [id, name] of Object.entries(services)) {
-    const group = section(name, toggleSetting(id.toUpperCase() + '_DRY_RUN', name + ' im Testmodus',
-      'Plant den Import ohne Übergabe an upPollo.', ['Testmodus für ' + name + ' ausschalten?',
-        'Künftige Importe können Dateien verknüpfen und Aufträge an upPollo senden.', 'Testmodus ausschalten']),
-    id === 'sonarr' ? toggleSetting('SONARR_EXTRAS_ONLY', 'Nur Extras',
-      'Verknüpft Extras in der Mediathek und pausiert die Übergabe an upPollo.',
-      ['Normale Importe aktivieren?', 'Sonarr darf außerhalb des Testmodus wieder Aufträge an upPollo senden.', 'Aktivieren']) : null);
-    if (group) panel.append(group);
+// Instance forms only submit changed fields. Never render, persist or echo stored secrets.
+const profileAction = (op, id, values = {}) =>
+  ({action: 'profile', op, id, values, version: data.profiles?.version});
+const connections = new Map();
+const profileTabs = {instances: 'Instanzen', general: 'Allgemein', uppollo: 'upPollo', qbit: 'qBittorrent',
+  checks: 'Release-Prüfung', start: 'Einrichtung'};
+
+function showTab(next) {
+  if (busy) return;
+  settingTab = next;
+  feedback('');
+  render();
+}
+
+function inputField(label, placeholder = '', type = 'text', value = '') {
+  const input = node('input');
+  input.type = type;
+  input.placeholder = placeholder;
+  input.value = value ?? '';
+  input.autocomplete = type === 'password' ? 'new-password' : 'off';
+  input.spellcheck = false;
+  input.setAttribute('aria-label', label);
+  return input;
+}
+
+const field = (label, input, hint) => node('label', 'origin-field', label, input, hint ? note(hint) : null);
+
+function connectionBadge(status) {
+  const badge = span('status', icon(!status ? 'pending' : status.ok ? 'ok' : 'fail'),
+    !status ? 'Ungeprüft' : status.ok ? 'Verbunden' : 'Fehlgeschlagen');
+  if (status) badge.dataset.tone = status.ok ? 'ok' : 'danger';
+  return badge;
+}
+
+function postProfile(payload) {
+  return request('/api/action', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json', 'X-CSRF-Token': data.csrf},
+    body: JSON.stringify(payload)
+  });
+}
+
+// Keep the editor open for validation failures and connection tests.
+function profileEditor(service, item, shared = false) {
+  const create = !item && !shared;
+  const values = item?.values || {};
+  const prefix = service.toUpperCase();
+  const qbit = service === 'qbit';
+  const label = shared ? profileTabs[service] : services[service];
+  const urlKey = prefix + '_URL';
+  const secretKey = qbit ? 'QBIT_PASS' : shared ? 'API_KEY' : prefix + '_API_KEY';
+  const secretSaved = qbit ? item?.hasPassword : item?.hasKey;
+  const dialog = node('dialog', 'profile-editor');
+  const caption = node('h2', 'ap-flex', icon(label, true), create ? label + ' hinzufügen' : (item.name || label) + ' bearbeiten');
+  caption.id = 'profile-title';
+  dialog.setAttribute('aria-labelledby', caption.id);
+  const close = iconButton('Schließen', 'x', () => dialog.close());
+  const form = node('form', 'ap-gap');
+  const fields = new Map();
+  const grid = (...children) => div('profile-grid', ...children);
+  const active = {};
+  const defaults = {};
+  const flags = div('surface');
+  const status = div('');
+  status.setAttribute('role', 'status');
+  const check = div('ap-flex ap-wrap');
+  const test = button('Verbindung testen', () => submit(true), 'action outline', 'test');
+  const saveButton = button(create ? 'Hinzufügen' : 'Speichern', null, 'action', create ? 'plus' : 'save');
+  saveButton.type = 'submit';
+  saveButton.disabled = !data.profiles.editable;
+  const footer = div('choice', button('Abbrechen', () => dialog.close(), 'action outline'), saveButton);
+  let name, suffix, template;
+  const currentId = () => create ? service + '-' + suffix.value : shared ? service : item.id;
+  let tested = create ? null : connections.get(currentId());
+  function showTest() {
+    check.replaceChildren(test, connectionBadge(tested));
   }
-  return div('ap-gap', panel,
-    section('Release-Prüfung', toggleSetting('XREL_CHECK', 'xREL abfragen',
-      'Prüft die Schreibweise von MKV-Namen für Radarr und Sonarr.')),
-    section('Wiederherstellung', secondsSetting('SONARR_PACK_RECOVERY_DELAY', 'Wartezeit',
-      'Zeit vor der Prüfung eines Sonarr-Staffelpakets.', 60)),
-    recovery(), note('Änderungen an Schaltern werden direkt gespeichert. Speichere Zeitangaben mit dem Symbol daneben.'));
+  function invalidate() {
+    tested = null;
+    showTest();
+    status.replaceChildren();
+  }
+  function addInput(key, title, placeholder = '', type = 'text') {
+    const input = inputField(title, placeholder, type, values[key]);
+    fields.set(key, input);
+    return input;
+  }
+  function addFlag(key, text, hint, value) {
+    defaults[key] = value;
+    active[key] = value;
+    const control = toggle(text, value, () => {
+      active[key] = !active[key];
+      syncFlag(key);
+    }, true);
+    control.dataset.field = key;
+    flags.append(setting(text, hint, control));
+  }
+  function syncFlag(key) {
+    const control = flags.querySelector('[data-field="' + key + '"]');
+    control.setAttribute('aria-checked', String(active[key]));
+    control.querySelector('.stext').textContent = active[key] ? 'Ein' : 'Aus';
+  }
+  if (!shared) {
+    name = inputField('Anzeigename', service === 'radarr' ? 'Radarr 4K' : 'Sonarr Anime', 'text', item?.name);
+    name.required = true;
+    name.maxLength = 64;
+    if (create) {
+      suffix = inputField('Kennung', service === 'radarr' ? '4k' : 'anime');
+      suffix.required = true;
+      suffix.maxLength = 40;
+      suffix.pattern = '[a-z0-9][a-z0-9\\x2d]{0,39}';
+      suffix.oninput = () => {
+        suffix.setCustomValidity('');
+        const path = fields.get(prefix + '_TRANSIT_BASE');
+        if (!path.dataset.custom) path.value = suffix.value ? '/data/arrporter-transit/' + currentId() : '';
+      };
+      form.append(grid(field('Anzeigename', name), field('Kennung', suffix, 'Kleinbuchstaben, Zahlen und Bindestriche. Die Kennung bleibt fest.')));
+      const choices = profiles().filter(p => p.service === service);
+      template = instanceSelect([{id: '', name: 'Standardwerte'}, ...choices], '', copyOptions, 'Vorlage');
+      form.append(field('Einstellungen übernehmen', template, 'Kopiert Filter und Importoptionen. Trage Adresse, Zugangsdaten und Pfade für die neue Instanz ein.'));
+    } else {
+      form.append(field('Anzeigename', name, 'Kennung · ' + item.id));
+    }
+    addFlag('enabled', 'Instanz aktiv', 'Verarbeitet neue Ereignisse dieses Dienstes.', item?.enabled ?? true);
+  }
+  const url = addInput(urlKey, 'Server-Adresse', {radarr: 'http://radarr:7878', sonarr: 'http://sonarr:8989',
+    qbit: 'http://qbittorrent:8080', uppollo: 'http://uppollo:8080/api/upload'}[service], 'url');
+  const password = addInput(secretKey, qbit ? 'Passwort' : 'API-Key', secretSaved ? 'Gespeichert · leer lassen zum Behalten' : '', 'password');
+  const username = qbit ? addInput('QBIT_USER', 'Benutzername') : null;
+  for (const input of [url, username, password].filter(Boolean)) input.oninput = invalidate;
+  const secret = field(qbit ? 'Passwort' : 'API-Key', password, secretSaved ?
+    'Bei einer neuen Adresse' + (qbit ? ' oder einem neuen Benutzernamen' : '') + ' erneut eingeben.' :
+    shared ? '' : 'In ' + label + ' unter Einstellungen → Allgemein → Sicherheit.');
+  const host = field('Server-Adresse', url, service === 'uppollo' ? 'Upload-Adresse mit dem vollständigen API-Pfad.' : '');
+  form.append(username ? div('ap-gap', host, grid(field('Benutzername', username), secret)) : grid(host, secret),
+    check, status);
+  if (shared) {
+    if (qbit) {
+      form.append(field('Upload-Verzeichnis', addInput('CLIENT_UPLOAD_BASE', 'Upload-Verzeichnis', '/data/torrents/upload')),
+        grid(field('Sondergruppe', addInput('SPECIAL_GROUP', 'Sondergruppe'), 'Optionaler Gruppenname.'),
+          field('Verzeichnis der Sondergruppe', addInput('CLIENT_SPECIAL_BASE', 'Verzeichnis der Sondergruppe'))));
+    } else {
+      form.append(field('Logverzeichnis', addInput('UPPOLLO_LOG_DIR', 'Logverzeichnis', '/uppollo-logs'),
+        'Muss für den automatischen Cleanup in Radarr und Sonarr lesbar sein.'));
+    }
+  } else {
+    const transit = addInput(prefix + '_TRANSIT_BASE', 'Transitverzeichnis');
+    transit.required = true;
+    transit.oninput = () => { transit.dataset.custom = 'yes'; };
+    const blackhole = addInput(service === 'sonarr' ? 'BLACKHOLE_BASE' : 'RADARR_BLACKHOLE_BASE', 'Blackhole-Verzeichnis');
+    form.append(grid(field('Transitverzeichnis', transit, 'Eigener absoluter Pfad. Bei einer Änderung bleiben alte Aufträge am bisherigen Ort.'),
+      field('Blackhole-Verzeichnis', blackhole, 'Optionaler Downloadordner aus Sicht von ' + label + '.')));
+    addFlag(prefix + '_DRY_RUN', 'Testmodus', 'Prüft den Import ohne Übergabe an upPollo.', values[prefix + '_DRY_RUN'] ?? true);
+    if (service === 'sonarr') addFlag('SONARR_EXTRAS_ONLY', 'Nur Extras', 'Verlinkt nur Extras in der Mediathek. Pausiert die Übergabe und die Wiederherstellung.', values.SONARR_EXTRAS_ONLY ?? false);
+    addFlag(prefix + '_AUTO_CLEANUP', 'Automatischer Cleanup', 'Entfernt nur geprüfte Transitdateien.', values[prefix + '_AUTO_CLEANUP'] ?? false);
+    form.append(flags);
+    if (service === 'sonarr') {
+      const mode = node('select');
+      mode.setAttribute('aria-label', 'Staffeln wiederherstellen');
+      for (const [value, text] of Object.entries(modes)) mode.add(new Option(text, value));
+      mode.value = values.SONARR_PACK_RECOVERY || 'manual';
+      fields.set('SONARR_PACK_RECOVERY', mode);
+      const delay = addInput('SONARR_PACK_RECOVERY_DELAY', 'Wartezeit in Sekunden', '', 'number');
+      delay.value = values.SONARR_PACK_RECOVERY_DELAY ?? 600;
+      delay.required = true;
+      delay.min = 60;
+      delay.max = 86400;
+      form.append(grid(field('Staffeln wiederherstellen', mode, 'Bei fehlender Abschlussmeldung von Sonarr.'),
+        field('Wartezeit in Sekunden', delay, '60 bis 86.400 Sekunden.')));
+    }
+    if (item?.script) form.append(jobId(item.script, 'Skriptpfad'));
+  }
+  function copyOptions(id) {
+    const original = profile(id)?.values || {};
+    for (const key of Object.keys(active)) {
+      if (key === 'enabled') continue;
+      active[key] = original[key] ?? defaults[key];
+      syncFlag(key);
+    }
+    if (service === 'sonarr') {
+      fields.get('SONARR_PACK_RECOVERY').value = original.SONARR_PACK_RECOVERY || 'manual';
+      fields.get('SONARR_PACK_RECOVERY_DELAY').value = original.SONARR_PACK_RECOVERY_DELAY ?? 600;
+    }
+  }
+  function changes(testOnly) {
+    const payload = profileAction(testOnly ? 'test' : create ? 'add' : 'save', !testOnly && shared ? 'shared' : currentId());
+    for (const [key, input] of fields) {
+      if (testOnly && ![url, username, password].includes(input)) continue;
+      const value = input === password ? input.value : input.type === 'number' ? input.valueAsNumber : input.value.trim();
+      if (input === password && !value) continue;
+      if (value !== (values[key] ?? '')) payload.values[key] = value;
+    }
+    if (!testOnly && !shared) {
+      if (name.value.trim() !== item?.name) payload.name = name.value.trim();
+      if (active.enabled !== item?.enabled) payload.enabled = active.enabled;
+      if (create && template.value) payload.copyFrom = template.value;
+      for (const [key, value] of Object.entries(active)) {
+        if (key !== 'enabled' && value !== values[key]) payload.values[key] = value;
+      }
+    }
+    return payload;
+  }
+  async function submit(testOnly) {
+    if (busy) return;
+    if (create) suffix.setCustomValidity(profile(currentId()) ? 'Diese Kennung ist bereits vergeben.' : '');
+    const changedAddress = url.value.trim() !== (values[urlKey] || '') ||
+      (qbit && username.value.trim() !== (values.QBIT_USER || ''));
+    // A settings-only edit must also work for local Sonarr extras without credentials.
+    const needConnection = testOnly || create || changedAddress || password.value !== '';
+    url.required = needConnection;
+    if (username) username.required = needConnection;
+    password.required = needConnection && (!secretSaved || changedAddress);
+    if (testOnly ? [suffix, url, username, password].some(input => input && !input.reportValidity()) : !form.reportValidity()) return;
+    const payload = changes(testOnly);
+    if (!testOnly && !shared) {
+      const warnings = [];
+      if (active.enabled && !active[prefix + '_DRY_RUN'] && !active.SONARR_EXTRAS_ONLY &&
+          (payload.values[prefix + '_DRY_RUN'] === false || payload.values.SONARR_EXTRAS_ONLY === false || payload.enabled === true)) {
+        warnings.push('Neue Importe können an upPollo übergeben werden.');
+      }
+      if (payload.values[prefix + '_AUTO_CLEANUP']) warnings.push('Der Cleanup darf geprüfte Transitdateien entfernen.');
+      if (payload.values.SONARR_PACK_RECOVERY === 'auto') warnings.push('Sonarr darf geprüfte Staffeln automatisch übergeben.');
+      if (warnings.length && !window.confirm(warnings.join('\n') + '\n\nÄnderungen speichern?')) return;
+    }
+    busy = true;
+    form.inert = true;
+    close.disabled = true;
+    status.replaceChildren(note(testOnly ? 'Verbindung wird geprüft …' : 'Einstellungen werden gespeichert …'));
+    let response;
+    try {
+      response = await postProfile(payload);
+    } catch (reason) {
+      if (testOnly) {
+        tested = {ok: false};
+        showTest();
+      }
+      status.replaceChildren(notice(reason instanceof TypeError ? 'ArrPorter nicht erreichbar.' : reason.message, 'block'));
+      status.scrollIntoView({block: 'nearest'});
+      return;
+    } finally {
+      busy = false;
+      form.inert = false;
+      close.disabled = false;
+    }
+    if (testOnly) {
+      tested = {ok: true};
+      showTest();
+      status.replaceChildren(notice(response.message));
+      return;
+    }
+    const id = currentId();
+    dialog.close();
+    await update();
+    if (data) {
+      if (tested) connections.set(id, tested);
+      else connections.delete(id);
+      render();
+      feedback(response.message);
+    }
+  }
+  const body = div('profile-body ap-gap', ...form.children);
+  form.append(body, footer);
+  form.noValidate = true;
+  form.onsubmit = event => {
+    event.preventDefault();
+    if (!saveButton.disabled) submit(false);
+  };
+  dialog.append(div('spread', caption, close), form);
+  dialog.oncancel = event => { if (busy) event.preventDefault(); };
+  dialog.onclose = () => { password.value = ''; dialog.remove(); };
+  document.body.append(dialog);
+  showTest();
+  dialog.showModal();
+}
+
+function testButton(id) {
+  const result = div('ap-flex', connectionBadge(connections.get(id)));
+  const test = button('Verbindung testen', async () => {
+    test.disabled = true;
+    result.replaceChildren(note('Prüfe …'));
+    let response, error;
+    try {
+      response = await postProfile(profileAction('test', id));
+    } catch (reason) {
+      error = reason;
+    }
+    if (!result.isConnected) return;
+    test.disabled = false;
+    const state = {ok: !error};
+    connections.set(id, state);
+    result.replaceChildren(connectionBadge(state));
+    feedback(error instanceof TypeError ? 'ArrPorter nicht erreichbar.' : error?.message || response?.message, !!error);
+  }, 'link', 'test');
+  return div('ap-flex ap-wrap probe', result, test);
+}
+
+function chooseNewService() {
+  const choices = div('ap-gap');
+  const dialog = sourceDialog('Instanz hinzufügen', choices);
+  for (const [service, name] of Object.entries(services)) {
+    const pick = button(span('ap-grow', name, note(service === 'radarr' ? 'Filme' : 'Serien')), () => {
+      dialog.close();
+      profileEditor(service);
+    }, 'surface ap-pad new-instance');
+    pick.prepend(icon(name, true));
+    pick.append(icon('next'));
+    choices.append(pick);
+  }
+}
+
+function instanceList() {
+  const records = profiles();
+  const add = button('Instanz hinzufügen', chooseNewService, 'action', 'plus');
+  add.disabled = !data.profiles.editable || records.length >= 32;
+  const list = div('profile-list surface');
+  for (const item of records) {
+    const {id, name, service, values, script} = item;
+    const address = values[service.toUpperCase() + '_URL'];
+    const caption = div('ap-flex profile-name', icon(services[service], true),
+      div('ap-grow', node('h3', '', name), note(address || 'Adresse fehlt')));
+    const more = div('ap-flex profile-actions',
+      button('Filter', () => { app = id; go('filters'); }, 'link', 'filters'),
+      iconButton(name + ' bearbeiten', 'edit', () => profileEditor(service, item)));
+    if (service !== id && data.profiles.editable) {
+      more.append(iconButton(name + ' entfernen', 'trash', () => confirmAction('Instanz entfernen?',
+        'Trenne zuerst das Skript in ' + name + '. Die Einstellungen werden archiviert. Medien und Transit bleiben erhalten. Die Kennung ' +
+        id + ' bleibt reserviert.', 'Archivieren', profileAction('remove', id))));
+    }
+    const status = !item.enabled ? 'Deaktiviert' : item.dryRun ? 'Testmodus' : item.extrasOnly ? 'Nur Extras' : 'Live';
+    const tag = span('status', status);
+    tag.dataset.tone = !item.enabled ? '' : item.dryRun ? 'on' : item.extrasOnly ? 'warn' : 'ok';
+    list.append(div('profile-row', div('instance-head', caption, tag,
+      item.hasKey && address ? testButton(id) : button('Einrichten', () => profileEditor(service, item), 'link', 'settings'),
+      more), script ? jobId(script, 'Skriptpfad') : null));
+  }
+  return div('ap-gap', div('spread', node('h2', '', 'Radarr und Sonarr'), add), list,
+    note('Trage den Skriptpfad in der zugehörigen Instanz ein. Die Pfade gelten aus Sicht des jeweiligen Dienstes.'),
+    button('Einrichtung Schritt für Schritt', () => showTab('start'), 'link', 'arrow'));
+}
+
+function sharedService(id) {
+  const shared = data.profiles.shared;
+  const fields = shared.values;
+  const qbit = id === 'qbit';
+  const title = profileTabs[id];
+  const hasSecret = qbit ? shared.hasPassword : shared.hasKey;
+  const address = qbit ? fields.QBIT_URL : fields.UPPOLLO_URL;
+  const info = qbit
+    ? 'Für Quellprüfungen und den Abgleich beim Cleanup. Die Verbindung gilt für alle Instanzen.'
+    : 'Alle Instanzen verwenden diesen Endpunkt für die Übergabe. Ein Verbindungstest legt keinen Upload an.';
+  const edit = button(hasSecret ? 'Bearbeiten' : 'Einrichten', () => profileEditor(id, shared, true), 'action', 'edit');
+  return div('ap-gap', div('spread', node('h2', 'ap-flex', icon(title, true), title), edit),
+    div('surface', setting('Server-Adresse', address || 'Noch nicht eingerichtet', hasSecret && address ? testButton(id) : null),
+      setting(qbit ? 'Passwort' : 'API-Key', hasSecret ? 'Gespeichert' : 'Noch nicht hinterlegt'),
+      qbit ? setting('Benutzername', fields.QBIT_USER || '—') : null,
+      qbit ? setting('Upload-Verzeichnis', fields.CLIENT_UPLOAD_BASE) : setting('Logverzeichnis', fields.UPPOLLO_LOG_DIR),
+      qbit ? setting('Sondergruppe', fields.SPECIAL_GROUP ? fields.SPECIAL_GROUP + ' · ' + fields.CLIENT_SPECIAL_BASE : 'Aus') : null),
+    note(info));
+}
+
+function generalSettings() {
+  const language = node('select', 'profile-picker');
+  language.setAttribute('aria-label', 'Titelsprache');
+  const choices = {library: 'Wie in Radarr und Sonarr', de: 'Deutsch', en: 'Englisch', original: 'Originaltitel'};
+  for (const [id, label] of Object.entries(choices)) language.add(new Option(label, id));
+  language.value = data.profiles.shared.values.TITLE_LANGUAGE || 'library';
+  language.disabled = !data.profiles.editable;
+  language.onchange = () => update(profileAction('save', 'shared', {TITLE_LANGUAGE: language.value}));
+  return section('Anzeige und Verarbeitung',
+    setting('Titelsprache', 'Fehlt eine eindeutige Übersetzung, bleibt der Bibliothekstitel sichtbar. Die Wahl wird sofort gespeichert.', language),
+    setting('Importoptionen', 'Testmodus, Extras und Wiederherstellung lassen sich für jede Instanz einzeln anpassen.',
+      button('Instanzen', () => showTab('instances'), 'link', 'arrow')),
+    setting('Automatischer Cleanup', 'Aktiviere die Bereinigung pro Instanz und wähle das gemeinsame Intervall.',
+      button('Cleanup', () => go('clean'), 'link', 'arrow')));
+}
+
+function releaseChecks() {
+  function check(key, label, info) {
+    const value = data.profiles.shared.values[key];
+    return setting(label, info, toggle(label, value, () => {
+      const payload = profileAction('save', 'shared', {[key]: !value});
+      if (value) confirmAction(label + ' ausschalten?', 'Die Prüfung entfällt für alle Radarr- und Sonarr-Instanzen.',
+        'Ausschalten', payload);
+      else update(payload);
+    }, data.profiles.editable));
+  }
+  return div('ap-gap', section('Gemeinsame Prüfungen',
+    check('XREL_CHECK', 'xREL', 'Gleicht bei bekannten Releases die Schreibweise von MKV-Dateinamen ab.'),
+    check('SRRDB_CHECK', 'srrDB', 'Prüft Originalnamen und CRC32-Prüfsummen und lädt bei Bedarf die Original-NFO.')),
+    button('Filter pro Instanz bearbeiten', () => go('filters'), 'link', 'filters'));
+}
+
+function setupGuide() {
+  const steps = profiles().map(item => {
+    const triggers = item.service === 'radarr' ? 'On Import und On Upgrade' :
+      'On Grab, On File Import, On File Upgrade und On Import Complete';
+    return div('setup-hook', node('h3', 'ap-flex', icon(services[item.service], true), item.name),
+      jobId(item.script, 'Skriptpfad'), note('Aktiviere ' + triggers + '.'));
+  });
+  return div('ap-gap', section('1. Verbindungen einrichten',
+    setting('Radarr und Sonarr', 'Hinterlege die Server-Adresse und den API-Key jeder Instanz. Verwende getrennte Transitverzeichnisse auf demselben Dateisystem wie die Medien.',
+      button('Instanzen', () => showTab('instances'), 'link', 'arrow')),
+    setting('upPollo', 'Trage Upload-Adresse, API-Key und Logverzeichnis ein und teste die Verbindung.',
+      button('upPollo', () => showTab('uppollo'), 'link', 'arrow')),
+    setting('qBittorrent', 'Hinterlege für Torrent-Quellen und Cleanup die Zugangsdaten und den Upload-Pfad.',
+      button('qBittorrent', () => showTab('qbit'), 'link', 'arrow'))),
+    section('2. Skripte verbinden', div('ap-pad ap-gap',
+      note('Öffne in der jeweiligen Instanz Einstellungen → Verbindungen → Custom Script. Bearbeite vorhandene Einträge, damit jeder Import nur einmal läuft. Prüfe den Pfad aus Sicht des Dienstes und speichere nach einem erfolgreichen Test.'),
+      ...steps)),
+    section('3. Probelauf prüfen', setting('Einen Import im Testmodus durchführen',
+      'Prüfe die Auftragsdetails und das Protokoll. Schalte den Testmodus erst nach einem erfolgreichen Probelauf in der jeweiligen Instanz aus.',
+      button('Aufträge', () => go('jobs'), 'link', 'arrow'))));
+}
+
+function settings() {
+  const config = data.profiles;
+  if (!config) return notice('Instanzen sind nicht verfügbar. Aktualisiere die Ansicht.', 'block');
+  const setup = !profiles().some(p => p.hasKey) && settingTab === 'instances';
+  const tabs = choose(profileTabs, settingTab, showTab, 'tabs');
+  const panel = {instances: instanceList, general: generalSettings, uppollo: () => sharedService('uppollo'),
+    qbit: () => sharedService('qbit'), checks: releaseChecks, start: setupGuide}[settingTab];
+  return div('preferences', config.message ? notice(config.message, 'block') : null,
+    setup ? div('spread surface ap-pad', div('ap-grow', node('h3', '', 'ArrPorter einrichten'),
+      note('Verbinde deine Dienste und starte mit einem Probelauf.')), button('Loslegen', () => showTab('start'), 'action', 'arrow')) : null,
+    tabs, panel(), note('Die Oberfläche speichert Änderungen in derselben Konfiguration wie die Skripte. HTTP ohne Anmeldung nur im vertrauenswürdigen Heimnetz verwenden.'));
 }
 
 // Lists and maps are submitted as a whole with the version read from disk.
@@ -951,7 +1408,7 @@ function filterList(key, label, info, placeholder) {
   function remove(name) {
     const result = array ? values.filter(v => v !== name) : {...values};
     if (!array) delete result[name];
-    save(app, key, result, ['Filtereintrag entfernen?', services[app] + ' · ' + label + ' · ' + name, 'Entfernen']);
+    save(app, key, result, ['Filtereintrag entfernen?', instanceName(app) + ' · ' + label + ' · ' + name, 'Entfernen']);
   }
   const entries = div(array ? 'ap-flex' : 'rule-grid');
   for (const name of names) {
@@ -968,11 +1425,22 @@ function filterList(key, label, info, placeholder) {
     config.editable ? form : null, names.length ? entries : note('Keine Einträge.'));
 }
 
+function instanceSelect(items, id, select, label) {
+  const picker = node('select', 'profile-picker');
+  picker.setAttribute('aria-label', label);
+  for (const record of items) picker.add(new Option(record.name, record.id));
+  picker.value = id;
+  picker.onchange = () => select(picker.value);
+  return picker;
+}
+
 function appPicker() {
-  return choose(services, app, next => {
+  const select = next => {
     app = next;
     render();
-  });
+  };
+  return profiles().length > 3 ? instanceSelect(profiles(), app, select, 'Instanz für Filter')
+    : choose(instanceOptions(profiles()), app, select);
 }
 
 function filters() {
@@ -1000,10 +1468,10 @@ function filters() {
 function preview(value) {
   const config = data.settings?.[app]?.values;
   if (!config?.ALLOWED_RESOLUTIONS || !config?.ALLOWED_TAGS) {
-    return notice('Für ' + services[app] + ' sind keine Filter verfügbar.', 'block');
+    return notice('Für ' + instanceName(app) + ' sind keine Filter verfügbar.', 'block');
   }
   const text = value.toLowerCase().replace(/\.mkv$/, '');
-  const separators = app === 'sonarr' ? '-. _/' : '-. _';
+  const separators = profile(app)?.service === 'sonarr' ? '-. _/' : '-. _';
   function matches(name) {
     const token = name.toLowerCase();
     if (!token) return false;
@@ -1015,7 +1483,7 @@ function preview(value) {
   }
   const group = name => text.endsWith('-' + name.toLowerCase());
   const issues = [];
-  if (app === 'radarr') {
+  if (profile(app)?.service === 'radarr') {
     for (const name of config.EXCLUDED_INDEXERS || []) {
       if (text.includes(name.toLowerCase())) issues.push('Gesperrter Name „' + name + '“');
     }
@@ -1069,7 +1537,7 @@ function test() {
 function renderWarnings() {
   const warnings = (data?.warnings || []).map(text => notice(text, 'block'));
   if (data?.activity?.truncated && ['home', 'jobs', 'origins'].includes(page)) {
-    warnings.push(note('Pro Dienst werden bis zu 64 aktuelle Aufträge geladen. Die Summen beziehen sich auf die geladenen Einträge.'));
+    warnings.push(note('Pro Instanz werden bis zu 64 aktuelle Aufträge geladen. Die Summen beziehen sich auf die geladenen Einträge.'));
   }
   if (['home', 'jobs'].includes(page) && jobs.some(job => job.status === 'unverified')) {
     warnings.push(note('Aufträge mit dem Status „Nicht prüfbar“ sind in der Transitsumme nicht enthalten.'));
@@ -1096,7 +1564,11 @@ async function request(path, options) {
 
 function acceptSnapshot(snapshot) {
   if (!Array.isArray(snapshot.jobs) || !snapshot.csrf) throw new Error('Auftragsdaten sind unvollständig.');
+  if (data?.profiles?.version !== snapshot.profiles?.version) connections.clear();
   data = snapshot;
+  if (!profile(app)) app = profiles()[0]?.id || 'sonarr';
+  if (!recoveryProfiles().some(p => p.id === recoveryId)) recoveryId = recoveryProfiles()[0]?.id || 'sonarr';
+  if (tableFilter.service && !profile(tableFilter.service) && !tableFilter.service.startsWith('*')) tableFilter.service = '';
   jobs = mergedJobs();
   const names = new Set(visibleSources().map(entry => entry.name));
   if (!names.has(activeSource)) activeSource = '';
@@ -1110,7 +1582,8 @@ function redrawHome(previousData) {
     render();
     return;
   }
-  const availability = snapshot => Object.keys(services).map(id => snapshot.activity?.services?.[id]?.available).join();
+  const availability = snapshot => JSON.stringify(profiles(snapshot).map(p =>
+    [p.id, p.name, p.enabled, snapshot.activity?.services?.[p.id]?.available]));
   if (previousData.version !== data.version || availability(previousData) !== availability(data)) navigation();
   else document.querySelector('.last-read').textContent = 'Stand ' + shortTime.format(lastRead);
   renderWarnings();

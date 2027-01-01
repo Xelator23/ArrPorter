@@ -85,6 +85,31 @@ prepare
 [[ $(readlink -- sources.json) == config/sources.json ]]
 cmp -s -- sources.json "$backup/sources.json"
 
+fixture instances
+mkdir -p instances/{radarr-4k,sonarr-anime}
+printf 'RADARR_API_KEY=private-sentinel\n' > instances/radarr-4k/settings.conf
+printf 'SONARR_ENABLED=true\n' > instances/sonarr-anime/settings.conf
+printf 'touch should-not-exist\n' > instances/radarr-4k/radarr-import-chain.sh
+chmod 700 instances/radarr-4k/radarr-import-chain.sh
+if (( EUID == 0 )); then chown -R -- "$expected" instances; fi
+ln -s ../../arrporter.conf instances/sonarr-anime/filters.conf
+reject "${args[@]}"
+unchanged
+rm -- instances/sonarr-anime/filters.conf
+prepare
+[[ $(readlink -- instances) == config/instances ]]
+[[ -x instances/radarr-4k/radarr-import-chain.sh ]]
+[[ $(stat -c %u:%g:%a -- config/instances/radarr-4k/settings.conf) == "$expected:600" ]]
+[[ instances/sonarr-anime/settings.conf -ef config/instances/sonarr-anime/settings.conf ]]
+cmp -s -- backup-ui-*/instances/radarr-4k/settings.conf config/instances/radarr-4k/settings.conf
+prepare
+again=(backup-ui-*)
+[[ ${#again[@]} == 1 ]]
+rm -- instances
+prepare
+[[ $(readlink -- instances) == config/instances ]]
+echo 'PASS: Native Instanzen erhalten, Verknüpfungen und Sicherung geprüft.'
+
 fixture optional
 rm -- radarr/filters.conf
 prepare

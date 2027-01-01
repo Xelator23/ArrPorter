@@ -208,7 +208,7 @@ class RecoveryHTTPTests(unittest.TestCase):
             code, _, body = self.request('/api/jobs')
         self.assertEqual(code, 200)
         self.assertNotIn(b'no-leak', body)
-        self.assertEqual(json.loads(body)['jobs'], [{'job':JOB}])
+        self.assertEqual(json.loads(body)['jobs'], [{'job': JOB, 'instance': 'sonarr'}])
         self.assertEqual(json.loads(body)['csrf'], self.server.csrf)
         self.invoke.assert_called_once_with('list')
 

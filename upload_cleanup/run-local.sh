@@ -30,5 +30,6 @@ fi
 mkdir -p -- "$TRANSIT_BASE/_state"
 export UPPOLLO_LOG_DIR
 export ARRPORTER_CLEANUP_LOCAL=true
+export ARRPORTER_EXPECTED_TRANSIT="$TRANSIT_BASE"
 export ARRPORTER_CLEANUP_LOCK="$TRANSIT_BASE/_state/.auto-cleanup.lock"
 exec bash "$HERE/$APP/auto-cleanup-unraid.sh" "$MODE"

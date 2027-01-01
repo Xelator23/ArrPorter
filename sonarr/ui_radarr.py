@@ -37,7 +37,7 @@ def _read(url, key):
         conn.close()
 
 
-def _index(records):
+def _index(records, *, include_ids=False):
     """Reproduce the hook's ID using the exact imported path. Never match by time or title."""
     titles = {}
     for record in records:
@@ -56,6 +56,9 @@ def _index(records):
         movie_id = movie.get('id')
         if not info or type(movie_id) is not int or movie_id <= 0 or record.get('movieId') != movie_id:
             continue
+        if include_ids:
+            info['movieId'] = movie_id
+            info['tmdbId'] = movie.get('tmdbId') if type(movie.get('tmdbId')) is int else None
         identity = (movie_id, info)
         if titles.setdefault(job, identity) != identity:
             titles[job] = None

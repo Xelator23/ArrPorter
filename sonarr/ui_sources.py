@@ -138,6 +138,9 @@ def save_sources(root, version, items):
                     stream.write(raw)
                     stream.flush()
                     os.fsync(stream.fileno())
+                if path.exists():
+                    from recovery_mode import backup
+                    backup(path, path.read_bytes())
                 check()
                 os.replace(name, path)
             finally:

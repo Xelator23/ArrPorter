@@ -214,6 +214,31 @@ class RecoveryTests(unittest.TestCase):
 
 @unittest.skipUnless(os.name == 'posix', 'Configuration changes require Unix ownership and flock')
 class ModeTests(unittest.TestCase):
+    def test_mode_updates_only_selected_profile_and_keeps_private_backup(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root).resolve()
+            main = recovery_mode.mode_file(path, 'sonarr')
+            main.write_text('SONARR_PACK_RECOVERY=manual\n')
+            chosen = path / 'instances/sonarr-anime/settings.conf'
+            chosen.parent.mkdir(parents=True)
+            original = b'SONARR_PACK_RECOVERY=auto\n'
+            chosen.write_bytes(original)
+            self.assertEqual(recovery_mode.mode_file(path, 'sonarr-anime'), chosen)
+            with patch.object(recovery_mode, 'CONF', chosen):
+                recovery_mode.set_mode({'SONARR_PACK_RECOVERY': 'auto'}, 'off')
+            self.assertEqual(main.read_text(), 'SONARR_PACK_RECOVERY=manual\n')
+            self.assertEqual(chosen.read_text(), 'SONARR_PACK_RECOVERY=off\n')
+            backup, = (chosen.parent / '.backups').iterdir()
+            self.assertEqual(backup.read_bytes(), original)
+            self.assertEqual(backup.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(backup.parent.stat().st_mode & 0o777, 0o700)
+            for other in ('sonarr-../foreign', 'radarr-anime'):
+                with self.assertRaises(ValueError):
+                    recovery_mode.mode_file(path, other)
+            (path / '.backups').symlink_to(chosen.parent)
+            with self.assertRaises(ValueError):
+                recovery_mode.backup(main, original)
+
     def test_preserve_other_settings_and_refuse_ambiguous_values(self):
         with tempfile.TemporaryDirectory() as root:
             conf = Path(root).resolve() / 'arrporter.conf'

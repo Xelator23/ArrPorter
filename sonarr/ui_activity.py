@@ -8,7 +8,7 @@ import stat
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
-from client_label import client_text, movie_metadata
+from client_label import client_text, movie_metadata, library_id
 
 
 MAX_JOBS = 64  # Per service. Keep old jobs from turning a refresh into a full archive scan.
@@ -283,7 +283,11 @@ def _movie_label(line):
         return {}
     if not isinstance(fields, dict):
         return {}
-    return movie_metadata(fields.get('title'), fields.get('year'), fields.get('release'))
+    movie = movie_metadata(fields.get('title'), fields.get('year'), fields.get('release'))
+    if movie_id := library_id(fields.get('movieId')):
+        movie['movieId'] = movie_id
+        movie['tmdbId'] = library_id(fields.get('tmdbId'))
+    return movie
 
 
 def _legacy_release(line):
@@ -441,10 +445,21 @@ def _job(reader, service, base, job, mtime):
                status=status, updatedAt=updated or _utc(mtime), submittedAt=_utc(state.get('submittedAt')),
                files=None, sizeBytes=None, season=int(season) if re.fullmatch('[0-9]{1,3}', season) else None)
     if service == 'radarr':
+        # Older successful imports can have a TMDB ID in Radarr's movie folder name.
+        # Keep the actual library path private. No matching by title or release group.
+        external = movie.get('tmdbId')
+        if not external and isinstance(state.get('moviePath'), str):
+            folder_id = re.search(r'[\[{]tmdbid-([1-9][0-9]{0,9})[\]}]$', state['moviePath'], re.I)
+            if folder_id:
+                external = int(folder_id[1])
+        if movie.get('movieId') or external:
+            row['_library'] = (movie.get('movieId'), external)
         if movie.get('year'):
             row['year'] = movie['year']
         if not movie and not state and status in ('skipped', 'blocked', 'error'):
             row['legacyMovie'] = True
+    elif library_id(event.get('sonarr_series_id')) or library_id(event.get('sonarr_series_tvdbid')):
+        row['_library'] = (library_id(event.get('sonarr_series_id')), library_id(event.get('sonarr_series_tvdbid')))
     reason = _job_reason(service, status, cause, state)
     if reason:
         row['issue'], row['message'] = reason
@@ -455,13 +470,14 @@ def _job(reader, service, base, job, mtime):
 def snapshot(bases: dict[str, Path], *, watch=None) -> dict:
     jobs, services = [], {}
     truncated = False
-    for service in ('radarr', 'sonarr'):
-        base = Path(bases.get(service) or '.')
+    for identifier in dict.fromkeys(('radarr', 'sonarr', *bases)):
+        service = identifier.partition('-')[0]
+        base = Path(bases.get(identifier) or '.')
         # Stamp before reading so a change during the scan triggers another refresh.
-        if watch and service in bases:
+        if watch and identifier in bases:
             watch(base)
         available = _directory(base)
-        summary = services[service] = dict(available=available, latestAt=None, cleanupAt=None, cleanupStatus='unknown')
+        summary = services[identifier] = dict(available=available, latestAt=None, cleanupAt=None, cleanupStatus='unknown')
         if not available:
             continue
         reader = _Reader(watch)
@@ -472,6 +488,7 @@ def snapshot(bases: dict[str, Path], *, watch=None) -> dict:
         for job, mtime in reader.candidates(base):
             row = _job(reader, service, base, job, mtime)
             if row:
+                row['instance'] = identifier
                 jobs.append(row)
                 summary['latestAt'] = max(row['updatedAt'] or '', summary['latestAt'] or '') or None
         truncated |= reader.truncated

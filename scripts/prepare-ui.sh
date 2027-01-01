@@ -62,6 +62,39 @@ if [[ -e config || -L config ]]; then
     check_config_dirs
 fi
 
+# Native installations keep profiles next to arrporter.conf. Preserve their
+# executable hooks and the old path. Never follow links or change ownership
+# of a script tree supplied by another account.
+check_instances() {
+    local unsafe
+    [[ -d "$1" && ! -L "$1" && $(stat -c %d -- "$1") == "$device" ]] ||
+        fail 'Ungültiges Instanzverzeichnis.'
+    unsafe=$(find -P "$1" -xdev \( ! -uid "$uid" -o ! -gid "$gid" -o ! \( \
+        \( -type d -perm 0700 \) -o \( -type f -links 1 \( -perm 0600 -o -perm 0700 \) \) \
+        \) \) -printf x -quit) || fail 'Instanzverzeichnis nicht lesbar.'
+    [[ -z "$unsafe" ]] || fail "Instanzen prüfen: $owner, Ordner und Skripte 0700, Dateien 0600, keine Links."
+}
+same_instances() {
+    check_instances instances
+    check_instances "$1"
+    diff -qr --no-dereference instances "$1" >/dev/null || fail 'Konflikt mit vorhandenen Instanzen.'
+}
+migrate_instances=false
+if [[ -L instances ]]; then
+    [[ $(readlink -- instances) == config/instances ]] || fail 'Fremder Link für Instanzen.'
+    check_instances config/instances
+elif [[ -e instances ]]; then
+    check_instances instances
+    exec 6< instances
+    flock -n 6 || fail 'Instanzen werden gerade bearbeitet.'
+    if [[ -e config/instances || -L config/instances ]]; then same_instances config/instances; fi
+    migrate_instances=true
+elif [[ -e config/instances || -L config/instances ]]; then
+    check_instances config/instances
+    # Also recover from interruption between backing up instances and linking it.
+    ln -sT -- config/instances instances
+fi
+
 # Switch the shared file last. Until then legacy hooks can still read every file.
 files=(radarr/filters.conf sonarr/filters.conf sources.json arrporter.conf)
 links=(../config/radarr/filters.conf ../config/sonarr/filters.conf config/sources.json config/arrporter.conf)
@@ -94,7 +127,7 @@ for i in "${!files[@]}"; do
         pending+=("$i")
     fi
 done
-if (( ${#pending[@]} == 0 )); then
+if (( ${#pending[@]} == 0 )) && [[ "$migrate_instances" == false ]]; then
     echo "OK: UI-Konfiguration für $owner ist bereits eingerichtet."
     exit 0
 fi
@@ -104,6 +137,10 @@ chmod 00700 -- "$backup"
 printf 'Sicherung im Projektordner: %s\n' "$backup"
 stage=$backup/.pending
 mkdir -m 700 -- "$stage" "$stage/radarr" "$stage/sonarr" "$backup/radarr" "$backup/sonarr"
+if [[ "$migrate_instances" == true && ! -e config/instances ]]; then
+    cp -a -- instances "$stage/instances"
+    same_instances "$stage/instances"
+fi
 for i in "${pending[@]}"; do
     src=${files[i]}
     check_original "$src" "${signatures[i]}"
@@ -125,6 +162,11 @@ if [[ "$established" == false ]]; then
     [[ ! -e "$stage" ]] || fail 'config wurde gleichzeitig angelegt.'
 else
     # Later installations may add a missing filter or native UI sources.
+    if [[ "$migrate_instances" == true && -d "$stage/instances" ]]; then
+        check_config_dirs
+        mv -nT -- "$stage/instances" config/instances
+        [[ ! -e "$stage/instances" ]] || fail 'Instanzziel inzwischen angelegt.'
+    fi
     for i in "${pending[@]}"; do
         check_config_dirs
         src=${files[i]}
@@ -138,6 +180,7 @@ else
     rmdir -- "$stage/radarr" "$stage/sonarr" "$stage"
 fi
 check_config_dirs
+if [[ "$migrate_instances" == true ]]; then same_instances config/instances; fi
 for i in "${pending[@]}"; do
     src=${files[i]}
     check_original "$src" "${signatures[i]}"
@@ -150,4 +193,11 @@ for i in "${pending[@]}"; do
     check_original "$src" "${signatures[i]}"
     mv -fT -- "$backup/.link-$i" "$src"
 done
+if [[ "$migrate_instances" == true ]]; then
+    same_instances config/instances
+    [[ instances -ef /proc/self/fd/6 ]] || fail 'Instanzverzeichnis inzwischen ersetzt.'
+    mv -nT -- instances "$backup/instances"
+    [[ "$backup/instances" -ef /proc/self/fd/6 ]] || fail 'Sicherung der Instanzen fehlgeschlagen.'
+    ln -sT -- config/instances instances
+fi
 printf 'OK: Konfiguration für %s vorbereitet. Nur config/ für die UI schreibbar einbinden.\n' "$owner"

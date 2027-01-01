@@ -16,8 +16,10 @@ filter_skip() {
     skip "$@"
 }
 source "$SCRIPT_DIR/../scripts/load-config.sh" "$SCRIPT_DIR"
+[[ "$ARRPORTER_ENABLED" == true ]] || skip 'Instanz deaktiviert.'
 export SPECIAL_GROUP
 export XREL_CHECK=${XREL_CHECK:-true}
+export SRRDB_CHECK=${SRRDB_CHECK:-true}
 source "${FILTER_CONFIG:-$SCRIPT_DIR/filters.conf}"
 for cmd in python3 curl jq flock realpath sha256sum stat find sort ln mktemp; do
     command -v "$cmd" >/dev/null || die "Abhängigkeit fehlt: $cmd"
@@ -28,6 +30,7 @@ done
 [[ "$TRANSIT_BASE" = /* && "$TRANSIT_BASE" != / ]] || die 'TRANSIT_BASE muss ein absoluter Unterordner sein.'
 [[ ${DRY_RUN:-true} == true || ${DRY_RUN:-true} == false ]] || die 'DRY_RUN muss true oder false sein.'
 [[ "$XREL_CHECK" == true || "$XREL_CHECK" == false ]] || die 'XREL_CHECK muss true oder false sein.'
+[[ "$SRRDB_CHECK" == true || "$SRRDB_CHECK" == false ]] || die 'SRRDB_CHECK muss true oder false sein.'
 if [[ "$MODE" == --check || ${radarr_eventtype:-} == Test ]]; then
     UPPOLLO_URL="$UPPOLLO_URL" API_KEY="$API_KEY" python3 "$SCRIPT_DIR/uppollo_connection_test.py"
     exit 0

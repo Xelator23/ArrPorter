@@ -65,13 +65,33 @@ class WorkerTaskTests(unittest.TestCase):
                 self.assertNotIn(name, env)
                 self.assertNotIn(name.upper(), env)
 
-    def test_missing_logs_and_failed_cleanup_do_not_block_scan(self):
+    def test_missing_logs_do_not_block_scan(self):
         config = dict(self.config, cleanup=True, recovery='auto')
         with patch.object(automatic.subprocess, 'Popen') as spawn:
             automatic.run_tasks('sonarr', config, self.logger, self.stopped)
             spawn.assert_called_once()
             self.assertEqual(spawn.call_args.args[0], self.scan)
-        config['logs'] = self.base
+
+    def test_child_receives_instance_only_without_inherited_credentials(self):
+        for app in ('sonarr', 'radarr'):
+            identity = app + '-4k'
+            with patch.dict(os.environ, {'ARRPORTER_INSTANCE': identity, 'ARRPORTER_EXPECTED_TRANSIT': '/other',
+                                         'SONARR_API_KEY': 'private', 'QBIT_USER': 'private',
+                                         'radarr_eventtype': 'Test', 'FILTER_CONFIG': 'other',
+                                         'SRRDB_CHECK': 'false'}, clear=True):
+                self.assertEqual(automatic.worker_env(app), {'ARRPORTER_INSTANCE': identity})
+
+    def test_cleanup_and_scan_share_the_right_instance(self):
+        with patch.dict(os.environ, {'ARRPORTER_INSTANCE': 'sonarr-anime'}), \
+             patch.object(automatic.subprocess, 'Popen') as spawn:
+            automatic.run_tasks('sonarr', dict(self.config, cleanup=True, logs=self.base), self.logger, self.stopped)
+            self.assertEqual(spawn.call_count, 2)
+            for call in spawn.call_args_list:
+                self.assertEqual(call.kwargs['env']['ARRPORTER_INSTANCE'], 'sonarr-anime')
+                self.assertEqual(call.kwargs['env']['ARRPORTER_EXPECTED_TRANSIT'], str(self.base))
+
+    def test_cleanup_failure_does_not_block_scan(self):
+        config = dict(self.config, cleanup=True, recovery='auto', logs=self.base)
         failed = MagicMock()
         failed.__enter__.return_value.wait.return_value = 1
         for error in (OSError('unavailable'), failed):
@@ -238,6 +258,28 @@ a.run('sonarr', base)
                 env = process.call_args.kwargs['env']
                 self.assertNotIn('SONARR_API_KEY', env)
                 self.assertNotIn('QBIT_PASS', env)
+
+    def test_profile_selection_and_disabling_on_worker_reload(self):
+        self.setup_loader()
+        (self.root / 'arrporter.conf').write_text(
+            f"SONARR_TRANSIT_BASE='{self.root / 'default'}'\n"
+            "SONARR_DRY_RUN=false\nSONARR_AUTO_CLEANUP=false\nSONARR_PACK_RECOVERY=auto\n"
+        )
+        profile = self.root / 'instances/sonarr-anime/settings.conf'
+        profile.parent.mkdir(parents=True)
+        settings = f"SONARR_TRANSIT_BASE='{self.base}'\nSONARR_DRY_RUN=false\nSONARR_AUTO_CLEANUP=true\n"
+        with patch.object(automatic, 'ROOT', self.root), \
+             patch.dict(os.environ, {'ARRPORTER_INSTANCE': 'sonarr-anime'}):
+            profile.write_text(settings)
+            config = automatic.settings('sonarr')
+            self.assertEqual(config['base'], self.base)
+            self.assertTrue(config['cleanup'])
+            self.assertEqual(config['recovery'], 'manual')
+            profile.write_text(settings + 'SONARR_ENABLED=false\n')
+            self.assertFalse(automatic.settings('sonarr')['enabled'])
+            profile.unlink()
+            with self.assertRaises(ValueError):
+                automatic.settings('sonarr')
 
     def test_simultaneous_starts_detach_one_process_and_release_import_locks(self):
         # A real child proves close_fds/pass_fds behavior, not just argument spelling.

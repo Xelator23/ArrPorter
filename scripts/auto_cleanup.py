@@ -62,16 +62,18 @@ def switch_worker(worker, app, base, fd):
 
 
 def worker_env(app):
+    # Never retain credentials, import data or activation flags exported by
+    # the starting hook. Every child reloads exactly the same instance.
     env = os.environ.copy()
-    if app == 'sonarr':
-        # Never retain credentials, import data or activation flags exported by
-        # the starting hook. Each child reads the current shared configuration.
-        for key in list(env):
-            if key.upper().startswith(('SONARR_', 'RADARR_', 'UPPOLLO_', 'QBIT_', 'ARRPORTER_')) or key in {
-                'API_KEY', 'TRANSIT_BASE', 'DRY_RUN', 'BLACKHOLE_BASE', 'SPECIAL_GROUP', 'FILTERS_JSON',
-                'CLIENT_UPLOAD_BASE', 'CLIENT_SPECIAL_BASE', 'AUTO_CLEANUP', 'CLEANUP_INTERVAL', 'XREL_CHECK',
-            }:
-                del env[key]
+    for key in list(env):
+        if key == 'ARRPORTER_INSTANCE':
+            continue
+        if key.upper().startswith(('SONARR_', 'RADARR_', 'UPPOLLO_', 'QBIT_', 'ARRPORTER_', 'RT_')) or key in {
+            'API_KEY', 'TRANSIT_BASE', 'DRY_RUN', 'BLACKHOLE_BASE', 'SPECIAL_GROUP', 'FILTERS_JSON',
+            'CLIENT_UPLOAD_BASE', 'CLIENT_SPECIAL_BASE', 'AUTO_CLEANUP', 'CLEANUP_INTERVAL', 'XREL_CHECK',
+            'SRRDB_CHECK', 'FILTER_CONFIG',
+        }:
+            del env[key]
     return env
 
 
@@ -82,9 +84,11 @@ def settings(app):
         raise ValueError('Automatischer Cleanup benötigt die gemeinsame arrporter.conf.')
     script = r'''
 set -Eeuo pipefail
-source "$1/scripts/load-config.sh" "$1/upload_cleanup/$2" cleanup
+source "$1/scripts/load-config.sh" "$1/upload_cleanup/$2" worker
 recovery=off
-if [[ "$2" == radarr ]]; then
+if [[ "$ARRPORTER_ENABLED" == false ]]; then
+    enabled=false
+elif [[ "$2" == radarr ]]; then
     enabled=${RADARR_AUTO_CLEANUP:-false}
 else
     enabled=${SONARR_AUTO_CLEANUP:-false}
@@ -227,6 +231,12 @@ def run(app, expected_base=None, lock_fd=None):
     try:
         while not stopped.is_set():
             try:
+                instance = os.environ.get('ARRPORTER_INSTANCE', '')
+                if instance and instance != app:
+                    profiles = (ROOT / 'arrporter.conf').resolve().parent / 'instances'
+                    if not (profiles / instance / 'settings.conf').is_file():
+                        logger.info('Instanz entfernt. Worker beendet.')
+                        break
                 worker = next_worker()
                 if worker is not None:
                     logger.info('Worker wechselt zur veröffentlichten Version %s.', worker.parents[1].name)

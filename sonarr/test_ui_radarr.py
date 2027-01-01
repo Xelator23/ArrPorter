@@ -78,17 +78,19 @@ class MovieHistoryTests(unittest.TestCase):
 
     def test_old_log_recovered_without_changing_files(self):
         with tempfile.TemporaryDirectory() as root, patch.object(ui, 'ROOT', Path(root).resolve()), \
-                patch.object(ui, '_read_config') as config, patch.object(history, '_read', return_value=[IMPORT]), \
+                patch.object(ui, '_read_config') as config, patch.object(ui.ui_settings, 'ROOT', Path(root).resolve()), \
                 patch.object(ui.ui_sources, 'read_sources', return_value={'items': []}), \
                 patch.object(ui.ui_settings, 'read_settings', return_value={}):
             base = ui.ROOT / 'radarr'
             (base / '_logs').mkdir(parents=True)
-            (ui.ROOT / 'arrporter.conf').write_text('test')
-            config.side_effect = [(str(base), ''), ('http://radarr.invalid', 'private')]
+            (ui.ROOT / 'arrporter.conf').write_bytes(b"RADARR_URL=http://radarr.invalid\nRADARR_API_KEY=private\n")
+            config.return_value = (str(base), '')
             log = base / '_logs' / (JOB + '.log')
             log.write_text('SKIP: Gesperrter Tracker: private\n')
             before = log.stat().st_mtime_ns
-            view = ui.overview(ui.ActivityWatch().watch, history.MovieHistory())
+            media = ui.ui_media.Media()
+            with patch.object(media, '_cached', side_effect=[history._index([IMPORT], include_ids=True), None]):
+                view = ui.overview(ui.ActivityWatch().watch, media)
             row, = view['activity']['jobs']
             self.assertEqual((row['title'], row['year'], row['status']), ('Leuchtturm', 2018, 'skipped'))
             self.assertNotIn('private', json.dumps(view))

@@ -22,9 +22,11 @@ sys.path.insert(0, str(HERE))
 from recovery_mode import config_root
 import ui_activity
 import ui_logs
-import ui_radarr
+import ui_media
+import ui_profiles
 import ui_settings
 import ui_sources
+from instance_setup import EXTRA, service_of
 
 
 VERSION = (ROOT / 'VERSION').read_text(encoding='ascii').strip()
@@ -71,17 +73,18 @@ def _read_config(*keys):
     return fields[:-1]
 
 
-def transit_bases():
+def transit_bases(profiles=None):
     fields = _read_config('RADARR_TRANSIT_BASE', 'SONARR_TRANSIT_BASE')
     bases = {}
-    for service, raw in zip(('radarr', 'sonarr'), fields):
+    paths = dict(zip(('radarr', 'sonarr'), fields))
+    if profiles is not None:
+        paths.update(profiles.extra_bases())
+    for service, raw in paths.items():
         path = Path(raw)
         if path.is_absolute() and path.parent != path and path.resolve() == path:
+            if any(path.is_relative_to(p) or p.is_relative_to(path) for p in bases.values()):
+                raise RuntimeError('Getrennte Transitverzeichnisse erforderlich.')
             bases[service] = path
-    if len(bases) == 2:
-        first, second = bases.values()
-        if first.is_relative_to(second) or second.is_relative_to(first):
-            raise RuntimeError('Die beiden Transitverzeichnisse müssen getrennt sein.')
     return bases
 
 
@@ -111,7 +114,7 @@ class ActivityWatch:
         return str(hash(tuple(sorted(self.stamps.items()))))
 
 
-def overview(watch, history):
+def overview(watch, media):
     warnings = []
     config = config_root(ROOT)
     watch(config / 'arrporter.conf')
@@ -121,8 +124,14 @@ def overview(watch, history):
                         'Bitte das ArrPorter-Containerlog prüfen. Die bisherigen Skriptpfade bleiben nutzbar.')
     result = dict(version=VERSION, mode='off', dryRun=True, extrasOnly=False,
                   canSetMode=False, jobs=[], warnings=warnings)
+    profiles = ui_profiles.Profiles(watch)
+    result['profiles'] = profiles.public()
+    extra = list(profiles.extra_bases())
+    for key in profiles.items:
+        folder = config / 'instances' if key in extra else config
+        watch(folder / key / 'filters.conf')
     try:
-        bases = transit_bases()
+        bases = transit_bases(profiles)
     except (ValueError, RuntimeError, OSError, subprocess.SubprocessError):
         bases = {}
     if not bases:
@@ -132,32 +141,43 @@ def overview(watch, history):
     except (ValueError, RuntimeError, OSError):
         result['activity'] = dict(jobs=[], services={}, truncated=False)
         warnings.append('Die letzten Aufträge sind momentan nicht lesbar.')
-    history.apply(result['activity']['jobs'], config / 'arrporter.conf',
-                  lambda: _read_config('RADARR_URL', 'RADARR_API_KEY'))
-    if 'sonarr' in bases:
+    connections = profiles.connections()
+    media.enrich(result['activity']['jobs'], connections)
+    for identifier in bases:
+        if service_of(identifier) != 'sonarr' or (identifier in profiles.items and identifier not in connections):
+            continue
         try:
-            data = invoke('list')
+            data = invoke('list') if identifier == 'sonarr' else invoke('list', instance=identifier)
+            instance = next((p for p in result['profiles']['items'] if p['id'] == identifier), {})
             for key in ('mode', 'canSetMode', 'dryRun', 'extrasOnly'):
                 if key in data:
-                    result[key] = data[key]
-            result['jobs'] = [{k: public_message(v) if isinstance(v, str) else v
-                               for k, v in row.items() if k in JOB_FIELDS and
-                               isinstance(v, (str, bool, int, type(None)))} for row in data['jobs']
-                              if isinstance(row, dict) and re.fullmatch('[a-f0-9]{64}', str(row.get('job', '')))]
+                    instance[key] = data[key]
+                    if identifier == 'sonarr':
+                        result[key] = data[key]
+            for row in data['jobs']:
+                if isinstance(row, dict) and re.fullmatch('[a-f0-9]{64}', str(row.get('job', ''))):
+                    job = {k: public_message(v) if isinstance(v, str) else v
+                           for k, v in row.items() if k in JOB_FIELDS and
+                           isinstance(v, (str, bool, int, type(None)))}
+                    job['instance'] = identifier
+                    result['jobs'].append(job)
         except (ValueError, RuntimeError, OSError, subprocess.SubprocessError):
-            warnings.append('Sonarr-Wiederherstellung nicht verfügbar. Filter, Rechte und jq prüfen.')
+            warnings.append(f'Wiederherstellung für {identifier} nicht verfügbar. Filter, Rechte und jq prüfen.')
     result['sources'] = ui_sources.read_sources(ROOT)
     ui_sources.assign(result['activity']['jobs'], result['sources']['items'])
-    result['settings'] = ui_settings.read_settings()
+    result['settings'] = ui_settings.read_settings(extra)
     return result
 
 
-def invoke(action, target=None):
+def invoke(action, target=None, *, instance='sonarr'):
     cmd = ['bash', str(HERE / 'sonarr-uppollo.sh'), '--recovery', action, '--json']
     if target:
         cmd.append(target)
+    if service_of(instance) != 'sonarr':
+        raise ValueError('Wiederherstellung erfordert eine Sonarr-Instanz.')
     result = subprocess.run(cmd, capture_output=True, stdin=subprocess.DEVNULL, check=False,
-                            env=runtime_env(), cwd=ROOT, timeout=30 if action == 'list' else None)
+                            env={**runtime_env(), 'ARRPORTER_INSTANCE': instance}, cwd=ROOT,
+                            timeout=30 if action == 'list' else None)
     try:
         data = json.loads(result.stdout)
     except (UnicodeError, ValueError):
@@ -176,6 +196,13 @@ def action_request(fields):
     if not isinstance(fields, dict) or not isinstance(fields.get('action'), str):
         raise ValueError('Aktion fehlt.')
     action = fields['action']
+    if action == 'profile':
+        return action, fields
+    if 'instance' in fields and action in ACTIONS | {'mode', 'refresh'}:
+        instance = fields.pop('instance')
+        if service_of(instance) != 'sonarr':
+            raise ValueError('Sonarr-Instanz erforderlich.')
+        return 'instance-action', (instance, *action_request(fields))
     if action in ACTIONS and set(fields) == {'action', 'job'}:
         job = fields['job']
         if isinstance(job, str) and re.fullmatch('[a-f0-9]{64}', job):
@@ -188,7 +215,8 @@ def action_request(fields):
     if action == 'mode' and set(fields) == {'action', 'mode'} and fields['mode'] in ('off', 'manual', 'auto'):
         return action, fields['mode']
     if (action == 'settings' and set(fields) == {'action', 'section', 'version', 'values'}
-            and fields['section'] in ('general', 'radarr', 'sonarr') and isinstance(fields['version'], str)
+            and isinstance(fields['section'], str) and (fields['section'] in ('general', 'radarr', 'sonarr')
+            or EXTRA.fullmatch(fields['section'])) and isinstance(fields['version'], str)
             and isinstance(fields['values'], dict) and fields['values']):
         return action, (fields['section'], fields['version'], fields['values'])
     raise ValueError('Ungültige Aktion oder Auftrags-ID.')
@@ -207,7 +235,7 @@ class Server(ThreadingHTTPServer):
         self.csrf = secrets.token_urlsafe(32)
         self.writer = threading.Lock()
         self.watched = ()
-        self.history = ui_radarr.MovieHistory()
+        self.media = ui_media.Media()
         self.readers = threading.BoundedSemaphore(4)
         self.clients = threading.BoundedSemaphore(32)
         super().__init__(address, Handler)
@@ -265,24 +293,32 @@ class Handler(BaseHTTPRequestHandler):
             if name in FILES:
                 file = FILES[name]
                 return self.reply(200, file.read_bytes(), TYPES[file.suffix])
-            log_request = re.fullmatch(r'/api/log/(radarr|sonarr)/([0-9a-f]{64})', self.path)
+            route = re.fullmatch(r'/api/(log|cover)/((?:radarr|sonarr)(?:-[a-z0-9][a-z0-9-]{0,39})?)/([0-9a-f]{64})', self.path)
+            if route and route[1] == 'cover':
+                image = self.server.media.cover(route[2], route[3], ui_profiles.Profiles().connections())
+                return self.reply(200, *image) if image else self.reply(404, {})
+            log_request = route
             if self.path in ('/api/jobs', '/api/changes') or log_request:
                 if not self.server.readers.acquire(blocking=False):
                     return self.reply(503, {'error': 'Bitte in Kürze erneut laden.'})
                 try:
+                    media_revision = self.server.media.revision
                     if self.path == '/api/changes':
-                        return self.reply(200, {'revision': ActivityWatch(self.server.watched).revision()})
+                        return self.reply(200, {'revision': ActivityWatch(self.server.watched).revision()
+                                                + ':' + str(media_revision)})
                     if log_request:
-                        bases = transit_bases()
+                        bases = transit_bases(ui_profiles.Profiles())
                         try:
-                            log = ui_logs.read_log(bases, *log_request.groups())
-                        except FileNotFoundError:
+                            service = service_of(route[2])
+                            log = ui_logs.read_log({service: bases[route[2]]}, service, route[3])
+                        except (FileNotFoundError, KeyError):
                             return self.reply(404, {'error': 'Kein lesbares Protokoll für diesen Auftrag gefunden.'})
                         return self.reply(200, log)
                     changes = ActivityWatch()
-                    result = overview(changes.watch, self.server.history)
+                    result = overview(changes.watch, self.server.media)
                     self.server.watched = tuple(changes.stamps)
-                    return self.reply(200, dict(result, revision=changes.revision(), csrf=self.server.csrf))
+                    return self.reply(200, dict(result, revision=changes.revision() + ':' + str(media_revision),
+                                                csrf=self.server.csrf))
                 finally:
                     self.server.readers.release()
             if self.path == '/healthz':
@@ -300,7 +336,14 @@ class Handler(BaseHTTPRequestHandler):
         if not self.server.writer.acquire(blocking=False):
             return self.reply(409, {'error': 'Eine Aktion läuft bereits.'})
         try:
-            if action == 'sources':
+            if action == 'profile':
+                return self.reply(200, {'message': ui_profiles.action(target)})
+            if action == 'instance-action':
+                instance, verb, value = target
+                if instance not in ui_profiles.Profiles().connections():
+                    raise ValueError('Sonarr-Instanz fehlt oder ist deaktiviert.')
+                result = invoke(verb, value, instance=instance)
+            elif action == 'sources':
                 result = ui_sources.save_sources(ROOT, *target)
             elif action == 'settings':
                 result = ui_settings.save_settings(*target)

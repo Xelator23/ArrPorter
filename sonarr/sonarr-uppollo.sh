@@ -11,6 +11,7 @@ if (( EUID == 0 )) && [[ ${HERE%/*} =~ /versions/[0-9]+\.[0-9]+\.[0-9]+-[0-9a-f]
 fi
 export PYTHONDONTWRITEBYTECODE=1
 source "$HERE/../scripts/load-config.sh" "$HERE"
+[[ "$ARRPORTER_ENABLED" == true ]] || { echo 'SKIP: Instanz deaktiviert.'; exit 0; }
 export SONARR_EXTRAS_ONLY=${SONARR_EXTRAS_ONLY-false}
 export SONARR_PACK_RECOVERY=${SONARR_PACK_RECOVERY-manual}
 export SONARR_PACK_RECOVERY_DELAY=${SONARR_PACK_RECOVERY_DELAY-600}
@@ -22,13 +23,18 @@ case "$SONARR_EXTRAS_ONLY" in
     false) ;;
     *) echo 'ERROR: SONARR_EXTRAS_ONLY muss true oder false sein.' >&2; exit 1 ;;
 esac
-source "$HERE/filters.conf"
+if [[ ${ARRPORTER_INSTANCE:-sonarr} == sonarr ]]; then
+    source "$HERE/filters.conf"
+else
+    source "$FILTER_CONFIG"
+fi
 for cmd in python3 jq; do command -v "$cmd" >/dev/null || { echo "ERROR: $cmd fehlt" >&2; exit 1; }; done
 export SONARR_URL SONARR_API_KEY UPPOLLO_URL API_KEY QBIT_URL QBIT_USER QBIT_PASS TRANSIT_BASE DRY_RUN
 export BLACKHOLE_BASE SPECIAL_GROUP
 export CLIENT_UPLOAD_BASE CLIENT_SPECIAL_BASE
 export AUTO_CLEANUP=${SONARR_AUTO_CLEANUP:-false}
 export XREL_CHECK=${XREL_CHECK:-true}
+export SRRDB_CHECK=${SRRDB_CHECK:-true}
 [[ "$XREL_CHECK" == true || "$XREL_CHECK" == false ]] || { echo 'ERROR: XREL_CHECK muss true oder false sein.' >&2; exit 1; }
 export FILTERS_JSON=$(
   {

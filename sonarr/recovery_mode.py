@@ -2,8 +2,10 @@
 import os
 from pathlib import Path
 import re
+import secrets
 import stat
 import tempfile
+import time
 
 from pack_recovery import MODES
 
@@ -22,18 +24,49 @@ def config_root(root):
     return root
 
 
-CONF = config_root(Path(__file__).resolve().parents[1]) / 'arrporter.conf'
+def mode_file(root, instance):
+    base = config_root(root)
+    if instance in ('', 'sonarr'):
+        return base / 'arrporter.conf'
+    if not re.fullmatch(r'sonarr-[a-z0-9][a-z0-9-]{0,39}', instance):
+        raise ValueError('Ungültige Sonarr-Instanz.')
+    return base / 'instances' / instance / 'settings.conf'
+
+
+CONF = mode_file(Path(__file__).resolve().parents[1], os.environ.get('ARRPORTER_INSTANCE', ''))
 ASSIGNMENT = re.compile(
     r'''^([ \t]*(?:export[ \t]+)?SONARR_PACK_RECOVERY=)(["']?)(off|manual|auto)\2([ \t]*(?:#.*)?)$''', re.M)
 
 
+def backup(path, data):
+    """Keep the original settings private and never replace a previous backup."""
+    directory = path.parent / '.backups'
+    if path.absolute() != path.resolve() or directory.is_symlink():
+        raise ValueError('Konfiguration oder Sicherungsverzeichnis wird umgeleitet.')
+    directory.mkdir(mode=0o700, exist_ok=True)
+    fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        info = os.fstat(fd)
+        if info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o700:
+            raise ValueError('Sicherungsverzeichnis braucht Dienstbenutzer und Modus 0700.')
+        name = f'{path.name}.{time.time_ns()}-{secrets.token_hex(4)}.bak'
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+        with os.fdopen(os.open(name, flags, 0o600, dir_fd=fd), 'wb') as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
 def snapshot(config):
     if config.get('UPPOLLO_CONFIG') or CONF.resolve() != CONF or not CONF.is_file():
-        raise ValueError('Nur eine reguläre gemeinsame arrporter.conf kann bearbeitet werden.')
+        raise ValueError('Nur eine reguläre Konfigurationsdatei kann bearbeitet werden.')
     meta = CONF.stat()
     if (meta.st_nlink != 1 or meta.st_uid != os.geteuid() or not os.access(CONF, os.W_OK)
             or not os.access(CONF.parent, os.W_OK | os.X_OK)):
-        raise ValueError('Modus in arrporter.conf ändern. Diese Datei ist hier nur lesbar.')
+        raise ValueError('Modus in der Konfigurationsdatei ändern. Diese Datei ist hier nur lesbar.')
     text = CONF.read_bytes().decode('utf-8')
     matches = list(ASSIGNMENT.finditer(text))
     assignments = [line for line in text.splitlines() if not line.lstrip().startswith('#')
@@ -68,6 +101,7 @@ def set_mode(config, mode):
             updated = text + ('' if text.endswith('\n') else '\n') + 'SONARR_PACK_RECOVERY=' + mode + '\n'
         if updated == text:
             return
+        backup(CONF, text.encode('utf-8'))
         fd, name = tempfile.mkstemp(dir=CONF.parent, prefix='.arrporter-', suffix='.conf')
         try:
             with os.fdopen(fd, 'wb') as stream:

@@ -1,5 +1,7 @@
 *.conf
 /config/
+/instances/
+.backups/
 /dist/
 /deploy/unraid/my-*.xml
 /.venv/

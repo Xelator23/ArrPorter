@@ -563,6 +563,7 @@ def validate_config(config):
     recovery_mode = 'off'
     if not extras_only:
         require(config.get('XREL_CHECK', 'true') in {'true', 'false'}, 'XREL_CHECK muss true oder false sein')
+        require(config.get('SRRDB_CHECK', 'true') in {'true', 'false'}, 'SRRDB_CHECK muss true oder false sein')
         from pack_recovery import settings
         recovery_mode, _ = settings(config)
     return extras_only, recovery_mode
@@ -719,6 +720,7 @@ def process_pack(config, event, args, base, spool, job, *, recovered=False):
     files = {corrections.get(item['relative'], item['relative']): item.get('imported') or item['snapshot']
              for item in plan['videos'] + extras}
     report, replacements = check_srrdb(plan['release'], plan['transitFolder'], files,
+                                       enabled=config.get('SRRDB_CHECK', 'true'),
                                        direct_candidate=direct_mkv(plan, extras), mkv_plan=corrections)
     log(report)
     for item in plan['videos'] + extras:

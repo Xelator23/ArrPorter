@@ -80,6 +80,24 @@ class XrelPipelineTests(unittest.TestCase):
         self.assertEqual(state['path'], str(self.base / self.corrected_name))
         self.assertEqual(state['transitName'], self.corrected_name)
 
+    def test_srrdb_off_preserves_xrel_and_local_nfo_checks(self):
+        self.args.dry_run = True
+        self.config.update(SRRDB_CHECK='false', FILTERS_JSON='[["nfo","WeebPinn"]]')
+        with patch.object(xrel_check, 'fetch', return_value=b'{"dirname":"Series.S01E01-WeebPinn"}') as fetch, \
+             patch.object(srrdb_check, 'fetch', side_effect=AssertionError), patch.object(s, 'http_json') as post:
+            with self.assertRaisesRegex(ValueError, 'Brauchbare NFO'):
+                s.run(self.config, self.event, self.args)
+            self.config['FILTERS_JSON'] = '[]'
+            s.run(self.config, self.event, self.args)
+            self.assertEqual(fetch.call_count, 2)
+            post.assert_not_called()
+        plan = json.loads(next((self.base / '_events').glob('*/plan.json')).read_text())
+        self.assertEqual(plan['transitName'], self.corrected_name)
+        self.assertIn('srrDB: Abgleich deaktiviert.', s.LOG_PATH.read_text(encoding='utf-8'))
+        self.config['SRRDB_CHECK'] = 'invalid'
+        with self.assertRaisesRegex(ValueError, 'SRRDB_CHECK'):
+            s.run(self.config, self.event, self.args)
+
     def test_srrdb_lowercase_mkv_wins_for_direct_file(self):
         details = {'name': self.plan['release'], 'files': [], 'archived-files': [
             {'name': self.original_name, 'crc': f'{zlib.crc32(self.video.read_bytes()):08X}'}]}

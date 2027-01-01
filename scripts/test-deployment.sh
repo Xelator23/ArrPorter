@@ -21,6 +21,12 @@ for kind in scripts unraid compose uv; do
         if [[ $kind == scripts ]]; then
             [[ ! -e sonarr/web && ! -e sonarr/recovery_ui.py && ! -e sonarr/ui_sources.py && ! -e Dockerfile ]]
             [[ ! -e sonarr/ui_logs.py && ! -e sonarr/ui_radarr.py && ! -e scripts/publish_hooks.py ]]
+            [[ ! -e sonarr/ui_profiles.py && ! -e sonarr/ui_media.py ]]
+            bash scripts/initialize.sh
+            if bash scripts/initialize.sh; then exit 1; fi
+            python3 -IB scripts/instance_setup.py sonarr-anime
+            [[ $(instances/sonarr-anime/sonarr-uppollo.sh --version) == "ArrPorter v$version" ]]
+            sonarr_eventtype=Test instances/sonarr-anime/sonarr-uppollo.sh | grep -q 'deaktiviert'
         else
             [[ $(python3 -IB sonarr/recovery_ui.py --version) == "ArrPorter v$version" ]]
         fi
@@ -35,9 +41,7 @@ done
 cd "$testroot/compose/arrporter"
 export COMPOSE_PROJECT_NAME="arrporter-test-$$"
 printf 'services:\n  ui:\n    image: %s:ci\n    build: .\n    pull_policy: build\n' "$COMPOSE_PROJECT_NAME" > compose.override.yaml
-cp arrporter.conf.example arrporter.conf
-cp sonarr/filters.conf.example sonarr/filters.conf
-cp radarr/filters.conf.example radarr/filters.conf
+bash scripts/initialize.sh
 echo "API_TEST_SENTINEL='do-not-export-this'" >>arrporter.conf
 export ARRPORTER_DATA="$testroot/data" ARRPORTER_HOST=127.0.0.1 ARRPORTER_PORT=18781
 export ARRPORTER_UID="$(id -u)" ARRPORTER_GID="$(id -g)"
@@ -196,7 +200,43 @@ assert 'private.invalid' not in json.dumps(row)
 assert not (base / 'radarr' / '_state' / (job + '.json')).exists()
 print('PASS: early movie title and tracker exclusion without upload state or private data')
 print('PASS: isolated HTTP UI, shared config, recovery modes, filters and packaged scripts')
+
+# Exercise the deployed form API and stable per-instance entry points using only synthetic data.
+def dashboard():
+    raw = urlopen(origin + '/api/jobs', timeout=10).read()
+    assert b'do-not-export-this' not in raw and b'private-demo-key' not in raw
+    return json.loads(raw)
+def profile(op, identifier, **fields):
+    post(action='profile', op=op, id=identifier, version=dashboard()['profiles']['version'], **fields)
+profile('save', 'shared', values={'TITLE_LANGUAGE':'de', 'SRRDB_CHECK':False})
+for identifier, service in [('radarr-4k','radarr'), ('sonarr-anime','sonarr')]:
+    prefix = service.upper()
+    profile('add', identifier, name=identifier.title(), enabled=False,
+            values={prefix+'_URL':'http://example.invalid:9999', prefix+'_API_KEY':'private-demo-key'},
+            **({'copyFrom':service} if service == 'radarr' else {}))
+    folder = Path('config/instances') / identifier
+    hook = folder / ('radarr-import-chain.sh' if service == 'radarr' else 'sonarr-uppollo.sh')
+    assert hook.is_file() and (folder/'settings.conf').stat().st_mode & 0o777 == 0o600
+    assert (folder/'filters.conf').read_bytes() == (Path(service) /
+            ('filters.conf' if service == 'radarr' else 'filters.conf.example')).read_bytes()
+    assert dashboard()['settings'][identifier]['editable']
+    logs = base / identifier / '_logs'
+    logs.mkdir(parents=True)
+    (logs / ('d' * 64 + '.log')).write_text('Extras: 7 aktuelle Dateien übernommen.\n')
+    log = json.loads(urlopen(origin + '/api/log/' + identifier + '/' + 'd' * 64).read())
+    assert log['lines'][0].startswith('Extras: 7')
+jobs = [row for row in dashboard()['activity']['jobs'] if row['job'] == 'd' * 64]
+assert {row['instance'] for row in jobs} == {'radarr', 'sonarr', 'radarr-4k', 'sonarr-anime'}
+assert len(dashboard()['profiles']['items']) == 4
+assert dashboard()['profiles']['shared']['values']['TITLE_LANGUAGE'] == 'de'
+assert 'SRRDB_CHECK=false' in Path('arrporter.conf').read_text()
+assert list(Path('config/.backups').glob('arrporter.conf.*'))
+print('PASS: instance creation, settings, backups, isolated jobs and logs, no credential disclosure')
 PY
+for hook in config/instances/{radarr-4k/radarr-import-chain,sonarr-anime/sonarr-uppollo}.sh; do
+    [[ $("$hook" --version) == "ArrPorter v$version" ]]
+    sonarr_eventtype=Test radarr_eventtype=Test "$hook" | grep -q 'deaktiviert'
+done
 test -L config/live
 test -r config/live/scripts/subtitle_check.py
 for hook in sonarr/sonarr-uppollo.sh radarr/radarr-import-chain.sh; do

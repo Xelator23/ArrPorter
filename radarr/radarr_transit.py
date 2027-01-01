@@ -569,6 +569,7 @@ def main():
         print(report, file=sys.stderr)
         files = {corrections.get(item['relative'], item['relative']): item['source'] for item in s['files']}
         report, replacements, found = check_release(s['release'], s['transitFolder'], files,
+                                                    enabled=e.get('SRRDB_CHECK', 'true'),
                                                     direct_candidate=s['transitKind'] == 'file', mkv_plan=corrections)
         check_nfo_candidates(manifest, s['transitFolder'], set(corrections.values()) | replacements.keys())
         print(report, file=sys.stderr)

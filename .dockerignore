@@ -12,6 +12,7 @@ scripts/*
 !scripts/auto_cleanup.py
 !scripts/load-config.sh
 !scripts/client_label.py
+!scripts/instance_setup.py
 !scripts/select-service.sh
 !scripts/xrel_check.py
 !scripts/srrdb_check.py
@@ -24,6 +25,7 @@ radarr/*
 !radarr/radarr_extras.py
 !radarr/radarr_transit.py
 !radarr/uppollo_connection_test.py
+!radarr/filters.conf.example
 !upload_cleanup/
 upload_cleanup/*
 !upload_cleanup/automatic.sh
@@ -55,6 +57,9 @@ sonarr/*
 !sonarr/recovery_mode.py
 !sonarr/recovery_ui.py
 !sonarr/ui_settings.py
+!sonarr/ui_profiles.py
+!sonarr/ui_media.py
+!sonarr/filters.conf.example
 !sonarr/ui_sources.py
 !sonarr/ui_activity.py
 !sonarr/ui_radarr.py

@@ -88,3 +88,75 @@ sonarr_eventtype=Download sonarr_series_id=1 sonarr_download_id=test sonarr_seri
 echo 'SONARR_EXTRAS_ONLY=invalid' >> arrporter.conf
 if sonarr_eventtype=Test bash sonarr/sonarr-uppollo.sh; then exit 1; fi
 echo 'PASS: Sonarr übernimmt lokale Extras ohne Upload-Konfiguration.'
+
+# Run the same loader via standalone checkout and config/live. None of the
+# credentials, flags or source paths of the defaults may leak into a profile.
+mkdir -p config/instances/{radarr-4k,sonarr-anime} config/versions/demo
+cp -r scripts sonarr radarr config/versions/demo/
+ln -s ../../arrporter.conf config/versions/demo/arrporter.conf
+ln -s versions/demo config/live
+cat > arrporter.conf <<'COMMON'
+RADARR_URL=http://default.invalid
+RADARR_API_KEY=default
+RADARR_BLACKHOLE_BASE=/default/movies
+RADARR_FILTER_CONFIG=/default/filters
+RADARR_TRANSIT_BASE=/data/transit/movies
+RADARR_DRY_RUN=false
+RADARR_AUTO_CLEANUP=true
+RADARR_ENABLED=false
+SONARR_TRANSIT_BASE=/data/transit/tv
+SONARR_DRY_RUN=false
+SONARR_API_KEY=default
+BLACKHOLE_BASE=/default/tv
+SONARR_PACK_RECOVERY=auto
+QBIT_USER=shared
+COMMON
+mv arrporter.conf config/
+ln -s config/arrporter.conf arrporter.conf
+profile="$PWD/config/instances"
+cat > "$profile/radarr-4k/settings.conf" <<'PROFILE'
+RADARR_TRANSIT_BASE='/data/transit/movies 4k'
+RADARR_URL='http://4k.invalid'
+RADARR_API_KEY='four'
+PROFILE
+echo 'EXCLUDED_GROUPS=(Sample)' > "$profile/radarr-4k/filters.conf"
+cat > "$profile/sonarr-anime/settings.conf" <<'PROFILE'
+SONARR_TRANSIT_BASE='/data/transit/anime'
+SONARR_EXTRAS_ONLY=true
+PROFILE
+for source_root in "$PWD" "$PWD/config/live"; do
+    (
+        export ARRPORTER_INSTANCE=radarr-4k
+        source "$source_root/scripts/load-config.sh" "$source_root/radarr"
+        [[ "$TRANSIT_BASE" == '/data/transit/movies 4k' && "$RADARR_API_KEY" == four &&
+           "$RADARR_URL" == http://4k.invalid && "$DRY_RUN" == true && "$ARRPORTER_ENABLED" == true &&
+           ! -v SONARR_API_KEY && ! -v RADARR_BLACKHOLE_BASE && ! -v RADARR_AUTO_CLEANUP &&
+           "$FILTER_CONFIG" == "$profile/radarr-4k/filters.conf" && "$QBIT_USER" == shared ]]
+    )
+    (
+        export ARRPORTER_INSTANCE=sonarr-anime
+        source "$source_root/scripts/load-config.sh" "$source_root/sonarr"
+        [[ "$TRANSIT_BASE" == /data/transit/anime && "$DRY_RUN" == true &&
+           ! -v BLACKHOLE_BASE && ! -v SONARR_PACK_RECOVERY && ! -v SONARR_API_KEY ]]
+    )
+done
+ARRPORTER_INSTANCE=sonarr-anime sonarr_eventtype=Test bash sonarr/sonarr-uppollo.sh | grep -q 'nur lokale Extras'
+echo 'SONARR_ENABLED=false' >> "$profile/sonarr-anime/settings.conf"
+ARRPORTER_INSTANCE=sonarr-anime sonarr_eventtype=Test bash sonarr/sonarr-uppollo.sh | grep -q 'Instanz deaktiviert'
+cp "$root/radarr/radarr-uppollo.sh" radarr/
+radarr_eventtype=Download bash radarr/radarr-uppollo.sh | grep -q 'Instanz deaktiviert'
+echo 'touch unexpected' >> "$profile/sonarr-anime/settings.conf"
+(ARRPORTER_INSTANCE=radarr-4k; source "$loader" "$PWD/upload_cleanup/radarr" cleanup
+ [[ "$TRANSIT_BASE" == '/data/transit/movies 4k' && ! -v RADARR_API_KEY && ! -e unexpected ]])
+for bad in radarr-missing sonarr-anime 'radarr-../4k'; do
+    if (ARRPORTER_INSTANCE=$bad; source "$loader" "$PWD/radarr"); then exit 1; fi
+done
+if (ARRPORTER_INSTANCE=radarr-4k UPPOLLO_CONFIG="$PWD/radarr/uppollo.conf"; source "$loader" "$PWD/radarr"); then exit 1; fi
+for invalid in /data/transit/movies /data/transit/tv/sub /data/transit /data/transit/anime; do
+    printf 'RADARR_TRANSIT_BASE=%s\n' "$invalid" > "$profile/radarr-4k/settings.conf"
+    if (ARRPORTER_INSTANCE=radarr-4k; source "$loader" "$PWD/radarr"); then exit 1; fi
+done
+echo 'RADARR_TRANSIT_BASE=/data/transit/movies' > "$profile/radarr-4k/settings.conf"
+if (source "$loader" "$PWD/radarr"); then exit 1; fi
+[[ ! -e unexpected ]]
+echo 'PASS: Instanztrennung für beide Hooks, individuelle Filter, Abschaltung und Transitgrenzen.'

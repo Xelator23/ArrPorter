@@ -426,6 +426,13 @@ printf '\nNFO_REQUIRED_GROUPS=(snk)\n' >> "$ROOT/filters.conf"
 setup_case required_missing
 bash "$HERE/radarr-import-chain.sh"
 grep -Fq 'Keine brauchbare NFO für snk' "$ROOT/transit-required_missing/_logs/"*.log
+setup_case required_srrdb_off
+echo 'SRRDB_CHECK=false' >> "$UPPOLLO_CONFIG"
+MOCK_SRRDB_NFO=true bash "$HERE/radarr-import-chain.sh"
+grep -Fq 'srrDB: Abgleich deaktiviert.' "$ROOT/transit-required_srrdb_off/_logs/"*.log
+grep -Fq 'Keine brauchbare NFO für snk' "$ROOT/transit-required_srrdb_off/_logs/"*.log
+[[ ! -e "$ROOT/transit-required_srrdb_off/$radarr_moviefile_scenename" ]]
+echo 'PASS: deaktivierter srrDB-Abgleich belässt die lokale NFO-Pflicht'
 setup_case required_restored
 MOCK_SRRDB_NFO=true bash "$HERE/radarr-import-chain.sh"
 cmp "$ROOT/expected.nfo" "$ROOT/transit-required_restored/$radarr_moviefile_scenename/release.nfo"

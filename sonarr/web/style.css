@@ -288,7 +288,7 @@ dialog::backdrop{background:#010a18a0;backdrop-filter:blur(4px)}
 .diagram .to-transit:hover {filter:brightness(1.12)}
 .banner .volume strong{font-variant-numeric:proportional-nums}
 .jobline .jt,.jobline .js{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}
-.jobline .poster{width:34px;height:42px;display:grid;place-items:center;position:relative;isolation:isolate;
+.poster{width:34px;height:51px;display:grid;place-items:center;position:relative;isolation:isolate;
   border-radius:6px;flex-shrink:0;overflow:hidden;color:#effffe;
   background:radial-gradient(ellipse at 92% 20%,var(--glow),transparent 82%),linear-gradient(150deg,#314a65,#051731)}
 .poster .ico{width:19px;height:19px;z-index:1;filter:drop-shadow(0 1px 5px #06132488)}
@@ -429,7 +429,7 @@ label[for=release-name]{display:block;font-size:13px;font-weight:550}
 @media(max-width:425px){
   .jobline .jt{font-size:12.5px}
   .jobline .js,.status{font-size:11px}
-  .jobline .poster{width:29px;height:38px}
+  .jobline .poster{width:30px;height:45px}
   .job-tools{grid-template-columns:1fr 1fr}
   .job-tools select:last-child{grid-column:1/-1}
   .titlebar{gap:5px}
@@ -458,3 +458,75 @@ label[for=release-name]{display:block;font-size:13px;font-weight:550}
 .capsule span{min-width:0}
 @media(max-width:980px){.last-read{display:none}}
 @media(max-width:520px){.add-entry{flex-wrap:wrap}.add-entry input{flex-basis:100%}}
+
+.poster img{position:absolute;inset:0;z-index:2;display:block;width:100%;height:100%;object-fit:cover}
+.detail-art{gap:20px}
+.detail-art .poster{width:90px;height:135px;border-radius:10px}
+.detail-art .poster .ico{width:31px;height:31px}
+.services{grid-template-columns:minmax(0,1fr)}
+.srv-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.profile-picker{width:auto;max-width:100%;font-size:13px;font-weight:450;padding-block:6px}
+.preferences>.tabs{margin-top:0;margin-bottom:24px}
+.preferences>.surface+.tabs{margin-top:14px}
+.preferences>.ap-small{margin-top:30px}
+.preferences .surface .pref{flex-wrap:wrap}
+.preferences .pref>.ap-grow{flex-basis:190px}
+.preferences h2.ap-flex .service-icon,.new-instance .service-icon,.profile-editor .service-icon{width:25px;height:25px}
+.preferences .ap-gap>.link{align-self:flex-start}
+.profile-list{container:profiles / inline-size}
+.profile-row{padding:18px 22px}
+.profile-row+.profile-row{border-top:1px solid var(--line)}
+.instance-head{display:grid;gap:14px;grid-template-columns:minmax(0,1fr) auto 250px auto;align-items:center}
+.instance-head>.link,.instance-head>.status{justify-self:start}
+.profile-name{gap:12px}
+.profile-name h3{font-size:15px;margin-bottom:3px}
+.profile-name p{overflow-wrap:anywhere}
+.profile-name .service-icon{width:34px;height:34px}
+.profile-actions{justify-content:flex-end;min-width:144px}
+.profile-actions button.link{margin-right:12px}
+.profile-actions button:nth-child(3):hover{color:var(--danger)}
+.profile-row .job-id,.profile-editor .job-id,.setup-hook .job-id{background:var(--floor);padding:7px 12px;border-radius:8px;
+  display:flex;align-items:center;gap:8px 14px;flex-wrap:wrap;overflow-wrap:anywhere}
+.profile-row .job-id{margin:12px 0 0 46px}
+.profile-row .job-id code,.profile-editor .job-id code,.setup-hook .job-id code{font-size:12px}
+.profile-row .job-id>.ap-flex,.profile-editor .job-id>.ap-flex,.setup-hook .job-id>.ap-flex{gap:2px}
+.profile-row .job-id>.ap-flex .ap-small:empty{display:none}
+.setup-hook{border-top:1px solid var(--line);display:grid;gap:8px;padding-top:16px}
+.new-instance{text-align:left;gap:14px;font-weight:630}
+.new-instance:hover{background:var(--hover);border-color:var(--a)}
+.new-instance p{margin-top:4px}
+.probe{gap:10px}
+.profile-editor{width:min(720px,94vw);max-height:92dvh;overscroll-behavior:contain;padding:0}
+.profile-editor[open]{display:flex;flex-direction:column}
+.profile-editor>.spread h2{flex:1;overflow-wrap:anywhere;min-width:0}
+.profile-editor>.spread{padding:16px 22px;border-bottom:1px solid var(--line)}
+.profile-editor form{min-height:0;gap:0}
+.profile-editor .profile-body{overflow-y:auto;overscroll-behavior:contain;padding:20px 22px}
+.profile-editor form .choice{padding:14px 22px;border-top:1px solid var(--line)}
+.profile-editor form [role=status]:empty{display:none}
+.profile-editor form [role=status]{scroll-margin-block:100px}
+.profile-editor .profile-picker{width:100%;padding-block:10px}
+.profile-editor .pref{padding:12px}
+.profile-editor .origin-field{min-width:0}
+.profile-editor .origin-field p{overflow-wrap:anywhere}
+.profile-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:start}
+@container profiles (max-width:820px) {
+  .profile-row{padding:16px}
+  .instance-head{grid-template-columns:minmax(0,1fr) auto;gap:8px}
+  .instance-head>.status{justify-self:end}
+  .profile-row .job-id{margin-left:0}
+}
+@container profiles (max-width:430px) {
+  .instance-head{grid-template-columns:minmax(0,1fr)}
+  .instance-head>.status{justify-self:start}
+  .profile-actions{justify-content:flex-start}
+  .profile-row .job-id{display:grid;grid-template-columns:minmax(0,1fr);gap:2px}
+}
+@media(max-width:600px){
+  .profile-grid{grid-template-columns:minmax(0,1fr)}
+  .profile-editor>.spread{padding:12px}
+  .profile-editor .profile-body,.profile-editor form .choice{padding:14px 12px}
+  .detail-art{align-items:flex-start;gap:12px}
+  .detail-art .poster{width:64px;height:96px}
+  .detail-art .release{font-size:11px}
+}

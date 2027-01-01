@@ -11,6 +11,11 @@ import re
 import secrets
 import stat
 import tempfile
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
+from instance_setup import EXTRA, private_directory
+from recovery_mode import backup
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -217,14 +222,21 @@ def _version(data):
 
 
 @contextmanager
-def _file(section, write=False):
-    _check(section in ('general', 'radarr', 'sonarr'), 'Unbekannter Bereich.')
+def _file(section, write=False, *, profile=False):
+    extra = isinstance(section, str) and EXTRA.fullmatch(section)
+    _check(extra or section in ('general', 'radarr', 'sonarr'), 'Unbekannter Bereich.')
     _check(not os.environ.get('UPPOLLO_CONFIG'), 'Abweichende Konfiguration. Bitte direkt bearbeiten.')
     if section == 'radarr':
         with _file('general') as (_, _, data, _):
             _check(not _parse(data.decode(), True)[1].get('custom_filter') and not os.getenv('FILTER_CONFIG'),
                    'Abweichende Radarr-Filterdatei. Bitte direkt bearbeiten.')
-    path = ROOT / 'arrporter.conf' if section == 'general' else ROOT / section / 'filters.conf'
+    if extra:
+        folder = ROOT / 'instances' / section
+        private_directory(folder.parent)
+        private_directory(folder)
+        path = folder / ('settings.conf' if profile else 'filters.conf')
+    else:
+        path = ROOT / 'arrporter.conf' if section == 'general' else ROOT / section / 'filters.conf'
     _check(path.resolve() == path and path.is_file(), 'Konfigurationsdatei fehlt oder wird umgeleitet.')
     flags = os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0)
     with os.fdopen(os.open(path, flags), 'rb') as stream:
@@ -243,9 +255,9 @@ def _file(section, write=False):
         yield path, meta, data, editable
 
 
-def read_settings():
+def read_settings(extra=()):
     sections = {}
-    for key in ('general', 'radarr', 'sonarr'):
+    for key in ('general', 'radarr', 'sonarr', *extra):
         try:
             with _file(key) as (_, _, data, editable):
                 values, _, _ = _parse(data.decode(), key == 'general')
@@ -257,27 +269,34 @@ def read_settings():
     return sections
 
 
+def replace_config(path, meta, original, new):
+    """Replace a locked literal config only while its original bytes still match."""
+    if new == original:
+        return
+    fd, temp = tempfile.mkstemp(dir=path.parent, prefix='.arrporter-', suffix='.conf')
+    try:
+        with os.fdopen(fd, 'wb') as stream:
+            stream.write(new)
+            stream.flush()
+            if os.fstat(fd).st_gid != meta.st_gid:
+                os.fchown(fd, -1, meta.st_gid)
+            os.fchmod(fd, stat.S_IMODE(meta.st_mode) & 0o777)
+            os.fsync(fd)
+        backup(path, original)
+        _check(path.resolve() == path and os.path.samestat(meta, path.lstat())
+               and path.stat().st_nlink == 1 and path.read_bytes() == original, _STALE)
+        os.replace(temp, path)
+    finally:
+        Path(temp).unlink(missing_ok=True)
+
+
 def save_settings(section, version, values):
     """Persist only validated literals. Share the file lock with recovery_mode.set_mode."""
     try:
         with _file(section, write=True) as (path, meta, original, _):
             _check(type(version) is str and hmac.compare_digest(_version(original), version), _STALE)
             new = _render(original.decode(), section == 'general', values).encode()
-            if new != original:
-                fd, temp = tempfile.mkstemp(dir=path.parent, prefix='.arrporter-', suffix='.conf')
-                try:
-                    with os.fdopen(fd, 'wb') as stream:
-                        stream.write(new)
-                        stream.flush()
-                        if os.fstat(fd).st_gid != meta.st_gid:
-                            os.fchown(fd, -1, meta.st_gid)
-                        os.fchmod(fd, stat.S_IMODE(meta.st_mode) & 0o777)
-                        os.fsync(fd)
-                    _check(path.resolve() == path and os.path.samestat(meta, path.lstat())
-                           and path.stat().st_nlink == 1 and path.read_bytes() == original, _STALE)
-                    os.replace(temp, path)
-                finally:
-                    Path(temp).unlink(missing_ok=True)
+            replace_config(path, meta, original, new)
     except _Invalid:
         raise
     except (OSError, RuntimeError, ValueError, TypeError):

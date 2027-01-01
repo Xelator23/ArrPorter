@@ -1,8 +1,14 @@
 # Lokale Bash-Konfiguration für beide Dienste. Als arrporter.conf speichern.
+# Titel in der optionalen UI: library, de, en oder original.
+TITLE_LANGUAGE='library'
 UPPOLLO_URL='http://uppollo.example.invalid:8080/api/upload'
 API_KEY=''
+RADARR_NAME='Radarr'
+RADARR_ENABLED=true
 RADARR_URL='http://radarr.example.invalid:7878'
 RADARR_API_KEY=''
+SONARR_NAME='Sonarr'
+SONARR_ENABLED=true
 SONARR_URL='http://sonarr.example.invalid:8989'
 SONARR_API_KEY=''
 QBIT_URL='http://qbittorrent.example.invalid:8080'
@@ -28,6 +34,8 @@ SONARR_PACK_RECOVERY_DELAY=600
 # MKV-Schreibweise vor srrDB anhand eines vorhandenen xREL-Eintrags korrigieren.
 # Gilt fuer beide Dienste; ohne Eintrag weiter. Keine Zugangsdaten erforderlich.
 XREL_CHECK=true
+# Bei false entfallen externer Abgleich, CRC32-Abgleich und NFO-Nachladen.
+SRRDB_CHECK=true
 # Automatischer Cleanup startet bei Liveimports im jeweiligen Dienst.
 RADARR_AUTO_CLEANUP=false
 SONARR_AUTO_CLEANUP=false

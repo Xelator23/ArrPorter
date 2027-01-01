@@ -221,10 +221,10 @@ def reference(release, read, *, ignored_samples=None):
     return expected, archives
 
 
-def check(release, folder, files, read=None, *, direct_candidate=False, mkv_plan=None):
+def check(release, folder, files, read=None, *, direct_candidate=False, mkv_plan=None, enabled='true'):
     """Same validation as check_release for callers that don't need the lookup status."""
     report, replacements, _ = check_release(release, folder, files, read, direct_candidate=direct_candidate,
-                                            mkv_plan=mkv_plan)
+                                            mkv_plan=mkv_plan, enabled=enabled)
     return report, replacements
 
 
@@ -270,8 +270,12 @@ def _match_names(local, expected):
     return matched
 
 
-def check_release(release, folder, files, read=None, *, direct_candidate=False, mkv_plan=None):
+def check_release(release, folder, files, read=None, *, direct_candidate=False, mkv_plan=None, enabled='true'):
     """Publish original → transit names in mkv_plan only after every check succeeds."""
+    if enabled == 'false':
+        return 'srrDB: Abgleich deaktiviert. Weiter mit lokalen Prüfungen.', {}, False
+    if enabled != 'true':
+        raise ValueError('SRRDB_CHECK muss true oder false sein.')
     read = read or fetch
     ignored_samples = set()
     reference_data = reference(release, read, ignored_samples=ignored_samples)
