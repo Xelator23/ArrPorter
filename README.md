@@ -2,9 +2,15 @@
 
 # ArrPorter v1.3.4
 
-**Originalname bleibt. Release kommt an.** Radarr und Sonarr können Videos beim Import umbenennen. ArrPorter legt im Transit einen Hardlink mit dem ursprünglichen Dateinamen an und übergibt das Release an upPollo. Das funktioniert unter Linux mit und ohne Docker. Bibliothek und Transit müssen Hardlinks auf demselben Dateisystem erlauben.
+**Originalname bleibt. Release kommt an.** Radarr und Sonarr dürfen deine Videos beim Import umbenennen. ArrPorter stellt das Release unter den geprüften Originalnamen für upPollo bereit. Die Videos im Transit sind Hardlinks auf die Bibliotheksdateien. Dafür müssen Bibliothek und Transit auf demselben Dateisystem liegen.
 
-**[Installation](docs/ANLEITUNG.md)** · [Radarr](docs/RADARR.md) · [Sonarr](docs/SONARR.md) · [Konfigurationsvorlage](arrporter.conf.example) · [Update und Migration](docs/ANLEITUNG.md#7-updates-und-bestehende-installationen) · [Änderungsverlauf](CHANGELOG.md)
+[Installation](docs/ANLEITUNG.md) · [Radarr](docs/RADARR.md) · [Sonarr](docs/SONARR.md) · [Weboberfläche](docs/WEBUI.md) · [Updates](docs/ANLEITUNG.md#7-updates-und-bestehende-installationen) · [Änderungsverlauf](CHANGELOG.md)
+
+## Was ist neu?
+
+**v1.3.4** verbessert [manuelle Radarr-Importe aus dem Blackhole](docs/RADARR.md#manueller-import-aus-dem-blackhole). Bei kurzen MKV-Namen sucht ArrPorter den vollständigen Release-Namen in den Importdaten, im ursprünglichen Pfad und über die Radarr-API. Bei Bedarf kann srrDB die MKV anhand von Dateigröße und CRC32 eindeutig zuordnen. Auch deutsche Untertitelpaare mit `_ger` und `_ger_forced` werden erkannt.
+
+**Ein früherer Auftrag ist noch offen?** [Prüfe zuerst die alte Übergabe](docs/RADARR.md#frühere-übergabe-prüfen). Ein Update lässt vorhandene Transitordner bestehen und löst keinen erneuten Upload aus.
 
 ## Linux-Pakete
 
@@ -19,49 +25,32 @@ Wähle ein Paket. Alle vier enthalten dieselben Importskripte für Radarr und So
 
 [Release und SHA256SUMS](https://github.com/Xelator23/ArrPorter/releases/tag/v1.3.4) · Installierte Version mit `bash sonarr/sonarr-uppollo.sh --version` oder `bash radarr/radarr-import-chain.sh --version` prüfen.
 
+## Erste Schritte
+
+1. **Pfade einrichten.** Prüfe, ob die [Dienste auf dieselben Daten zugreifen](docs/ANLEITUNG.md#1-voraussetzungen-und-pfade). Unter Linux kannst du die Skripte direkt ausführen. Für Unraid und Compose gibt es ein [gemeinsames Update für UI und Skripte](docs/WEBUI.md#gemeinsame-updates) über `ghcr.io/xelator23/arrporter:latest`.
+2. **Verbindungen konfigurieren.** Trage Adressen und Zugangsdaten in die private [`arrporter.conf`](arrporter.conf.example) oder in der Weboberfläche ein. Die Filter für [Radarr](radarr/filters.conf.example) und [Sonarr](sonarr/filters.conf.example) bleiben getrennt.
+3. **Skript eintragen.** Wähle in Radarr oder Sonarr **Einstellungen → Verbindungen → Custom Script**. Verwende pro Instanz [genau einen Skriptpfad](docs/ANLEITUNG.md#4-arr-verbindungen-und-erster-import). Unter **Test** prüfst du die Verbindung zu upPollo, beim Sonarr-Modus „Nur Extras“ die lokale Konfiguration.
+4. **Echten Import im Probelauf prüfen.** Lass den Testmodus zunächst an. Kontrolliere Release-Name, Extras und Transitpfad im Auftragsprotokoll. Schalte den gewünschten Dienst erst danach live und [richte den Cleanup ein](docs/ANLEITUNG.md#5-cleanup-integriert-aktivieren).
+
 ## Optionale Weboberfläche
 
-In der [Weboberfläche](docs/WEBUI.md) richtest du Radarr, Sonarr, upPollo und qBittorrent ein. Du kannst mehrere [Instanzen](docs/INSTANZEN.md) mit eigenen Filtern, Skriptpfaden und Transitordnern betreiben. Skripte und Oberfläche lesen dieselben Dateien.
+Die [Weboberfläche](docs/WEBUI.md) verwendet dieselben Einstellungen wie die Skripte. Du kannst [mehrere Instanzen](docs/INSTANZEN.md) wie Radarr 4K und Sonarr Anime einrichten, [Quellen benennen](docs/WEBUI.md#quellen-verwalten) und mehrere Blackholes nach Client unterscheiden. Die Übersicht aktualisiert Aufträge und [Transitbestand](docs/WEBUI.md#transitbestand) automatisch.
 
 > **HTTP ohne Anmeldung auf Port 8781.** Jeder mit Zugriff kann Einstellungen ändern und Übergaben auslösen. Verwende die UI nur lokal oder im vertrauenswürdigen Heimnetz.
 
 ![ArrPorter mit P2-Logo, Energiering und Aufträgen aus Beispieldaten](https://raw.githubusercontent.com/Xelator23/ArrPorter/v1.3.4/assets/dashboard.png)
 
-## Was ist neu?
-
-- **[Manuelle Radarr-Importe aus dem Blackhole](docs/RADARR.md#manueller-import-aus-dem-blackhole)** – ArrPorter ermittelt den vollständigen Release-Namen auch bei kurzen MKV-Namen. Fehlt der Name in den Importdaten, im Dateipfad und in Radarr, kann die srrDB-Suche das Video über die CRC32 zuordnen.
-- **Untertitel und offene Aufträge** – Die Endungen `_ger` und `_ger_forced` werden erkannt. Ein noch offener Auftrag unter dem Kurznamen schützt vor einer zweiten Übergabe.
-
 ## Weitere Funktionen
 
-- **[Schreibweise im Transit](docs/ANLEITUNG.md#srrdb-abgleich-vor-der-übergabe)** – Radarr und Sonarr übernehmen den bestätigten srrDB-Namen für den Transitordner. Eine Weiterleitung von `German` auf `GERMAN` kann ArrPorter jetzt prüfen und verarbeiten.
-- **[Staffelpack oder Einzelfolge](docs/WEBUI.md#bibliothekstitel-und-cover)** – Die Weboberfläche zeigt beispielsweise „Staffel 3 Pack“ oder „Staffel 3 Folge 11“. Du kannst auch nach diesen Angaben suchen.
-
-- **[Untertitel im Transit](docs/ANLEITUNG.md#lokale-untertitelprüfung)** – Radarr legt Untertitel unter `Subs/` ab. Auch wenn srrDB `SUBS/` oder `subs/` meldet, erkennt ArrPorter passende Spuren. Lose Untertitel bleiben im Filmordner neben der MKV.
-- **[NFO-Auswahl per CRC32](docs/ANLEITUNG.md#mehrere-lokale-nfos)** – Bei mehreren NFOs im gleichen Ordner und einer eindeutigen srrDB-Vorgabe übernehmen Radarr und Sonarr die passende Datei. Nur wenn keine passt, lädt ArrPorter das Original.
-- **[srrDB-Fehler im Auftrag](docs/WEBUI.md#filmtitel-und-fehlergründe)** – Die Details zeigen fehlende Dateien, abweichende Prüfsummen und Konflikte bei der Zuordnung direkt an.
-- **[Mehrere Instanzen](docs/INSTANZEN.md)** – Zum Beispiel Radarr 4K und Sonarr Anime. Bestehende Verbindungen und Pfade bleiben erhalten. Neue Instanzen lassen sich auch ohne UI einrichten.
-- **[Einstellungen](docs/WEBUI.md#bedienung-und-erster-test)** – Verbindungen testen, Pfade eintragen, Filter übernehmen und Betriebsarten wählen. Gespeicherte Schlüssel bleiben im Backend.
-- **[Bibliothekstitel und Cover](docs/WEBUI.md#bibliothekstitel-und-cover)** – Die Aufträge zeigen nach Möglichkeit das passende Film- oder Staffelposter. Du kannst die Titelsprache wählen und den Release-Namen in den Details nachsehen.
-- **[Lokale Untertitelprüfung](docs/ANLEITUNG.md#lokale-untertitelprüfung)** – Führt srrDB nur das Untertitelarchiv auf oder fehlt einer Untertiteldatei die CRC32, prüfen Radarr und Sonarr die passenden Dateien lokal. Das Protokoll weist auf die eingeschränkte Prüfung hin.
-- **[Filmtitel und Fehlergründe](docs/WEBUI.md#filmtitel-und-fehlergründe)** – Die Liste zeigt Titel, Jahr und einen kurzen Grund auch bei frühen Radarr-Abbrüchen. Die Auftragsdetails erklären die Ursache. Ausgeschlossene Quelltracker erscheinen als **Übersprungen**.
-- **[Letzte Aufträge](docs/WEBUI.md#automatische-aktualisierung)** – Die offene Übersicht erkennt neue Importe, Statuswechsel und Cleanup-Läufe automatisch. Die Transitsumme aktualisiert sich mit der Liste. Deine Quellenauswahl bleibt erhalten.
-- **[Aktueller Transitbestand](docs/WEBUI.md#transitbestand)** – Die Übersicht zählt die tatsächlich vorhandenen Dateien der geladenen Aufträge. Wenn mehrere Übergaben denselben Pfad nutzen, zählt er nur einmal. Die Auftragshistorie bleibt erhalten.
-- **[Quellen](docs/WEBUI.md#quellen-verwalten)** – Die UI erkennt bei älteren Importen auch passende Client-Typen und zeigt, wie viele Aufträge pro Dienst noch keine Zuordnung haben.
-
-- **[Ein Update für UI und Importskripte](docs/WEBUI.md#gemeinsame-updates)** – Unraid und Compose verwenden `ghcr.io/xelator23/arrporter:latest`. Stell Radarr und Sonarr einmal auf die Skripte unter `config/live` um. Ab dann aktiviert ein Container-Update die passende Version für beide Dienste und den Cleanup. Wer eine Version festlegen möchte, verwendet zum Beispiel `:1.3.4`.
-- **[Auftragsprotokoll](docs/WEBUI.md#auftragsprotokoll)** – Öffne in den Auftragsdetails neben der ID die letzten Meldungen von Radarr oder Sonarr. Die ID lässt sich direkt kopieren. Vertrauliche Angaben werden ausgeblendet.
-- **P2 Datenfluss** – [Logo](assets/arrporter-logo.png), [App-Icon](assets/arrporter-icon.png) und [Banner](assets/arrporter-banner.png) verwenden das gemeinsame Motiv mit dem goldenen und blauen Datenstrom.
-
-- **[Quellen verwalten](docs/WEBUI.md#quellen-verwalten)** – Benenne Quellen um, lege eigene an und unterscheide mehrere Blackholes nach dem Clientnamen. Die Namen gelten für die Übersicht, die Aufträge und die Suche. Beim Entfernen einer Quelle bleiben alle Importe und Dateien erhalten.
-- **Direkt zum Repository** – Das GitHub-Symbol und die Versionsnummer unten links öffnen ArrPorter auf GitHub. Auf dem Handy findest du den Link im Menü.
-- **Fehlender Sonarr-Abschluss** – Die neue [Auftragsansicht und CLI](docs/PACK-RECOVERY.md) prüfen die regulären Folgen einer Staffel auch bei abweichender Scene-Nummerierung. Standardmäßig entscheidest du selbst über die Freigabe. Die Automatik ist optional.
-- **Sonarr-Extras im Staffelordner** – ArrPorter [verlinkt NFOs und Untertitel](docs/SONARR.md#extras-im-staffelordner) jetzt auch beim Upload in der Bibliothek. Für die Hardlinks müssen Download, Transit und Serienordner auf demselben Dateisystem liegen.
-- **NFO im Radarr-Downloadordner** – Bei SABnzbd, NZBGet und Usenet Blackhole [ersetzt ArrPorter eine abweichende NFO](docs/RADARR.md#srrdb-im-probelauf-prüfen) im Livebetrieb durch das CRC32-geprüfte srrDB-Original. Quell-Torrents bleiben unverändert.
-- **Originalnamen per CRC32** – Auch bei komplett umbenannten Dateien kann ArrPorter die [srrDB-Namen im Transit wiederherstellen](#srrdb-prüfung-vor-dem-upload). Dazu müssen Prüfsumme, Endung und Unterordner eindeutig passen.
-- **Weitere Begleitdateien** – Radarr und Sonarr übernehmen jetzt auch `.ifo`. Die Prüfung umfasst sowohl `.ifo` als auch `.sup`, einschließlich Einträgen in der Subs-SRR.
-- **Lose Filme in Radarr** – ArrPorter lässt Extras anderer Downloads im gemeinsamen Ordner liegen. Ohne passende Extras und ohne srrDB-Eintrag geht das Video [direkt in den Transit](docs/RADARR.md#einzelne-filme-im-gemeinsamen-downloadordner).
-- **xREL bei HTTP 403** – ArrPorter versucht die Abfrage automatisch über die alternative API. Dafür ist keine Änderung in `arrporter.conf` nötig.
+| Aufgabe | Anleitung |
+|---|---|
+| Film und Serie erkennen | [Bibliothekstitel und Cover](docs/WEBUI.md#bibliothekstitel-und-cover) mit Angaben wie „Staffel 3 Pack“ oder „Staffel 3 Folge 11“ |
+| Abbrüche verstehen | [Fehlergründe](docs/WEBUI.md#filmtitel-und-fehlergründe) und [Protokoll zur Auftrags-ID](docs/WEBUI.md#auftragsprotokoll) öffnen |
+| Download ohne eigenen Ordner verarbeiten | [Lose Filme in Radarr](docs/RADARR.md#einzelne-filme-im-gemeinsamen-downloadordner) von benachbarten Downloads trennen |
+| NFOs und Untertitel prüfen | [Original-NFO per CRC32 auswählen](docs/ANLEITUNG.md#mehrere-lokale-nfos) und [Untertitel ohne Referenz-CRC lokal prüfen](docs/ANLEITUNG.md#lokale-untertitelprüfung) |
+| Extras in der Bibliothek behalten | [Radarr-NFOs](docs/RADARR.md#srrdb-im-probelauf-prüfen) und [Sonarr-Extras im Staffelordner](docs/SONARR.md#extras-im-staffelordner) einrichten |
+| Sonarr wartet auf „On Import Complete“ | [Staffel prüfen und manuell freigeben](docs/PACK-RECOVERY.md), wahlweise in der UI oder im Terminal |
+| Transit bleibt nach der Übergabe bestehen | [Cleanup ohne Löschung prüfen](docs/ANLEITUNG.md#cleanup-prüfen) und die Rückmeldung einordnen |
 
 ## Was passiert beim Import?
 
@@ -75,7 +64,7 @@ In der [Weboberfläche](docs/WEBUI.md) richtest du Radarr, Sonarr, upPollo und q
 
 ## MKV-Schreibweise mit xREL abgleichen
 
-ArrPorter fragt für Radarr und Sonarr zuerst xREL nach dem Release-Namen. Stimmt dieser bis auf die Groß- und Kleinschreibung mit dem MKV-Dateinamen ohne Endung überein, schlägt ArrPorter die Schreibweise von xREL für den Transit vor. Die Bibliotheksdatei behält ihren Namen.
+Sobald der Release-Name feststeht, fragt ArrPorter bei aktiviertem xREL-Abgleich dessen Schreibweise ab. Stimmt der Name bis auf die Groß- und Kleinschreibung mit dem MKV-Dateinamen ohne Endung überein, schlägt ArrPorter die Schreibweise von xREL für den Transit vor. Die Bibliotheksdatei behält ihren Namen.
 
 Im folgenden Beispiel heißt das Release bei xREL `Film.2020-GROUP`. Beim Download war der MKV-Name komplett kleingeschrieben.
 
@@ -114,18 +103,14 @@ Ist srrDB nicht erreichbar, fehlen angekündigte Untertitel oder passt eine IDX 
 
 ## Konfiguration und Probelauf
 
-Adressen und Zugangsdaten stehen einmal in der privaten `arrporter.conf`. Jeder Dienst hat seine eigene `filters.conf`, seinen Transitpfad und seinen eigenen Schalter für den Probelauf.
-
-Mit `RADARR_DRY_RUN=true` und `SONARR_DRY_RUN=true` starten beide Dienste im Probelauf. **Test** prüft im Upload-Modus die upPollo-Verbindung. Erst ein echter Import prüft die Dateinamen und Extras. Dabei läuft der Bibliotheksimport normal weiter. ArrPorter prüft Radarr-Extras in einem temporären Verzeichnis und sichert Sonarr-Extras für das spätere Sammelereignis.
+Mit `RADARR_DRY_RUN=true` und `SONARR_DRY_RUN=true` prüft ArrPorter einen echten Import ohne Übergabe an upPollo. Der Bibliotheksimport läuft normal weiter. ArrPorter prüft Radarr-Extras in einem temporären Verzeichnis und sichert Sonarr-Extras für das spätere Sammelereignis. [Probelauf auswerten und live schalten](docs/ANLEITUNG.md#4-arr-verbindungen-und-erster-import)
 
 ## Automatischer Cleanup
 
-`HTTP 2xx` bei Radarr oder `QUEUED` bei Sonarr bestätigt die Annahme der Anfrage. Der Transit bleibt erhalten, bis der Cleanup den Abschluss und die Zieldateien geprüft hat. Für abgelehnte Duplikate gelten [eigene Prüfungen](docs/ANLEITUNG.md#5-cleanup-integriert-aktivieren).
+Bei Radarr bedeutet `HTTP 2xx`, bei Sonarr `QUEUED`, dass upPollo die Anfrage angenommen hat. Der Transit bleibt bestehen, bis ArrPorter den Abschluss im upPollo-Protokoll und die Zieldateien in qBittorrent bestätigt hat. Für abgelehnte Duplikate gelten [eigene Prüfungen](docs/ANLEITUNG.md#5-cleanup-integriert-aktivieren).
 
-Mit `RADARR_AUTO_CLEANUP=true` bzw. `SONARR_AUTO_CLEANUP=true` startet der Import-Hook einen eigenen Hintergrundprozess. `CLEANUP_INTERVAL=600` prüft alle zehn Minuten. `UPPOLLO_LOG_DIR` muss aus Sicht des Dienstes auf die lesbaren upPollo-Tageslogs zeigen. Die Aktivierung und der Wechsel vom bisherigen Unraid-Zeitplan sind beschrieben. [Cleanup einrichten](docs/ANLEITUNG.md#5-cleanup-integriert-aktivieren)
+Mit `RADARR_AUTO_CLEANUP=true` bzw. `SONARR_AUTO_CLEANUP=true` startet der jeweilige Dienst die Automatik beim Liveimport. `CLEANUP_INTERVAL=600` bedeutet alle zehn Minuten. Die Dienste benötigen Lesezugriff auf die Tageslogs unter `UPPOLLO_LOG_DIR`.
 
-Bei angekündigten Hintergrund-Screenshots wartet der Cleanup zusätzlich auf deren Bestätigung für die jeweilige Torrent-ID und den Tracker. Erst danach folgen die bestehenden Ziel- und Dateiprüfungen.
-
-Bei upPollo **v1.22.0** ordnet ArrPorter strukturierte Meldungen über ihre `upload_id` zu. `upload finished` mit `outcome=success` bestätigt den Hauptupload. Der Cleanup liest auch ältere Tageslogs beim nächsten Durchlauf erneut. Bereits übergebene Aufträge musst du dafür nicht erneut senden.
+[Cleanup einrichten und prüfen](docs/ANLEITUNG.md#5-cleanup-integriert-aktivieren) · [Offene Radarr-Aufträge](docs/RADARR.md#frühere-übergabe-prüfen) · [Fehlerdiagnose](docs/ANLEITUNG.md#6-diagnose-und-wiederanlauf)
 
 ArrPorter ist eigenständig. Die Installation von upPollo, Tracker, Indexer und Download-Clients gehört nicht zum Paket.

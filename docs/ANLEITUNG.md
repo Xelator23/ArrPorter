@@ -69,6 +69,7 @@ Bearbeite **nur die lokalen Kopien** `arrporter.conf` im Projektstamm und die zw
 | `RADARR_DRY_RUN` / `SONARR_DRY_RUN` | Zum Start `true`. Erst nach Prüfung auf `false` stellen. |
 | `SONARR_EXTRAS_ONLY` | Mit `false` (Standard) verlinkt ArrPorter die geprüften Extras im Staffelordner und übergibt das Release an upPollo. Mit `true` verlinkt es ausschließlich [lokale Extras](SONARR.md#nur-extras-ohne-upload). Der Test bleibt dann lokal. |
 | `XREL_CHECK` | Standard ist `true`. xREL schlägt die Schreibweise passender MKV-Namen vor. Ein eindeutiger, geprüfter Dateiname in der srrDB-Liste hat Vorrang. `false` deaktiviert nur die xREL-Abfrage für beide Dienste. |
+| `SRRDB_CHECK` | Standard ist `true`. Aktiviert den [Dateiabgleich](#srrdb-abgleich-vor-der-übergabe), das Nachladen von Original-NFOs und bei Bedarf die [Suche nach einem fehlenden Radarr-Release-Namen](RADARR.md#manueller-import-aus-dem-blackhole). |
 
 Beispiel-Filter: `EXCLUDED_GROUPS=('FuN' 'FUN-Low')` sperrt **beide** Endungen unabhängig von der Schreibweise. Kein führender Bindestrich; `FuN` allein sperrt `-FUN-Low` nicht. Persönliche Gruppen, die der Encoder separat übergibt, hier ergänzen. Weitere Optionen: gesperrte Quellen (`EXCLUDED_INDEXERS`), NFO-Pflicht je Gruppe, erlaubte Auflösungen und gesperrte Tags. Mindestens eine ausdrücklich erlaubte Auflösung muss erkannt werden. Eigene Filter vor dem Livebetrieb prüfen.
 
@@ -76,18 +77,24 @@ Beispiel-Filter: `EXCLUDED_GROUPS=('FuN' 'FUN-Low')` sperrt **beide** Endungen u
 
 Dienstanleitungen mit den genauen Schritten und erwarteten Ergebnissen findest du unter [Radarr einrichten](RADARR.md) und [Sonarr einrichten](SONARR.md).
 
-Unter **Einstellungen → Connect/Verbindungen → Custom Script** einrichten:
+Trage den Pfad im jeweiligen Arr-Dienst unter **Einstellungen → Verbindungen → Custom Script** ein. Verwende nur eine Verbindung pro Instanz. Die Beispiele setzen voraus, dass der Projektordner im jeweiligen Container unter `/scripts/arrporter` liegt.
 
-| Dienst | Skriptpfad im Container | Ereignisse |
+| Dienst | Eigenständig installierte Skripte | [Gemeinsame Docker-Updates](WEBUI.md#gemeinsame-updates) |
 |---|---|---|
-| Radarr | `/scripts/arrporter/radarr/radarr-import-chain.sh` | On Import und On Upgrade (je nach UI „On File Import/Upgrade“). |
-| Sonarr | `/scripts/arrporter/sonarr/sonarr-uppollo.sh` | On Grab, On File Import, On File Upgrade und On Import Complete. |
+| Radarr | `/scripts/arrporter/radarr/radarr-import-chain.sh` | `/scripts/arrporter/config/live/radarr/radarr-import-chain.sh` |
+| Sonarr | `/scripts/arrporter/sonarr/sonarr-uppollo.sh` | `/scripts/arrporter/config/live/sonarr/sonarr-uppollo.sh` |
+
+- **Radarr** braucht **On Import** und **On Upgrade**. Je nach Oberfläche steht dort „On File Import/Upgrade“.
+- **Sonarr** braucht **On Grab**, **On File Import**, **On File Upgrade** und **On Import Complete**.
+- **Weitere Instanzen** erhalten [eigene Startskripte](INSTANZEN.md#beispiel-für-unraid-mit-gemeinsamen-updates).
+
+In den beiden Testbefehlen unten steht `99:100` beispielhaft für UID und GID des jeweiligen Dienstes. Passe die Werte an deine Installation an. Für gemeinsame Docker-Updates verwende die Skriptpfade aus der rechten Spalte.
 
 Kein zweites Extras-Skript parallel ausführen. Bei `SONARR_EXTRAS_ONLY=true` prüft **Test** in Sonarr nur die lokale Konfiguration. Im Upload-Modus testet **Test** auch die API-Verbindung ohne Medienpfad. Dabei entsteht kein Upload. ArrPorter wertet die Validierungsantwort von `/api/upload/check` aus und unterscheidet zwischen akzeptiertem Schlüssel und deaktivierter Authentifizierung. Nicht jede API-Version liefert dieselbe Antwort. Die Tracker-Regeln für ein konkretes Release werden erst beim Import geprüft.
 
 ```bash
-docker exec -e radarr_eventtype=Test Radarr bash /scripts/arrporter/radarr/radarr-import-chain.sh
-docker exec -e sonarr_eventtype=Test Sonarr bash /scripts/arrporter/sonarr/sonarr-uppollo.sh
+docker exec --user 99:100 -e radarr_eventtype=Test Radarr bash /scripts/arrporter/radarr/radarr-import-chain.sh
+docker exec --user 99:100 -e sonarr_eventtype=Test Sonarr bash /scripts/arrporter/sonarr/sonarr-uppollo.sh
 ```
 
 1. Mit aktiviertem Probelauf ein Release importieren. Unter `TRANSIT_BASE/_logs/` nach `DRY RUN OK`, `SKIP` oder einer Fehlerursache sehen. ArrPorter prüft die Radarr-Extras im temporären Verzeichnis. Erst im Livebetrieb gleicht der Hook den NFO-Bestand im Filmordner ab. Ein Fehler beim srrDB-Abgleich lässt die Bibliotheks-NFOs erhalten. Findet die Chain im Download keine NFO, bewahrt sie eine vorhandene NFO mit dem Namen der aktuellen Videodatei im Filmordner. Sonarr speichert auch im Probelauf Ereignisse und sichert Extras unter `_events/`. Dabei entstehen keine neuen Extras im Staffelordner und kein Video-Transit.
@@ -102,13 +109,13 @@ Im Regelfall legt ArrPorter einen Ordner an. Für die direkte Übergabe einer ei
 |---|---|
 | Radarr und Sonarr | Genau eine MKV der Gruppe `snk`, `WeebPinn` oder `DRiFTKiNG` |
 | Sonarr | Zusätzlich genau eine MKV von `ToonsHub` oder `Pudding-sama` |
-| Radarr | Eine [lose MKV oder MP4 im gemeinsamen Downloadordner](RADARR.md#einzelne-filme-im-gemeinsamen-downloadordner), falls srrDB ausdrücklich `Kein Eintrag` meldet. Diese Ausnahme gilt unabhängig von der Gruppe. |
+| Radarr | Eine [lose MKV oder MP4 im gemeinsamen Downloadordner](RADARR.md#einzelne-filme-im-gemeinsamen-downloadordner), wenn srrDB keinen Eintrag hat oder der Abgleich deaktiviert ist. Die Ausnahme gilt unabhängig von der Gruppe. |
 
 Die Groß- und Kleinschreibung der Gruppe spielt dabei keine Rolle. Gruppenfilter und NFO-Pflicht gelten weiter. Sobald eine NFO oder Untertitel mit in den Transit kommen, entsteht ein Release-Ordner. Das gilt auch für eine nachgeladene NFO.
 
 ### xREL-Schreibweise der MKV
 
-Vor srrDB fragt ArrPorter den vollständigen Release-Namen über die öffentliche xREL-API ab: zuerst [P2P](https://www.xrel.to/wiki/3697/api-p2p-rls-info.html), bei ausdrücklich fehlendem Eintrag anschließend [Scene](https://www.xrel.to/wiki/1680/api-release-info.html). Der zurückgegebene Release-Name dient ausschließlich als Referenz für die Groß-/Kleinschreibung. Film-/Serien-IDs, Bewertungen, Kategorien und Dateigrößen werden dafür nicht geprüft.
+Bei einem [manuellen Radarr-Import aus dem Blackhole](RADARR.md#manueller-import-aus-dem-blackhole) kann ArrPorter zunächst über srrDB den fehlenden Release-Namen ermitteln. Sobald der Name feststeht, prüft ArrPorter dessen Schreibweise über die öffentliche xREL-API. Es fragt zuerst [P2P](https://www.xrel.to/wiki/3697/api-p2p-rls-info.html) und bei ausdrücklich fehlendem Eintrag anschließend [Scene](https://www.xrel.to/wiki/1680/api-release-info.html) ab. Der xREL-Name dient ausschließlich als Referenz für die Groß- und Kleinschreibung. Der vollständige srrDB-Dateiabgleich folgt danach.
 
 Wenn der Dateiname einer geplanten MKV **ohne Endung** bis auf Groß- und Kleinschreibung mit dem xREL-Release-Namen übereinstimmt, schlägt ArrPorter dessen Schreibweise vor. Für `example.2024.german.1080p-group.mkv` kann der Vorschlag etwa `Example.2024.German.1080p-GROUP.mkv` lauten. ArrPorter verwendet den endgültigen Namen beim Anlegen des Hardlinks im Transit. Die Bibliotheksdatei behält ihren Namen.
 
@@ -190,14 +197,31 @@ UPPOLLO_LOG_DIR='/uppollo-logs'
 
 In Containern das upPollo-Logverzeichnis nach `/uppollo-logs` einbinden, vorzugsweise nur lesbar. Bei nativer Installation den tatsächlichen lokalen Pfad angeben. Der Dienstbenutzer braucht außerdem Lesezugriff auf das qBittorrent-Ziel, Zugriff auf die qBittorrent-Web-API und Schreibrechte im Transit. Die Automatik verwendet die Zugangsdaten und dienstbezogenen Transitpfade aus `arrporter.conf`.
 
-Prüfe einmal als Benutzer des jeweiligen Dienstes, ob Logs und Dateien erreichbar sind. In den folgenden Containerbefehlen `UID:GID` durch die Benutzer- und Gruppen-ID des jeweiligen Radarr-/Sonarr-Prozesses ersetzen, damit auch die Lock- und Logdateien diesem Benutzer gehören. In einer nativen Installation als Dienstbenutzer im Projektordner `bash upload_cleanup/run-local.sh radarr --check` bzw. `sonarr --check` ausführen.
+### Cleanup prüfen
+
+`--check` prüft die offenen Aufträge der gewählten Instanz, ohne Transitdateien zu löschen. Ein separat laufender automatischer Cleanup bleibt aktiv. Für die Zuordnung brauchst du die Auftrags-ID aus den [Auftragsdetails](WEBUI.md#auftragsprotokoll). Suche diese ID in der Ausgabe und lies die folgenden Zeilen bis zum nächsten Auftrag.
+
+**Unraid oder Docker mit gemeinsamen Updates** – Führe die passende Zeile auf dem Host aus. Ersetze `99:100` durch UID und GID des Dienstes, damit er seine Sperr- und Statusdateien weiterhin öffnen kann.
 
 ```bash
-docker exec --user UID:GID Radarr bash /scripts/arrporter/upload_cleanup/run-local.sh radarr --check
-docker exec --user UID:GID Sonarr bash /scripts/arrporter/upload_cleanup/run-local.sh sonarr --check
+docker exec --user 99:100 Radarr bash /scripts/arrporter/config/live/upload_cleanup/run-local.sh radarr --check
+docker exec --user 99:100 Sonarr bash /scripts/arrporter/config/live/upload_cleanup/run-local.sh sonarr --check
 ```
 
-Bei `CHECK OK` sind die geprüften Zielinhalte mit dem Transit abgeglichen. `PENDING` bedeutet, dass der Abschluss noch nicht eindeutig bestätigt ist. Ein Auftrag kann beliebig viele Intervalle offen bleiben. Sobald upPollo-Abschluss und Zieldateien verifiziert sind, bereinigt der nächste erfolgreiche Lauf den Transit. Abgelehnte Duplikate werden durch die vorhandene Dupe-Prüfung behandelt.
+**Eigenständige Skripte im Container** – Verwende die gleiche Zeile mit `/scripts/arrporter/upload_cleanup/run-local.sh`. **Nativ unter Linux** führe im Projektordner als Dienstbenutzer `bash upload_cleanup/run-local.sh radarr --check` oder `bash upload_cleanup/run-local.sh sonarr --check` aus. Bei [weiteren Instanzen](INSTANZEN.md#was-gemeinsam-bleibt) gib zusätzlich `ARRPORTER_INSTANCE` an.
+
+| Ausgabe | Bedeutung und nächster Schritt |
+|---|---|
+| `PENDING` | Ein eindeutiger Abschluss fehlt. Prüfe die folgende Dupe-Auswertung und das upPollo-Tageslog. Allein die Wartezeit gibt keine Löschung frei. |
+| `LOG CONFIRMED` | Der Logeintrag passt zum Auftrag. Achte auf das Ergebnis der anschließenden Prüfung von qBittorrent und Zieldateien. |
+| `CHECK OK` | Die geprüften Zieldateien stimmen mit dem Transit überein. Im nächsten automatischen Lauf prüft ArrPorter erneut und bereinigt den bestätigten Transit. |
+| `DUPE CHECK OK` | ArrPorter hat die Ablehnung als Duplikat und die zugehörigen Dateien geprüft. Auch hier löscht der Prüflauf nichts. |
+| `Permission denied` | Prüfe Dienstkonto, Zugriffsrechte auf `_state/` und den Lesezugriff auf `UPPOLLO_LOG_DIR` im betroffenen Dienst. |
+| `CLEANED` im Automatikprotokoll | ArrPorter hat den geprüften Transit entfernt. Der Eintrag bleibt im Auftragsverlauf sichtbar. |
+
+Bei einer [früheren Radarr-Übergabe unter einem Kurznamen](RADARR.md#frühere-übergabe-prüfen) prüfe zusätzlich beide Namen beim Tracker und im Client. Das Automatikprotokoll findest du unter `<Transitbasis>/_logs/cleanup.log`.
+
+### Abschluss in den upPollo-Logs
 
 Neuere upPollo-Versionen können nach `Upload processed successfully` noch Screenshots aus dem Transit erstellen. Kündigt upPollo dies mit `Screenshots for torrent … on … follow in the background` an, wartet ArrPorter zusätzlich auf `Screenshots added to torrent … on …` für jede angekündigte Torrent-ID und jeden Tracker. Eine allgemeine Meldung `Screenshots uploaded successfully!` reicht nicht zur Zuordnung. Fehlende, fehlerhafte oder mehrdeutige Bestätigungen lassen den Auftrag offen. Ohne angekündigte Hintergrund-Screenshots gilt weiterhin der normale Upload-Abschluss. Diese Prüfung gilt auch für den bisherigen Cleanup über Unraid User Scripts.
 
@@ -209,11 +233,13 @@ Bleiben nach einem upPollo-Update abgeschlossene Aufträge auf `PENDING`, zuerst
 
 CrowdNFO ist davon getrennt: Die aktuelle upPollo-Implementierung übergibt dafür den bereits angelegten Client-Zielpfad und schreibt nach erfolgreichem Aufruf keine zusätzliche Erfolgsmeldung. Ein abschließendes `Release: Uploading` beweist daher keinen Fehler; ArrPorter wartet nicht auf eine CrowdNFO-Erfolgsmeldung. [Quellcode: upPollo v1.22.0-nightly.20261203](https://codeberg.org/upPollo/upPollo/src/tag/v1.22.0-nightly.20261203/internal/upload/process.go#L1065).
 
-Die Automatik startet beim nächsten Liveimport, auch wenn bereits ein Jobstatus existiert. Für sofortigen Start mit vorhandenen Aufträgen verwenden:
+### Automatik starten
+
+Die Automatik startet beim nächsten Liveimport, auch wenn bereits ein Jobstatus existiert. Für einen sofortigen Start mit vorhandenen Aufträgen nutze die passende Zeile. Passe `99:100` an das Dienstkonto an. Bei gemeinsamen Docker-Updates verwende `/scripts/arrporter/config/live/upload_cleanup/automatic.sh` als Skriptpfad.
 
 ```bash
-docker exec --user UID:GID Radarr bash /scripts/arrporter/upload_cleanup/automatic.sh radarr start
-docker exec --user UID:GID Sonarr bash /scripts/arrporter/upload_cleanup/automatic.sh sonarr start
+docker exec --user 99:100 Radarr bash /scripts/arrporter/upload_cleanup/automatic.sh radarr start
+docker exec --user 99:100 Sonarr bash /scripts/arrporter/upload_cleanup/automatic.sh sonarr start
 ```
 
 Nativ im Projektordner lautet der Aufruf `bash upload_cleanup/automatic.sh radarr start`. Jeder Dienst hat einen eigenen Worker mit exklusiver Sperre. Weitere Importe verwenden den laufenden Worker. Das Statuskommando ist `automatic.sh radarr status` bzw. `sonarr status`. Das rotierende Log liegt unter dem jeweiligen `TRANSIT_BASE/_logs/cleanup.log`.
@@ -252,19 +278,27 @@ Als Custom-Zeitplan `*/10 * * * *` eintragen. Nur **einen** Cleanup für dieselb
 | Verbindungstest grün, kein Upload im Log | Beim Test richtig. Bei echtem Import Ereignisse, `DRY_RUN` und das Joblog prüfen. Radarr zeigt erfolgreiche Skriptausgaben im Debug-Log. |
 | Quelle verschwunden, Extras unbekannt | Prüfen, ob Grab, Upgrade und Einzelimport aktiviert waren. Sonarr: Bei vorhandenem gespeicherten Event zunächst nur einen Replay mit `--dry-run` ausführen. |
 | Sonarr-Staffel unvollständig | History und erwartete Episoden derselben Download-ID vergleichen. Bei Blackhole muss die Staffelliste zum Pack passen. Nicht mehrere Download-IDs zusammenführen. |
-| Ziel existiert, Timeout oder Status unklar | Nicht erneut senden oder Dateien löschen. Erst upPollo-Tageslog, Tracker und qBittorrent prüfen. `bash cleanup.sh --diagnose` liest lokale Statusdateien und Torrent-Zuordnungen. Diagnoseausgaben enthalten lokale Pfade und Release-Namen. |
+| Ziel existiert, Timeout oder Status unklar | Prüfe upPollo-Tageslog, Tracker und qBittorrent. Bei Radarr kannst du den [Status einer einzelnen Auftrags-ID](RADARR.md#status-einer-auftrags-id-nachlesen) nachsehen. Führe den [Cleanup-Prüflauf](#cleanup-prüfen) aus, bevor du über eine erneute Übergabe entscheidest. |
 | qBittorrent zeigt andere Kategorie/anderen Pfad | Tatsächlichen Speicherpfad und Automatik in qBittorrent prüfen; Container-Mounts und die Zielpfade in der gemeinsamen Konfiguration vergleichen. |
 | Permission denied / Hardlink schlägt fehl | Ausführungsrecht des Hooks, Leserechte auf Konfiguration, UID/GID, Schreibrechte und gemeinsames Dateisystem prüfen. |
 
-Beispiel für einen **Sonarr**-Replay: `EVENT` durch den tatsächlichen Containerpfad unter `TRANSIT_BASE/_events/<job>/latest-event.json` ersetzen:
+Für einen **Sonarr-Replay** setze `EVENT` auf den tatsächlichen Containerpfad zur Datei `<Transitbasis>/_events/<job>/latest-event.json`. Prüfe Dienstkonto und Skriptpfad wie bei der [Einrichtung](#4-arr-verbindungen-und-erster-import).
 
 ```bash
-docker exec Sonarr bash /scripts/arrporter/sonarr/sonarr-uppollo.sh --replay "$EVENT" --dry-run
+docker exec --user 99:100 Sonarr bash /scripts/arrporter/sonarr/sonarr-uppollo.sh --replay "${EVENT:?Pfad zur Ereignisdatei fehlt}" --dry-run
 ```
 
 `--saved-extras-confirmed` nur wenn der Betreiber die Vollständigkeit der **vorhandenen Sicherung** unabhängig kennt; `--no-extras-confirmed` ausschließlich bei bestätigt extrasfreiem Download. Kein genereller Fallback. Ein bestehender Status schützt vor doppelter Übergabe.
 
-**Administrative Archivierung** ist optional und gehört nicht in den Zeitplan. Nur nach manueller Diagnose eines bereits fehlenden Transitpfads: lokal `upload_cleanup/reconcile-jobs.json` als Liste mit `application` (Radarr/Sonarr), `job`, `release`, `path` und `submittedAt` exakt aus dem verifizierten Status anlegen. `bash reconcile.sh --check` auswerten, erst danach `--apply`. Originalstatus wird gesichert; `archived` behauptet keinen erfolgreichen Upload. Das Projekt liefert keine echten Job-IDs mit.
+### Administrative Archivierung
+
+Diese einmalige Aufgabe ist für den [eingerichteten Unraid-Host-Cleanup](#vorhandenen-unraid-host-cleanup-weiterverwenden) vorgesehen. Führe die Befehle auf dem Host im Projektunterordner `upload_cleanup/` mit deiner `settings.conf` aus. Die Host-Helfer sind im vollständigen Projekt enthalten. Unter `config/live` läuft der [integrierte Cleanup](#cleanup-prüfen).
+
+1. Prüfe mit `bash cleanup.sh --diagnose` die Statusdateien und Torrent-Zuordnungen. Die Ausgabe enthält lokale Pfade und Release-Namen.
+2. **Nur wenn der Transitpfad bereits fehlt** und die Übergabe manuell geklärt ist, lege lokal `reconcile-jobs.json` an. Jeder Eintrag der JSON-Liste enthält `application` (`Radarr` oder `Sonarr`) sowie `job`, `release`, `path` und `submittedAt` exakt aus dem geprüften Auftrag.
+3. Prüfe `bash reconcile.sh --check`. Der Host-Helfer verwendet die Standardbenutzer der Container. Prüfe vor dem Anwenden, ob sie den Dienstkonten entsprechen, damit neu geschriebene Statusdateien für den Cleanup lesbar bleiben. Nur wenn Konten und Einträge passen, führe einmalig `bash reconcile.sh --apply` aus.
+
+Die Archivierung sichert den Originalstatus und behält die Statusdatei mit `archived` bei. Sie löscht keine Medien und bestätigt keinen erfolgreichen Upload. Derselbe Radarr-Auftrag bleibt vor einer erneuten Übergabe geschützt.
 
 ## 7. Updates und bestehende Installationen
 

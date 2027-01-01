@@ -41,7 +41,7 @@ stat -c '%d %i %n' -- '/data/Serie/Season 01/Subs/Folge.de.sub' '/data/Transit/R
    SONARR_DRY_RUN=true
    ```
 
-2. Verwende unter **Einstellungen → Verbindungen → Custom Script** weiterhin `sonarr/sonarr-uppollo.sh` mit **On Grab**, **On File Import**, **On File Upgrade** und **On Import Complete**. Unter Unraid ist der Pfad üblicherweise `/scripts/arrporter/sonarr/sonarr-uppollo.sh`. Vermeide parallele Skripte und entferne die von ArrPorter übernommenen Endungen aus **Import Extra Files**.
+2. Verwende unter **Einstellungen → Verbindungen → Custom Script** den [Sonarr-Skriptpfad deiner Installation](ANLEITUNG.md#4-arr-verbindungen-und-erster-import) mit **On Grab**, **On File Import**, **On File Upgrade** und **On Import Complete**. Vermeide parallele Skripte und entferne die von ArrPorter übernommenen Endungen aus **Import Extra Files**.
 3. **Test** bestätigt den lokalen Modus. Er legt keine Dateien an und ruft keine API auf. Importiere anschließend eine Folge. Im Joblog unter `SONARR_TRANSIT_BASE/_logs/` zeigt `DRY RUN OK` Anzahl und Ziel der geplanten Hardlinks.
 4. Für den Livebetrieb setze `SONARR_DRY_RUN=false` und lasse `SONARR_EXTRAS_ONLY=true` aktiv. Nach **On Import Complete** meldet `EXTRAS OK`, wie viele Extras neu verlinkt wurden oder bereits identisch vorhanden waren.
 
@@ -57,16 +57,24 @@ Bleibt ein Staffelpack bei „Warte auf On Import Complete“ stehen, kannst du 
 
 1. [ArrPorter installieren oder vorhandene Konfigurationen übernehmen](ANLEITUNG.md). In der zentralen `arrporter.conf` stehen `UPPOLLO_URL`, `API_KEY`, `SONARR_URL` und `SONARR_API_KEY`. Den Sonarr-Schlüssel findest du unter **Einstellungen → Allgemein → Sicherheit**. Der Dienst muss die eingetragenen Adressen erreichen können.
 2. Trage den bisherigen oder gewünschten `SONARR_TRANSIT_BASE` ein. Aktiviere den Upload-Modus mit `SONARR_EXTRAS_ONLY=false` und setze für den ersten Durchlauf `SONARR_DRY_RUN=true`. Bearbeite die Release- und Quellenfilter in `sonarr/filters.conf`.
-3. Öffne **Einstellungen → Verbindungen (Connect) → + → Custom Script**. Verwende bei der dokumentierten Unraid-Installation `/scripts/arrporter/sonarr/sonarr-uppollo.sh` als Pfad. Bei einer nativen Installation verwende den absoluten Skriptpfad aus Sicht von Sonarr.
+3. Öffne **Einstellungen → Verbindungen (Connect) → Custom Script**. Bearbeite die vorhandene Verbindung oder lege einmalig eine neue an. Wähle den [Skriptpfad deiner Installation](ANLEITUNG.md#4-arr-verbindungen-und-erster-import) aus Sicht von Sonarr.
 4. Aktiviere **On Grab**, **On File Import**, **On File Upgrade** und **On Import Complete**. Der Grab und die Einzelmeldungen liefern die Zuordnung der Folgen. Bei einem Staffelpack löst erst der abgeschlossene Import die gemeinsame Übergabe aus.
 5. Entferne die von ArrPorter übernommenen Endungen einschließlich `nfo` bzw. `.nfo` aus **Import Extra Files** in Sonarr. Verwende kein zweites Extras-Skript. ArrPorter sichert die Extras des aktuellen Downloads unter `_events/<Job>/extras/` und verlinkt die geprüften Dateien im Livebetrieb im Staffelordner und im Transit.
-6. Klicke **Test** und speichere die Verbindung. Der Test fragt die upPollo-API ohne Upload ab. Für die Textausgabe kannst du auf Unraid denselben Test im Container starten.
+6. Klicke **Test** und speichere die Verbindung. Der Test fragt die upPollo-API ohne Upload ab. Für die Textausgabe im Unraid-Terminal wähle den Befehl für deine Installation. Ersetze `99:100` durch die UID und GID von Sonarr.
+
+**Eigenständige Skripte**
 
 ```bash
 docker exec --user 99:100 -e sonarr_eventtype=Test Sonarr bash /scripts/arrporter/sonarr/sonarr-uppollo.sh
 ```
 
-Ersetze `99:100` durch die UID und GID des Sonarr-Prozesses. Bei einer nativen Installation führe den Test im Projektordner als Sonarr-Dienstbenutzer aus.
+**Gemeinsame Docker-Updates**
+
+```bash
+docker exec --user 99:100 -e sonarr_eventtype=Test Sonarr bash /scripts/arrporter/config/live/sonarr/sonarr-uppollo.sh
+```
+
+Unter Linux ohne Docker führst du den Test im Projektordner als Sonarr-Dienstbenutzer aus.
 
 ```bash
 sonarr_eventtype=Test bash sonarr/sonarr-uppollo.sh
