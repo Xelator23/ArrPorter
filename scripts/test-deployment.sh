@@ -17,18 +17,18 @@ for kind in scripts unraid compose uv; do
         [[ $(bash sonarr/sonarr-uppollo.sh --version) == "ArrPorter v$version" ]]
         [[ $(bash radarr/radarr-import-chain.sh --version) == "ArrPorter v$version" ]]
         [[ ! -e arrporter.conf && -f sonarr/pack_recovery.py && -f upload_cleanup/run-local.sh ]]
-        (cd scripts && python3 -B -c 'import srrdb_check, subtitle_check')
+        (cd scripts && python3 -B -c 'import srrdb_check, subtitle_check, nfo_repair')
         if [[ $kind == scripts ]]; then
             [[ ! -e sonarr/web && ! -e sonarr/recovery_ui.py && ! -e sonarr/ui_sources.py && ! -e Dockerfile ]]
             [[ ! -e sonarr/ui_logs.py && ! -e sonarr/ui_radarr.py && ! -e scripts/publish_hooks.py ]]
-            [[ ! -e sonarr/ui_profiles.py && ! -e sonarr/ui_media.py ]]
+            [[ ! -e sonarr/ui_profiles.py && ! -e sonarr/ui_media.py && ! -e sonarr/ui_srrdb.py ]]
             bash scripts/initialize.sh
             if bash scripts/initialize.sh; then exit 1; fi
             python3 -IB scripts/instance_setup.py sonarr-anime
             [[ $(instances/sonarr-anime/sonarr-uppollo.sh --version) == "ArrPorter v$version" ]]
             sonarr_eventtype=Test instances/sonarr-anime/sonarr-uppollo.sh | grep -q 'deaktiviert'
         else
-            [[ $(python3 -IB sonarr/recovery_ui.py --version) == "ArrPorter v$version" ]]
+            [[ -f sonarr/ui_srrdb.py && $(python3 -IB sonarr/recovery_ui.py --version) == "ArrPorter v$version" ]]
         fi
         if [[ $kind == unraid ]]; then
             bash -n deploy/unraid/install.sh
@@ -40,7 +40,7 @@ for kind in scripts unraid compose uv; do
 done
 # Never run code from the old version. Use its tracked files as upgrade input.
 mkdir "$testroot/old"
-git archive --format=tar 9e3ae3bb857765e827f53d004587ef9779d553ac | tar -xf - -C "$testroot/old"
+git archive --format=tar b3e3b7c0149df01819319034c35b63ae3a6ae656 | tar -xf - -C "$testroot/old"
 cd "$testroot/compose/arrporter"
 export COMPOSE_PROJECT_NAME="arrporter-test-$$"
 printf 'services:\n  ui:\n    image: %s:ci\n    build: .\n    pull_policy: build\n' "$COMPOSE_PROJECT_NAME" > compose.override.yaml
@@ -50,7 +50,7 @@ export ARRPORTER_DATA="$testroot/data" ARRPORTER_HOST=127.0.0.1 ARRPORTER_PORT=1
 export ARRPORTER_UID="$(id -u)" ARRPORTER_GID="$(id -g)"
 mkdir -p "$ARRPORTER_DATA"/arrporter-transit/{radarr,sonarr}/{_state,_events,_logs}
 bash scripts/prepare-ui.sh "$ARRPORTER_UID:$ARRPORTER_GID"
-# Install the actual 1.2.5 hook contents on the disposable bind mount.
+# Install the actual 1.3.0 hook contents on the disposable bind mount.
 # Build the old layout independently of the publisher's upgrade logic.
 python3 -B - "$testroot/old" <<'PY'
 import os, sys
@@ -59,7 +59,7 @@ from scripts import publish_hooks as hooks
 
 os.umask(0o077)
 config = Path('config')
-files = {name: (Path(sys.argv[1]) / name).read_bytes() for name in hooks.PREVIOUS_MANIFESTS.get('1.2.5', hooks.FILES)}
+files = {name: (Path(sys.argv[1]) / name).read_bytes() for name in hooks.FILES_1_2_4}
 old = config / 'versions' / hooks.release_name(files)
 old.mkdir(parents=True, mode=0o700)
 for directory in hooks.DIRS:
@@ -73,7 +73,7 @@ for name, target in hooks.LINKS.items():
 (config / 'live').symlink_to(old.relative_to(config))
 PY
 previous=$(readlink config/live)
-[[ $previous == versions/1.2.5-b6c1f4c6043cd51c && -f config/live/scripts/subtitle_check.py ]]
+[[ $previous == versions/1.3.0-c2e5350a4cf666a8 && ! -e config/live/scripts/nfo_repair.py ]]
 cp -a -- "config/$previous" "$testroot/previous-hooks"
 docker compose -f compose.yaml config --images | grep -Fx ghcr.io/xelator23/arrporter:latest
 docker compose config -q
@@ -241,6 +241,7 @@ for hook in config/instances/{radarr-4k/radarr-import-chain,sonarr-anime/sonarr-
 done
 test -L config/live
 test -r config/live/scripts/subtitle_check.py
+test -r config/live/scripts/nfo_repair.py
 for hook in sonarr/sonarr-uppollo.sh radarr/radarr-import-chain.sh; do
     [[ $(config/live/"$hook" --version) == "ArrPorter v$version" ]]
 done
@@ -252,8 +253,8 @@ test config/live/arrporter.conf -ef arrporter.conf
 snapshot=$(readlink config/live)
 [[ $snapshot == "versions/$version-"* && $snapshot != "$previous" ]]
 diff -qr --no-dereference "$testroot/previous-hooks" "config/$previous"
-(cd config/live/scripts && python3 -B -c 'import srrdb_check, subtitle_check')
-echo "PASS: upgraded $previous to $snapshot with subtitle checks, previous hooks unchanged"
+(cd config/live/scripts && python3 -B -c 'import srrdb_check, subtitle_check, nfo_repair')
+echo "PASS: upgraded $previous to $snapshot with NFO repair, previous hooks unchanged"
 docker compose exec -T ui python3 -IB /app/scripts/publish_hooks.py | grep 'Hooks bereit'
 [[ $(readlink config/live) == "$snapshot" ]]
 docker compose exec -T ui sh -ec 'test ! -e /app/config/live/scripts/publish_hooks.py && test ! -e /app/config/live/sonarr/recovery_ui.py'

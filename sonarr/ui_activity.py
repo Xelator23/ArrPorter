@@ -9,6 +9,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 from client_label import client_text, movie_metadata, library_id
+from ui_srrdb import srrdb_reason
 
 
 MAX_JOBS = 64  # Per service. Keep old jobs from turning a refresh into a full archive scan.
@@ -353,17 +354,15 @@ def _log_fields(log, job, service):
 
 
 def _job_reason(service, status, cause, state):
-    """Only static explanations and numeric HTTP codes are public. Keep raw logs private."""
-    if status == 'error' and not state:
+    """Keep raw logs private and prefer the final state over earlier diagnostics."""
+    if status == 'error' and not state and cause.startswith('ERROR: srrDB:'):
+        if reason := srrdb_reason(cause):
+            return reason[0], reason[1] + '\nKeine Übergabe an upPollo.'
         if cause.startswith('ERROR: srrDB: Lokale Untertitelprüfung fehlgeschlagen: '):
             return ('Untertitel lokal nicht prüfbar', 'Die lokale Untertitelprüfung ist fehlgeschlagen. '
                     'Prüfe die Dateien auf Beschädigungen und die Zuordnung der IDX- und SUB-Dateien.')
-        if cause.startswith('ERROR: srrDB: Untertitel unter '):
-            if cause.endswith(' angekündigt, lokal fehlen passende Untertitel.'):
-                return ('srrDB · Untertitel fehlen', 'Im erwarteten Ordner fehlen die angekündigten Untertitel. '
-                        'ArrPorter hat die Übergabe an upPollo gestoppt.')
-            return ('srrDB · Untertitel nicht prüfbar', 'srrDB kündigt Untertitel an. Die Originalnamen lassen sich '
-                    'nicht bestätigen. Deshalb hat ArrPorter die Übergabe an upPollo gestoppt.')
+        return ('srrDB · Unbekannter Fehler', 'Die srrDB-Meldung lässt sich nicht sicher anzeigen. '
+                'Prüfe die Zeile „ERROR: srrDB“ im lokalen Auftragsprotokoll auf dem Server.')
     if service != 'radarr':
         return None
     if state:
@@ -387,17 +386,12 @@ def _job_reason(service, status, cause, state):
         return 'Filter aktiv', 'Ein Filter hat die Übergabe angehalten. Prüfe das Auftragsprotokoll.'
     if status != 'error':
         return None
-    if cause.startswith('ERROR: srrDB: CRC32'):
-        return 'srrDB · CRC32-Prüfung', 'Die Prüfsumme fehlt oder weicht ab. Die Übergabe wurde gestoppt.'
-    if cause.startswith(('ERROR: srrDB: fehlt:', 'ERROR: srrDB: unerwarteter Name/Pfad:')):
-        return 'srrDB · Dateiliste weicht ab', 'Dateien fehlen oder ihre Namen und Pfade stimmen nicht mit srrDB überein.'
-    for name in ('xREL', 'srrDB'):
-        if cause.startswith('ERROR: ' + name + ':'):
-            code = re.search(r'\(HTTP ([1-5]\d\d)\)', cause)
-            if code:
-                return (name + ' · HTTP ' + code[1], name + ' hat die Anfrage mit HTTP ' + code[1] +
-                        ' beantwortet. Die Prüfung ist fehlgeschlagen. Es gab keine Übergabe an upPollo.')
-            return name + ' · Prüfung fehlgeschlagen', 'Die Prüfung mit ' + name + ' ist fehlgeschlagen. Details stehen im Protokoll.'
+    if cause.startswith('ERROR: xREL:'):
+        code = re.search(r'\(HTTP ([1-5]\d\d)\)', cause)
+        if code:
+            return ('xREL · HTTP ' + code[1], 'xREL hat die Anfrage mit HTTP ' + code[1] +
+                    ' beantwortet. Die Prüfung ist fehlgeschlagen. Es gab keine Übergabe an upPollo.')
+        return 'xREL · Prüfung fehlgeschlagen', 'Die Prüfung mit xREL ist fehlgeschlagen. Details stehen im Protokoll.'
     return 'Verarbeitung abgebrochen', 'ArrPorter konnte den Auftrag nicht abschließen. Prüfe das Auftragsprotokoll.'
 
 

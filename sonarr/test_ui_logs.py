@@ -80,6 +80,32 @@ class TranscriptTests(unittest.TestCase):
             self.assertEqual(result['lines'][1], local + logs.HIDDEN)
             self.assertIn('lokal fehlen passende Untertitel.', result['lines'][2])
 
+    def test_nfo_reuse_and_recovery_hide_private_paths(self):
+        summary = 'srrDB: 2 lokale NFO-Dateien geprüft, ein Original geplant.'
+        rows = [NOW + 'srrDB: Lokale NFO bestätigt, kein Download erforderlich: /private/test.nfo (CRC32 ABCD0001).',
+                summary, 'ERROR: srrDB: NFO-Wiederherstellung unvollständig. Sicherung unter /private/path']
+        public = transcript('\n'.join(rows).encode())['lines']
+        self.assertIn('kein Download erforderlich', public[0])
+        self.assertEqual(public[1], summary)
+        self.assertIn('Sicherung', public[2])
+        self.assertNotIn('private', str(public))
+
+    def test_srrdb_job_log_explains_the_conflict_without_paths(self):
+        prefix = 'ERROR: srrDB: Mehrdeutige NFO-Zuordnung unter '
+        rows = [prefix + '..', NOW + prefix + '/private.',
+                prefix + '.. Kandidaten: {"names":["movie.nfo","movie(1).nfo"],"identical":true}',
+                'ERROR: srrDB: Abruf von https://private.invalid/token fehlgeschlagen (Versuch 1/2): HTTP Error 403: private.',
+                'ERROR: srrDB: fehlt: /private/movie.mkv. Keine Übergabe an upPollo.']
+        public = transcript('\n'.join(rows).encode())['lines']
+        self.assertEqual(len(public), len(rows))
+        self.assertIn('Hauptordner', public[0])
+        self.assertIn('Unterordner', public[1])
+        self.assertIn('movie(1).nfo', public[2])
+        self.assertIn('denselben Inhalt', public[2])
+        self.assertIn('HTTP 403', public[3])
+        self.assertNotIn('private', str(public))
+        self.assertNotIn('movie.mkv', str(public))
+
     def test_no_raw_diagnostics_credentials_or_controls(self):
         rows = [
             'ERROR: HTTP 401 response: private', 'curl: (6) Could not resolve host: private',

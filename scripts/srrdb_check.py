@@ -221,10 +221,11 @@ def reference(release, read, *, ignored_samples=None):
     return expected, archives
 
 
-def check(release, folder, files, read=None, *, direct_candidate=False, mkv_plan=None, enabled='true'):
+def check(release, folder, files, read=None, *, direct_candidate=False, mkv_plan=None, enabled='true',
+          nfo_duplicates=None):
     """Same validation as check_release for callers that don't need the lookup status."""
     report, replacements, _ = check_release(release, folder, files, read, direct_candidate=direct_candidate,
-                                            mkv_plan=mkv_plan, enabled=enabled)
+                                            mkv_plan=mkv_plan, enabled=enabled, nfo_duplicates=nfo_duplicates)
     return report, replacements
 
 
@@ -270,8 +271,40 @@ def _match_names(local, expected):
     return matched
 
 
-def check_release(release, folder, files, read=None, *, direct_candidate=False, mkv_plan=None, enabled='true'):
-    """Publish original → transit names in mkv_plan only after every check succeeds."""
+def _duplicate_nfos(actual, expected):
+    """Only collapse a single unambiguous srrDB target, never a set of episode NFOs."""
+    names = sorted(p for p in actual if p.suffix.lower() == '.nfo')
+    targets = [p for p in expected if p.suffix.lower() == '.nfo']
+    if len(names) < 2 or len(targets) != 1:
+        return {}, None
+    target, = targets
+    if any(p.parent != target.parent for p in names):
+        raise ValueError('srrDB: NFO-Dateien in unterschiedlichen Ordnern.')
+    if expected[target] is None:
+        raise ValueError(f'srrDB: CRC32-Referenz fehlt: {target}. Keine Übergabe an upPollo.')
+    # A numbered copy can be the only original, even when the expected
+    # filename already exists. Inspect every candidate before choosing one.
+    match = None
+    for path in names:
+        source = actual[path]
+        if not source.is_file() or source.is_symlink() or source.resolve() != source:
+            raise ValueError('srrDB: Unsichere lokale NFO-Datei.')
+        with source.open('rb') as stream:
+            data = stream.read(LIMIT + 1)
+        if len(data) > LIMIT:
+            raise ValueError('srrDB: Lokale NFO überschreitet das Größenlimit.')
+        if zlib.crc32(data) != expected[target]:
+            continue
+        if match is not None and data != match[1]:
+            raise ValueError('srrDB: Unterschiedliche NFO-Inhalte mit derselben Referenz-CRC32.')
+        if match is None or path == target:
+            match = (path, data)
+    return {target.as_posix(): tuple(p.as_posix() for p in names)}, match
+
+
+def check_release(release, folder, files, read=None, *, direct_candidate=False, mkv_plan=None, enabled='true',
+                  nfo_duplicates=None):
+    """Publish names and duplicate plans only after every check succeeds."""
     if enabled == 'false':
         return 'srrDB: Abgleich deaktiviert. Weiter mit lokalen Prüfungen.', {}, False
     if enabled != 'true':
@@ -302,7 +335,11 @@ def check_release(release, folder, files, read=None, *, direct_candidate=False, 
         if len(actual) != 1:
             raise ValueError('srrDB: Direkte Übergabe erfordert genau eine Datei.')
         folder = None
-    projected = {PurePosixPath(p.name) if direct else p: p for p in actual}
+    # Opt in only when the caller can apply the full replacement transaction.
+    # Handle the group once under the original name, outside the CRC rename index.
+    duplicates, candidate = _duplicate_nfos(actual, expected) if nfo_duplicates is not None else ({}, None)
+    excluded = {name for paths in duplicates.values() for name in paths}
+    projected = {PurePosixPath(p.name) if direct else p: p for p in actual if p.as_posix() not in excluded}
     # Keep local-only files separate: they are never CRC references or rename targets.
     local_only = archive_members(archives, expected, projected)
     for path, source_name in projected.items():
@@ -357,20 +394,35 @@ def check_release(release, folder, files, read=None, *, direct_candidate=False, 
             reason = f'Transitname laut CRC32 {local[path]:08X}'
         messages.append(f'srrDB: {reason}: "{path}" -> "{target}".')
     for path, local_crc in requested_nfos.items():
-        url = f'https://www.srrdb.com/download/file/{quote(release, safe="")}/{quote(path.as_posix())}'
-        try:
-            data = read(url)
-        except (OSError, ValueError) as error:
-            raise ValueError(f'srrDB: Original-NFO {path} nicht abrufbar: {error}. Keine Übergabe an upPollo.') from error
+        group = duplicates.get(path.as_posix())
+        reuse = group and candidate is not None
+        if reuse:
+            name, data = candidate
+        else:
+            url = f'https://www.srrdb.com/download/file/{quote(release, safe="")}/{quote(path.as_posix())}'
+            try:
+                data = read(url)
+            except (OSError, ValueError) as error:
+                raise ValueError(f'srrDB: Original-NFO {path} nicht abrufbar: {error}. Keine Übergabe an upPollo.') from error
         crc = zlib.crc32(data)
         if crc != expected[path]:
             raise ValueError(f'srrDB: CRC32 der geladenen NFO weicht ab: {path} '
                              f'(srrDB {expected[path]:08X}, Download {crc:08X}). Keine Übergabe an upPollo.')
+        if group and not usable_nfo(data):
+            raise ValueError('srrDB: Original-NFO ist nicht brauchbar.')
         replacements[path.as_posix()] = data
-        previous = 'lokal fehlend' if local_crc is None else f'lokal {local_crc:08X}'
-        messages.append(f'srrDB: Original-NFO geladen und geprüft: {path} ({previous}, Original {crc:08X}).')
+        if reuse:
+            messages.append(f'srrDB: Lokale NFO bestätigt, kein Download erforderlich: {name} -> {path} (CRC32 {crc:08X}).')
+        else:
+            previous = 'kein lokaler CRC32-Treffer' if group else (
+                'lokal fehlend' if local_crc is None else f'lokal {local_crc:08X}')
+            messages.append(f'srrDB: Original-NFO geladen und geprüft: {path} ({previous}, Original {crc:08X}).')
+        if group:
+            messages.append(f'srrDB: {len(group)} lokale NFO-Dateien geprüft, ein Original geplant.')
     if overrides:
         mkv_plan.update(overrides)
+    if duplicates:
+        nfo_duplicates.update(duplicates)
     if local_only:
         verified = sum(crc is not None for crc in expected.values())
         messages.append(f'srrDB: Dateien mit bestätigter CRC32: {verified}. Nur lokal geprüfte Untertiteldateien: {len(local_only)}.')

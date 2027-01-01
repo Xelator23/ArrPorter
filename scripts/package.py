@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 UI_FILES = {
     'sonarr/recovery_ui.py', 'sonarr/ui_settings.py', 'sonarr/ui_activity.py',
     'sonarr/ui_sources.py', 'sonarr/ui_logs.py', 'sonarr/ui_radarr.py', 'scripts/prepare-ui.sh',
-    'sonarr/ui_media.py', 'sonarr/ui_profiles.py',
+    'sonarr/ui_media.py', 'sonarr/ui_profiles.py', 'sonarr/ui_srrdb.py',
 }
 CORE = {'README.md', 'CHANGELOG.md', 'VERSION', 'arrporter.conf.example',
         'assets/arrporter-banner.png', 'assets/arrporter-logo.png', 'assets/arrporter-icon.png'}

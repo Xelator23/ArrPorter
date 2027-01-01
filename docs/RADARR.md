@@ -47,9 +47,11 @@ Wenn srrDB nur das Untertitelarchiv oder einzelne Untertitel ohne Prüfsumme mel
 
 Radarr plant `.ifo` und `.sup` zusammen mit den anderen Untertiteldateien unter `Subs/`. Im Transit kann ArrPorter auch vollständig abweichende Namen anhand von CRC32, Dateiendung und Unterordner [eindeutig zuordnen](ANLEITUNG.md#srrdb-abgleich-vor-der-übergabe). Im Joblog siehst du die Zuordnung unter `Transitname laut CRC32`.
 
-Bei einer NFO mit falschem Namen und abweichendem Inhalt übernimmt Radarr die von srrDB geladenen und geprüften Bytes erst im Livebetrieb. Die vorhandene NFO aus dem aktuellen Download behält im Filmordner ihren lokalen Namen. Im Transit erhält sie den srrDB-Namen. Mehrere mögliche NFOs stoppen die automatische Ersetzung.
+Bei einer einzelnen NFO mit falschem Namen und abweichendem Inhalt übernimmt ArrPorter die von srrDB geladenen und geprüften Bytes erst im Livebetrieb. Die vorhandene NFO aus dem aktuellen Download behält im Filmordner ihren lokalen Namen. Im Transit erhält sie den srrDB-Namen.
 
-**Im Downloadordner** ersetzt ArrPorter nur bei SABnzbd, NZBGet und Usenet Blackhole eine NFO mit abweichender CRC32. Dafür muss der Radarr-Dienst in das Verzeichnis der NFO schreiben dürfen. ArrPorter prüft, ob die beim Import erfasste Datei noch unverändert vorliegt, und ersetzt sie dann atomar durch das geprüfte srrDB-Original. Pfad und Dateiname bleiben gleich. Fehlt die NFO, legt ArrPorter im Downloadordner keine an. Bei Quell-Torrents und im Probelauf bleibt der Download unverändert.
+Bei [mehreren lokalen NFOs](ANLEITUNG.md#mehrere-lokale-nfos) und genau einer srrDB-Vorgabe prüft ArrPorter die CRC32 jeder Datei im selben Ordner. Auch eine nummerierte Datei wie `film(1).nfo` kann der passende Treffer sein. ArrPorter behält nur die passende NFO unter dem Originalnamen. Passt keine Datei, lädt ArrPorter das Original und prüft dessen CRC32 vor der Übernahme.
+
+**Im Downloadordner** ersetzt ArrPorter nur bei SABnzbd, NZBGet und Usenet Blackhole eine NFO mit abweichender CRC32. Dafür muss der Radarr-Dienst in das Verzeichnis der NFO schreiben dürfen. ArrPorter prüft, ob die beim Import erfasste Datei noch unverändert vorliegt, und ersetzt sie dann atomar durch das geprüfte srrDB-Original. Eine einzelne NFO behält Pfad und Dateinamen. Fehlt die NFO, legt ArrPorter im Downloadordner keine an. Bei Quell-Torrents und im Probelauf bleibt der Download unverändert.
 
 **Hardlinks bei nachgeladenen NFOs.** Der Filmordner, `_events/<Job>/extras/` und der Transit teilen sich die geprüfte NFO über Hardlinks. Die ersetzte NFO im Downloadordner ist eine eigenständige Datei. Das Entfernen des Transitlinks beim Cleanup lässt die Bibliotheksdatei bestehen.
 

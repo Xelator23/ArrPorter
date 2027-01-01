@@ -243,8 +243,236 @@ class TransitTests(unittest.TestCase):
         self.extra('one.nfo')
         self.extra('Release/two.NFO')
         r.check_nfo_candidates(self.manifest, 'Release', {'other/original.nfo'})
-        with self.assertRaisesRegex(ValueError, 'Mehrdeutige NFO'):
+        with self.assertRaisesRegex(ValueError, 'Mehrdeutige NFO') as failure:
             r.check_nfo_candidates(self.manifest, 'Release', {'original.nfo'})
+        text = str(failure.exception)
+        self.assertNotIn(str(self.movie), text)
+        self.assertEqual(json.loads(text.partition(' Kandidaten: ')[2]),
+                         dict(names=['one.nfo', 'two.NFO'], identical=True))
+
+    def test_conflicting_nfo_contents_are_reported_without_selecting_a_file(self):
+        self.extra('film.nfo', b'first')
+        self.extra('film(1).nfo', b'other')
+        with self.assertRaisesRegex(ValueError, 'Mehrdeutige NFO') as failure:
+            r.check_nfo_candidates(self.manifest, 'Release', {'film.nfo'})
+        pair = json.loads(str(failure.exception).partition(' Kandidaten: ')[2])
+        self.assertEqual(pair, dict(names=['film.nfo', 'film(1).nfo'], identical=False))
+        self.assertEqual((self.movie / 'film.nfo').read_bytes(), b'first')
+        self.assertEqual((self.movie / 'film(1).nfo').read_bytes(), b'other')
+
+    def duplicates(self, kind='usenet', *, source_name='movie.nfo', duplicate=b'local\r\n', original=b'original\n'):
+        release = 'Movie.2024.German.1080p-GROUP'
+        download, preview = self.root / release, self.root / 'preview'
+        download.mkdir()
+        preview.mkdir()
+        self.dest = self.base / release
+        self.download = download
+        self.nfo_pair = {source_name: b'local\r\n', 'movie(1).nfo': duplicate}
+        for name, data in self.nfo_pair.items():
+            path = download / name
+            path.write_bytes(data)
+            os.link(path, self.movie / name)
+        (self.movie / 'unrelated.nfo').write_bytes(b'preserve')
+        (download / 'movie.srt').write_bytes(b'subtitle')
+        manifest = self.root / 'extras.json'
+        self.settings = dict(TRANSIT_BASE=str(self.base), RADARR_EXTRAS_MANIFEST=str(manifest),
+                             RADARR_EXTRAS_PREVIEW=str(preview), RT_BASE=str(self.movie),
+                             radarr_moviefile_sourcefolder=str(download), radarr_moviefile_scenename=release,
+                             radarr_moviefile_sourcepath=str(download / 'movie.mkv'),
+                             radarr_download_client_type={'blackhole':'Usenet Blackhole', 'torrent':'qBittorrent',
+                                                         'usenet':'SABnzbd'}[kind],
+                             RT_SOURCE_KIND=kind, RT_VIDEO=str(self.video), RT_VIDEO_NAME='movie.mkv',
+                             RT_NFO=str(preview / source_name) if source_name == 'movie.nfo' else '',
+                             RT_FOLDER=release, RT_RELEASE=release, RT_JOB=self.job, RT_HASH='test-download',
+                             RT_DRY_RUN='false', SRRDB_CHECK='true', XREL_CHECK='false', RT_REQUIRED_NFO_GROUP='GROUP')
+        radarr_extras.capture(download, preview, manifest, self.video, self.settings)
+        def entry(name, data):
+            return dict(name=name, crc=f'{zlib.crc32(data):08X}')
+        self.reference = dict(name=release, files=[entry('movie.nfo', original)],
+                              **{'archived-files': [entry('movie.mkv', self.video.read_bytes()),
+                                                    entry('Subs/movie.srt', b'subtitle')]})
+        self.nfo_bytes = original
+        self.downloads = []
+        def read(url):
+            if url.endswith('/movie.nfo'):
+                self.downloads.append(url)
+                return self.nfo_bytes
+            self.assertTrue(url.endswith('/details/' + release), url)
+            return json.dumps(self.reference).encode()
+        self.enterContext(patch.object(srrdb_check, 'fetch', side_effect=read))
+
+    def prepare_duplicates(self, **overrides):
+        output = io.StringIO()
+        with patch.dict(os.environ, {**self.settings, **overrides}), \
+             patch.object(sys, 'argv', ['radarr_transit.py', 'prepare']), contextlib.redirect_stdout(output):
+            r.main()
+        return json.loads(output.getvalue())
+
+    def assert_pair_unmodified(self):
+        for name, data in self.nfo_pair.items():
+            self.assertEqual((self.download / name).read_bytes(), data)
+            self.assertTrue((self.movie / name).samefile(self.download / name))
+        self.assertEqual((self.movie / 'unrelated.nfo').read_bytes(), b'preserve')
+
+    def assert_one_original(self, *, torrent=False, downloads=1):
+        self.assertEqual(len(self.downloads), downloads)
+        original = self.movie / 'movie.nfo'
+        self.assertEqual(original.read_bytes(), self.nfo_bytes)
+        self.assertFalse((self.movie / 'movie(1).nfo').exists())
+        self.assertEqual((self.movie / 'unrelated.nfo').read_bytes(), b'preserve')
+        self.assertEqual((self.movie / 'movie.srt').read_bytes(), b'subtitle')
+        state = r.read(self.base / '_state' / (self.job + '.json'))
+        self.assertEqual({p.relative_to(self.dest).as_posix() for p in r.inventory(self.base, state)},
+                         {'movie.nfo', 'movie.mkv', 'Subs/movie.srt'})
+        self.assertTrue(original.samefile(self.dest / 'movie.nfo'))
+        self.assertFalse(original.samefile(self.download / 'movie.nfo'))
+        records = r.read(Path(self.settings['RADARR_EXTRAS_MANIFEST']))
+        self.assertEqual({p['path'] for p in records['files']}, {str(original), str(self.movie / 'movie.srt')})
+        source = {p.name:p.read_bytes() for p in self.download.glob('*.nfo')}
+        self.assertEqual(source, self.nfo_pair if torrent else {'movie.nfo': self.nfo_bytes})
+
+    def test_srrdb_identical_duplicates_preselected_one_is_not_enough(self):
+        self.duplicates()
+        os.link(self.download / 'movie.nfo', self.root / 'untouched')
+        self.prepare_duplicates()
+        self.assert_one_original()
+        self.assertEqual((self.root / 'untouched').read_bytes(), b'local\r\n')
+
+    def test_srrdb_duplicates_blackhole_neither_name_matches(self):
+        self.duplicates('blackhole', source_name='other.nfo')
+        self.prepare_duplicates()
+        self.assert_one_original()
+        self.assertFalse((self.movie / 'other.nfo').exists())
+
+    def test_srrdb_duplicates_preserve_torrent_files_and_links(self):
+        self.duplicates('torrent')
+        before = {name:(self.download / name).stat() for name in self.nfo_pair}
+        self.prepare_duplicates()
+        self.assert_one_original(torrent=True)
+        for name, info in before.items():
+            self.assertTrue(os.path.samestat(info, (self.download / name).stat()))
+
+    def test_srrdb_duplicates_reuse_exact_bytes_without_downloading(self):
+        self.duplicates(original=b'local\r\n')
+        self.prepare_duplicates()
+        self.assert_one_original(downloads=0)
+
+    def test_srrdb_duplicates_dry_run_and_crc_failure_leave_originals(self):
+        self.duplicates(duplicate=b'other')
+        dry = self.prepare_duplicates(RT_DRY_RUN='true')
+        self.assertEqual([x['relative'] for x in dry['files'] if x['relative'].endswith('.nfo')], ['movie.nfo'])
+        self.assert_pair_unmodified()
+        self.nfo_bytes = b'wrong response'
+        with self.assertRaisesRegex(ValueError, 'CRC32'):
+            self.prepare_duplicates()
+        self.assert_pair_unmodified()
+        self.assertFalse(self.dest.exists())
+        self.assertEqual(list((self.base / '_state').iterdir()), [])
+
+    def test_srrdb_duplicates_require_reference_and_dedicated_folder(self):
+        self.duplicates(duplicate=b'other')
+        self.reference = []
+        with self.assertRaisesRegex(ValueError, 'Mehrdeutige NFO'):
+            self.prepare_duplicates()
+        with self.assertRaisesRegex(ValueError, 'Mehrdeutige NFO'):
+            self.prepare_duplicates(SRRDB_CHECK='false')
+        manifest = Path(self.settings['RADARR_EXTRAS_MANIFEST'])
+        for scope in ('unknown', 'shared'):
+            r.write(manifest, dict(r.read(manifest), sourceScope=scope))
+            with self.assertRaisesRegex(ValueError, 'Mehrdeutige NFO'):
+                self.prepare_duplicates()
+        self.assertFalse(self.downloads)
+        self.assert_pair_unmodified()
+
+    def test_srrdb_different_nfos_keep_matching_original_without_download(self):
+        self.duplicates(duplicate=b'other', original=b'local\r\n')
+        before = (self.download / 'movie.nfo').stat()
+        self.prepare_duplicates(RT_NFO='')
+        self.assert_one_original(downloads=0)
+        self.assertTrue(os.path.samestat(before, (self.download / 'movie.nfo').stat()))
+
+    def test_srrdb_different_nfos_prefer_crc_over_name_and_keep_matching_inode(self):
+        original = b'Correct movie tt1234567\n'
+        self.duplicates('blackhole', duplicate=original, original=original)
+        match = (self.download / 'movie(1).nfo').stat()
+        os.link(self.download / 'movie.nfo', self.root / 'old-link')
+        self.prepare_duplicates(RT_DRY_RUN='true', radarr_movie_imdbid='tt1234567')
+        self.assert_pair_unmodified()
+        self.assertFalse(self.downloads)
+        self.prepare_duplicates(radarr_movie_imdbid='tt1234567')
+        self.assert_one_original(downloads=0)
+        self.assertTrue(os.path.samestat(match, (self.download / 'movie.nfo').stat()))
+        self.assertEqual((self.root / 'old-link').read_bytes(), b'local\r\n')
+
+    def test_srrdb_different_nfos_without_match_fetch_once(self):
+        self.duplicates(duplicate=b'other')
+        self.prepare_duplicates(RT_NFO='')
+        self.assert_one_original()
+
+    def test_srrdb_different_nfos_keep_torrent_files_even_on_match(self):
+        self.duplicates('torrent', duplicate=b'original\n')
+        before = {name:(self.download / name).stat() for name in self.nfo_pair}
+        self.prepare_duplicates(RT_NFO='')
+        self.assert_one_original(torrent=True, downloads=0)
+        for name, info in before.items():
+            self.assertTrue(os.path.samestat(info, (self.download / name).stat()))
+
+    def test_srrdb_different_nfos_missing_reference_crc_does_not_guess(self):
+        self.duplicates(duplicate=b'original\n')
+        self.reference['files'][0]['crc'] = None
+        with self.assertRaisesRegex(ValueError, 'CRC32'):
+            self.prepare_duplicates()
+        self.assertFalse(self.downloads)
+        self.assert_pair_unmodified()
+
+    def test_srrdb_different_nfos_imdb_checked_on_crc_winner_only(self):
+        other = b'IMDb tt9876543\n'
+        self.duplicates(duplicate=other, original=other)
+        with self.assertRaisesRegex(ValueError, 'IMDb'):
+            self.prepare_duplicates(radarr_movie_imdbid='tt1234567')
+        self.assertFalse(self.downloads)
+        self.assert_pair_unmodified()
+        self.assertFalse(self.dest.exists())
+
+    def test_srrdb_duplicates_rollback_on_staging_failure(self):
+        self.duplicates(duplicate=b'original\n')
+        manifest = Path(self.settings['RADARR_EXTRAS_MANIFEST'])
+        before = manifest.read_bytes()
+        link = os.link
+        def fail_snapshot(src, dest, **kwargs):
+            if Path(dest).suffix == '.extra':
+                raise OSError('link failure')
+            link(src, dest, **kwargs)
+        with patch.object(os, 'link', side_effect=fail_snapshot), self.assertRaisesRegex(OSError, 'link failure'):
+            self.prepare_duplicates()
+        self.assert_pair_unmodified()
+        self.assertFalse(self.dest.exists())
+        self.assertFalse((self.movie / 'movie.srt').exists())
+        self.assertEqual(manifest.read_bytes(), before)
+
+    def test_srrdb_duplicate_download_removed_between_capture_and_staging(self):
+        self.duplicates()
+        for path in self.download.iterdir():
+            path.unlink()
+        self.download.rmdir()
+        self.prepare_duplicates()
+        self.assertFalse(self.download.exists())
+        self.assertTrue((self.movie / 'movie.nfo').samefile(self.dest / 'movie.nfo'))
+        self.assertFalse((self.movie / 'movie(1).nfo').exists())
+
+    def test_srrdb_duplicate_source_not_changed_on_client_mismatch(self):
+        self.duplicates('torrent')
+        with self.assertRaisesRegex(ValueError, 'Download-Client'):
+            self.prepare_duplicates(RT_SOURCE_KIND='usenet')
+        self.assert_pair_unmodified()
+        self.assertFalse(self.dest.exists())
+
+    def test_srrdb_duplicate_imdb_conflict_before_any_changes(self):
+        self.duplicates(original=b'https://www.imdb.com/title/tt1234567/')
+        with self.assertRaisesRegex(ValueError, 'IMDb'):
+            self.prepare_duplicates(radarr_movie_imdbid='tt9876543')
+        self.assert_pair_unmodified()
+        self.assertFalse(self.dest.exists())
 
     def test_xrel_name_survives_srrdb_nfo_switch_to_release_folder(self):
         with patch.object(srrdb_check, 'check_release', return_value=('srrDB OK', {'original.nfo': b'Original NFO\n'}, True)):

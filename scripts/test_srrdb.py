@@ -93,6 +93,133 @@ class CheckTests(unittest.TestCase):
     def test_all_present(self):
         self.assertIn('4 Dateinamen', self.run_check())
 
+    def test_duplicates_matching_reference_reuse_local_bytes_even_without_exact_name(self):
+        for names in (('movie.nfo', 'movie(1).nfo'), ('old.NFO', 'copy.nfo', 'third.nfo')):
+            with self.subTest(names=names):
+                files = {path: src for path, src in self.files.items() if not path.endswith('.nfo')}
+                files.update(dict.fromkeys(names, self.files['movie.nfo']))
+                def no_nfo(url):
+                    self.assertFalse(url.endswith('.nfo'), url)
+                    return self.read(url)
+                plan, duplicates = {}, {}
+                report, payload = check('Movie-G', 'Movie-G', files, no_nfo,
+                                        mkv_plan=plan, nfo_duplicates=duplicates)
+                self.assertEqual(payload, {'movie.nfo': b'abc'})
+                self.assertEqual(duplicates, {'movie.nfo': tuple(sorted(names))})
+                self.assertEqual(plan, {})
+                self.assertIn('kein Download erforderlich', report)
+                self.assertNotIn('lokal fehlend', report)
+
+    def test_nfo_selection_checks_every_file_and_prefers_a_matching_original_name(self):
+        matching = self.files['movie.nfo']
+        wrong = matching.with_name('wrong.nfo')
+        wrong.write_bytes(b'wrong')
+        def metadata_only(url):
+            self.assertFalse(url.endswith('.nfo'), url)
+            return self.read(url)
+        for hits, selected in (({'movie.nfo'}, 'movie.nfo'),
+                               ({'movie(1).nfo'}, 'movie(1).nfo'),
+                               ({'movie.nfo', 'movie(1).nfo'}, 'movie.nfo'),
+                               ({'movie(2).nfo', 'movie(1).nfo'}, 'movie(1).nfo')):
+            with self.subTest(hits=hits):
+                names = ('movie.nfo', 'movie(1).nfo', 'movie(2).nfo')
+                files = {**self.files, **{name: matching if name in hits else wrong for name in names}}
+                duplicates = {}
+                report, payload = check('Movie-G', 'Movie-G', files, metadata_only,
+                                        mkv_plan={}, nfo_duplicates=duplicates)
+                self.assertEqual(payload, {'movie.nfo': b'abc'})
+                self.assertEqual(duplicates, {'movie.nfo': tuple(sorted(names))})
+                self.assertIn(f'{selected} -> movie.nfo', report)
+                self.assertIn('3 lokale NFO-Dateien geprüft', report)
+                self.assertNotIn('geladen und geprüft', report)
+
+    def test_different_nfos_without_a_match_fetch_one_original(self):
+        files = self.files.copy()
+        for name, value in (('movie.nfo', b'first'), ('copy.nfo', b'second'), ('empty.nfo', b'')):
+            path = files[name] = self.files['movie.nfo'].with_name(name)
+            path.write_bytes(value)
+        calls = []
+        def response(url):
+            if url.endswith('.nfo'):
+                calls.append(url)
+            return self.read(url)
+        duplicates = {}
+        report, payload = check('Movie-G', 'Movie-G', files, response, mkv_plan={}, nfo_duplicates=duplicates)
+        self.assertEqual(payload, {'movie.nfo': b'abc'})
+        self.assertEqual(calls, ['https://www.srrdb.com/download/file/Movie-G/movie.nfo'])
+        self.assertIn('kein lokaler CRC32-Treffer', report)
+        self.assertNotIn('lokal fehlend', report)
+        self.assertEqual(duplicates, {'movie.nfo': ('copy.nfo', 'empty.nfo', 'movie.nfo')})
+
+    def test_contradictory_matches_never_select_a_winner(self):
+        other = self.files['movie.nfo'].with_name('other.nfo')
+        other.write_bytes(b'different')
+        self.files['other.nfo'] = other
+        # Simulate two different byte sequences reported as equal by the checksum provider.
+        original_crc = zlib.crc32
+        def checksum(data, seed=0):
+            return 0x352441C2 if data == b'different' else original_crc(data, seed)
+        duplicates = {}
+        with patch('srrdb_check.zlib.crc32', side_effect=checksum), self.assertRaisesRegex(
+                ValueError, 'Unterschiedliche NFO-Inhalte'):
+            check('Movie-G', 'Movie-G', self.files, self.read, mkv_plan={}, nfo_duplicates=duplicates)
+        self.assertEqual(duplicates, {})
+
+    def test_duplicates_download_once_on_mismatch_and_preserve_original_bytes(self):
+        source = self.files['movie.nfo'].with_name('copy.nfo')
+        source.write_bytes(b'Original\r\n')
+        self.files.update({'movie.nfo': source, 'movie(1).nfo': source})
+        original = b'Original\n'
+        self.details['files'][0]['crc'] = f'{zlib.crc32(original):08X}'
+        calls = []
+        def response(url):
+            if url.endswith('.nfo'):
+                calls.append(url)
+                return original
+            return self.read(url)
+        duplicates = {}
+        report, payload = check('Movie-G', 'Movie-G', self.files, response,
+                                mkv_plan={}, nfo_duplicates=duplicates)
+        self.assertEqual(calls, ['https://www.srrdb.com/download/file/Movie-G/movie.nfo'])
+        self.assertIn('Original-NFO geladen und geprüft', report)
+        self.assertEqual(payload, {'movie.nfo': original})
+        self.assertEqual(source.read_bytes(), b'Original\r\n')
+
+    def test_duplicates_never_publish_on_conflicts_or_bad_references(self):
+        source = self.files['movie.nfo'].with_name('other.nfo')
+        different = source.with_name('different.nfo')
+        different.write_bytes(b'wrong local')
+        for failure in ('folder', 'missing crc', 'timeout', 'bad crc', 'video', 'subtitles'):
+            with self.subTest(failure=failure):
+                source.write_bytes(b'changed')
+                files = dict(self.files)
+                files['other.nfo' if failure != 'folder' else 'Subs/other.nfo'] = source
+                files['movie.nfo'] = different
+                self.details['files'][0]['crc'] = None if failure == 'missing crc' else '352441c2'
+                if failure == 'video':
+                    files['movie.mkv'] = source
+                elif failure == 'subtitles':
+                    del files['Subs/movie.idx']
+                def response(url):
+                    if url.endswith('.nfo'):
+                        self.assertIn(failure, ('timeout', 'bad crc'))
+                        if failure == 'timeout':
+                            raise OSError('timeout')
+                        return b'wrong'
+                    return self.read(url)
+                plan, duplicates = {}, {}
+                with self.assertRaises(ValueError):
+                    check('Movie-G', 'Movie-G', files, response, mkv_plan=plan, nfo_duplicates=duplicates)
+                self.assertEqual((plan, duplicates), ({}, {}))
+
+    def test_multiple_references_and_no_reference_do_not_collapse_episode_nfos(self):
+        self.files['second.nfo'] = self.files['movie.nfo']
+        self.details['files'].append(dict(name='second.nfo', crc='352441C2'))
+        for read in (self.read, lambda url: b'[]'):
+            duplicates = {}
+            _, payload = check('Movie-G', 'Movie-G', self.files, read, mkv_plan={}, nfo_duplicates=duplicates)
+            self.assertEqual((payload, duplicates), ({}, {}))
+
     def test_loose_sample_is_not_required_or_a_crc_rename_candidate(self):
         self.details['files'] = [
             {'name': 'grp-title-1080p-sample.mkv', 'crc': '352441C2'},

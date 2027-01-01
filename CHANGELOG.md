@@ -2,6 +2,13 @@
 
 [Zur Projektübersicht](README.md) · [Bestehende Installation aktualisieren](docs/ANLEITUNG.md#7-updates-und-bestehende-installationen) · [Alle Commits](https://github.com/Xelator23/ArrPorter/commits/main/)
 
+## v1.3.1
+
+- Radarr und Sonarr prüfen [mehrere lokale NFOs](docs/ANLEITUNG.md#mehrere-lokale-nfos) im selben Ordner anhand der CRC32, wenn srrDB genau eine Original-NFO nennt. Nur wenn keine lokale Datei passt, laden sie die NFO nach.
+- Die geprüfte NFO erscheint unter dem Originalnamen als Hardlink in der Bibliothek und im Transit. Nur bei eindeutig zugeordneten Usenet- und Blackhole-Importen können auch die überzähligen NFOs im Download entfallen. Quell-Torrents bleiben unverändert.
+- Die [Auftragsdetails](docs/WEBUI.md#filmtitel-und-fehlergründe) erklären srrDB-Fehler mit geprüften Dateinamen und verfügbaren CRC32-Werten. Ältere Aufträge profitieren davon, soweit ihre Protokolle den Grund enthalten.
+- Beim Wechsel von v1.3.0 prüft der Container den bisherigen Skriptbestand, bevor er die neuen Hooks unter `config/live` aktiviert. Bestehende Aufträge und Medien werden beim Update nicht verändert.
+
 ## v1.3.0
 
 - Mehrere [Radarr- und Sonarr-Instanzen](docs/INSTANZEN.md) mit eigenen Skripten, Filtern, Transitordnern, Statusdateien und Cleanup-Prozessen. Standardinstallationen verwenden ihre bisherigen Pfade weiter.

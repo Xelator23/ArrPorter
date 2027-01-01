@@ -83,11 +83,24 @@ def validate_roots(source, dest):
             'Quelle und Ziel überlappen')
     require(source.parent != source and dest.parent != dest, 'Wurzelverzeichnis nicht erlaubt')
 
-def sync(source, dest, manifest, video=None, *, scope='release', single_video=None):
+def undo_subtitle(target, identity, value):
+    """Revert only a link created by this import, never a later replacement."""
+    try:
+        if target.resolve() == target and os.path.samestat(identity, target.lstat()) and digest(target) == value:
+            target.unlink()
+    except FileNotFoundError:
+        pass
+
+def sync(source, dest, manifest, video=None, *, scope='release', single_video=None, subtitle_rollback=None):
     source, dest = Path(source), Path(dest)
     validate_roots(source, dest)
     current = scan(source, single_video)
-    previous = [p for p in scan(dest) if p.suffix.lower() == '.nfo']
+    if subtitle_rollback is not None:
+        # A separate, rollback-capable operation owns the duplicate NFOs.
+        current = [p for p in current if p.suffix.lower() != '.nfo']
+        previous = []
+    else:
+        previous = [p for p in scan(dest) if p.suffix.lower() == '.nfo']
     previous_hashes = {p: digest(p) for p in previous}
     entries = []
     for file in current:
@@ -119,7 +132,11 @@ def sync(source, dest, manifest, video=None, *, scope='release', single_video=No
                 os.replace(stage/rel, target)
             elif not target.exists():
                 os.link(stage/rel, target)
+                if subtitle_rollback is not None:
+                    subtitle_rollback.callback(undo_subtitle, target, (stage/rel).stat(), value)
             require(digest(target) == value, 'Übernahme nicht verifiziert')
+        if subtitle_rollback is not None:
+            return  # The caller writes the complete manifest after staging.
         keep = {target for _, _, target, _ in entries}
         has_nfo = any(target.suffix.lower() == '.nfo' for target in keep)
         if not has_nfo and scope != 'release':
@@ -143,12 +160,12 @@ def sync(source, dest, manifest, video=None, *, scope='release', single_video=No
             'files':[{'path':str(target),'sha256':value} for _,_,target,value in entries]}), encoding='utf-8')
     print(f'Extras: {len(entries)} aktuelle Dateien übernommen.', flush=True)
 
-def commit(preview, dest, manifest, video):
+def commit(preview, dest, manifest, video, *, subtitle_rollback=None):
     # The private preview can now include a verified srrDB replacement.
     saved = json.loads(Path(manifest).read_text(encoding='utf-8'))
     require(saved.get('destination') == str(preview) and saved.get('sourceScope') in ('release', 'shared', 'unknown'),
             'Extras-Liste passt nicht zur Vorschau')
-    sync(preview, dest, manifest, video, scope=saved['sourceScope'])
+    sync(preview, dest, manifest, video, scope=saved['sourceScope'], subtitle_rollback=subtitle_rollback)
 
 def capture(source, dest, manifest, video, event):
     scope = source_scope(source, event)

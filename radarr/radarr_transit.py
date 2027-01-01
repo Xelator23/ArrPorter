@@ -95,11 +95,11 @@ def collapse(rel, folder):
     return '/'.join(parts)
 
 def check_nfo_candidates(manifest, folder, targets):
-    """Radarr may have selected just one of several local NFOs before the srrDB check."""
+    """Reject unresolved candidates when srrDB could not identify a unique target."""
     parents = {safe_rel(name).parent for name in targets if name.lower().endswith('.nfo')}
     if not parents:
         return
-    seen = set()
+    seen = {}
     for entry in manifest['files']:
         path = Path(entry['path'])
         if path.suffix.lower() != '.nfo':
@@ -107,8 +107,15 @@ def check_nfo_candidates(manifest, folder, targets):
         rel = collapse(path.relative_to(manifest['destination']).as_posix(), folder)
         parent = PurePosixPath(rel).parent
         if parent in parents:
-            require(parent not in seen, f'srrDB: Mehrdeutige NFO-Zuordnung unter {parent}.')
-            seen.add(parent)
+            # plan() verified the manifest hashes. Report the first conflicting
+            # pair without publishing the library path or assuming a winner.
+            if parent in seen:
+                previous = seen[parent]
+                pair = dict(names=[Path(previous['path']).name, path.name],
+                            identical=previous['sha256'] == entry['sha256'])
+                raise ValueError(f'srrDB: Mehrdeutige NFO-Zuordnung unter {parent}. '
+                                 f'Kandidaten: {json.dumps(pair, ensure_ascii=False)}')
+            seen[parent] = entry
 
 def plan(base, movie, video, name, folder, release, job, manifest, nfo='', extras_root=None):
     safe_rel(name); safe_rel(folder)
@@ -120,11 +127,13 @@ def plan(base, movie, video, name, folder, release, job, manifest, nfo='', extra
     files = [dict(relative=name, source=str(video), kind='video', size=video.stat().st_size)]
     extras_root = exact(extras_root) if extras_root else movie
     require(manifest['destination'] == str(extras_root), 'Falsches Extras-Manifest')
+    # Include every candidate even if an older hook preselected one by name.
+    multiple = sum(Path(x['path']).suffix.lower() == '.nfo' for x in manifest['files']) > 1
     for item in manifest['files']:
         src = contained(Path(item['path']), extras_root)
         exact(src, True)
         require(digest(src) == item['sha256'], 'Extras wurden verändert')
-        if str(src) != nfo and src.suffix.lower() not in SUBS:
+        if str(src) != nfo and src.suffix.lower() not in SUBS and not (multiple and src.suffix.lower() == '.nfo'):
             continue
         rel = collapse(src.relative_to(extras_root).as_posix(), folder)
         if src.suffix.lower() in SUBS:
@@ -141,6 +150,47 @@ def plan(base, movie, video, name, folder, release, job, manifest, nfo='', extra
     return dict(manifestVersion=1, status='preparing', path=str(dest), source=str(video), moviePath=str(movie),
                 release=release, transitFolder=folder, transitVideoName=name, transitKind='file' if direct else 'directory',
                 job=job, files=files, submittedAt='', updatedAt=now())
+
+def stage_with_nfo_repair(base, s, manifest, event, originals, canonical, data):
+    """Keep both candidate sets recoverable until library and Transit links are verified."""
+    from nfo_repair import repair_nfos
+    from radarr_extras import commit, source_scope
+
+    dry = event['RT_DRY_RUN'] != 'false'
+    movie = Path(s['moviePath'])
+    preview = event.get('RADARR_EXTRAS_PREVIEW')
+    source = Path(manifest['destination'])
+    paths = {Path(item['source']).relative_to(source): item['sha256'] for item in originals}
+    target = next(iter(paths)).with_name(safe_rel(canonical).name)
+    if preview:
+        download = Path(event['radarr_moviefile_sourcefolder'])
+        require(manifest['source'] == str(download) and source_scope(download, event) == 'release'
+                and download.resolve() == download, 'Download-NFOs gehören nicht eindeutig zum Release')
+        for root in (movie, base, source):
+            require(not root.is_relative_to(download) and not download.is_relative_to(root),
+                    'Download und Arbeitsverzeichnis überlappen')
+        for item in s['files']:
+            if item['kind'] == 'extra':
+                item['source'] = str(movie / Path(item['source']).relative_to(source))
+    with contextlib.ExitStack() as edits, contextlib.ExitStack() as rollback:
+        if preview and event.get('RT_SOURCE_KIND') in ('usenet', 'blackhole'):
+            require(event.get('radarr_download_client_type', '').casefold() in
+                    {'sabnzbd', 'nzbget', 'usenet blackhole', 'usenetblackhole'},
+                    'Download-Client erlaubt keine NFO-Änderung')
+            edits.enter_context(repair_nfos(download, {download / p: d for p, d in paths.items()},
+                                            download / target, data, dry_run=dry, source=True))
+        edits.enter_context(repair_nfos(movie, {movie / p: d for p, d in paths.items()},
+                                        movie / target, data, dry_run=dry))
+        if dry:
+            return
+        if preview:
+            with contextlib.redirect_stdout(sys.stderr):
+                commit(preview, movie, event['RADARR_EXTRAS_MANIFEST'], event['RT_VIDEO'], subtitle_rollback=rollback)
+        updated = dict(manifest, destination=str(movie), files=[
+            dict(path=item['source'], sha256=item['sha256']) for item in s['files'] if item['kind'] == 'extra'])
+        stage(base, s, srrdb_nfos={canonical})
+        write(Path(event['RADARR_EXTRAS_MANIFEST']), updated)
+        rollback.pop_all()
 
 def stage(base, s, *, srrdb_nfos=()):
     guard(s)
@@ -568,10 +618,28 @@ def main():
                                          enabled=e.get('XREL_CHECK', 'true'))
         print(report, file=sys.stderr)
         files = {corrections.get(item['relative'], item['relative']): item['source'] for item in s['files']}
+        nfos = [item for item in s['files'] if item['relative'].lower().endswith('.nfo')]
+        duplicates = {}
+        if len(nfos) > 1:
+            require(manifest.get('sourceScope') == 'release', 'srrDB: Mehrdeutige NFO-Quelle ohne bestätigten Release-Ordner.')
+            require(len({Path(item['source']).parent for item in nfos}) == 1,
+                    'srrDB: Mehrdeutige NFO-Zuordnung in unterschiedlichen Ordnern.')
         report, replacements, found = check_release(s['release'], s['transitFolder'], files,
                                                     enabled=e.get('SRRDB_CHECK', 'true'),
-                                                    direct_candidate=s['transitKind'] == 'file', mkv_plan=corrections)
-        check_nfo_candidates(manifest, s['transitFolder'], set(corrections.values()) | replacements.keys())
+                                                    direct_candidate=s['transitKind'] == 'file', mkv_plan=corrections,
+                                                    **({'nfo_duplicates': duplicates} if len(nfos) > 1 else {}))
+        if duplicates:
+            canonical, = duplicates
+            require(found and set(replacements) == {canonical} and usable_nfo(replacements[canonical])
+                    and set(duplicates[canonical]) == {item['relative'] for item in nfos},
+                    'srrDB: Keine eindeutige, brauchbare Original-NFO.')
+            # Keep the physical directory, even when a doubled release folder
+            # has been collapsed for Transit. Only the verified name changes.
+            s['files'] = [item for item in s['files'] if item not in nfos]
+            source = Path(nfos[0]['source']).with_name(safe_rel(canonical).name)
+            s['files'].append(dict(relative=canonical, source=str(source), kind='extra'))
+        else:
+            check_nfo_candidates(manifest, s['transitFolder'], {item['relative'] for item in nfos})
         print(report, file=sys.stderr)
         for item in s['files']:
             item['relative'] = corrections.get(item['relative'], item['relative'])
@@ -602,7 +670,9 @@ def main():
         require(not dest.exists() and not dest.is_symlink(), f'Transit existiert bereits: {dest}')
         s['path'] = str(dest)
         guard(s)
-        if e['RT_DRY_RUN'] != 'true':
+        if duplicates:
+            stage_with_nfo_repair(base, s, manifest, e, nfos, canonical, replacements[canonical])
+        elif e['RT_DRY_RUN'] != 'true':
             for rel, data in replacements.items():
                 src = exact(items[rel]['source'])
                 src.parent.mkdir(parents=True, exist_ok=True)

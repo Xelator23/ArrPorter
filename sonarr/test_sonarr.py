@@ -1,6 +1,7 @@
 import copy
 import hashlib
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -137,6 +138,10 @@ class PipelineTests(unittest.TestCase):
         self.run_restored_nfo(local_present=False)
 
     def run_restored_nfo(self, local_present):
+        if os.name == 'nt':
+            # Use native temporary paths without fcntl, keeping real hardlinks.
+            self.enterContext(patch.object(s, 'PurePosixPath', Path))
+            self.enterContext(patch.object(s, 'lock', contextlib.nullcontext))
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             event, records = fixture(1)

@@ -28,9 +28,14 @@ FILES_1_2_0 = (
     *(f'upload_cleanup/{app}/{item}' for app in ('radarr', 'sonarr') for item in (
         'auto-cleanup-unraid.sh', 'cleanup-confirmed.sh', 'cleanup-duplicates.sh', 'uppollo-completions.awk')),
 )
-# Keep the previous manifest frozen. Only the installed snapshot can use it.
-PREVIOUS_MANIFESTS = dict.fromkeys(('1.2.0', '1.2.1', '1.2.2', '1.2.3'), FILES_1_2_0)
-FILES = (*FILES_1_2_0, 'scripts/subtitle_check.py')
+FILES_1_2_4 = (*FILES_1_2_0, 'scripts/subtitle_check.py')
+FILES = (*FILES_1_2_4, 'scripts/nfo_repair.py')
+# Only installed snapshots use a historical manifest. For 1.3.0 pin the
+# released snapshot so local builds of the same version require the new file.
+PREVIOUS_MANIFESTS = {
+    **dict.fromkeys(('1.2.0', '1.2.1', '1.2.2', '1.2.3'), FILES_1_2_0),
+    **dict.fromkeys(('1.2.4', '1.2.5', '1.3.0-c2e5350a4cf666a8'), FILES_1_2_4),
+}
 LINKS = {'arrporter.conf': '../../arrporter.conf',
          'radarr/filters.conf': '../../../radarr/filters.conf',
          'sonarr/filters.conf': '../../../sonarr/filters.conf'}
@@ -118,6 +123,11 @@ def release_name(data):
     return version + '-' + digest.hexdigest()[:16]
 
 
+def installed_files(snapshot):
+    version = snapshot.partition('-')[0]
+    return PREVIOUS_MANIFESTS.get(snapshot, PREVIOUS_MANIFESTS.get(version, FILES))
+
+
 def active(config, device):
     link = config / 'live'
     try:
@@ -130,8 +140,7 @@ def active(config, device):
     private(config / 'versions', True, device)
     # The target selects the file list only. Verify VERSION and the digest
     # against that same target on both checks before replacing live.
-    version = match[1].partition('-')[0]
-    files = PREVIOUS_MANIFESTS.get(version, FILES)
+    files = installed_files(match[1])
     require(release_name(contents(config / match[0], device, files=files)) == match[1],
             'Version oder Prüfsumme der installierten Hooks stimmt nicht mit dem Ordnernamen überein.')
     return match[0], st.st_ino, st.st_ctime_ns

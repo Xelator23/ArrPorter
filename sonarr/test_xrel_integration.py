@@ -223,6 +223,259 @@ class XrelPipelineTests(unittest.TestCase):
         self.assertFalse(nfo.samefile(source))
         self.assertEqual(source.read_bytes(), b'local version\r\n')
 
+    def duplicate_fixture(self, client='SABnzbd', *, nested=False):
+        release = self.plan['release']
+        self.plan['transitFolder'] = release
+        root = self.root / release
+        self.plan['root'] = str(root)
+        self.event.update(sonarr_sourcepath=str(root), sonarr_download_client_type=client)
+        self.config.update(XREL_CHECK='false', BLACKHOLE_BASE=str(self.root),
+                           FILTERS_JSON='[["nfo","WeebPinn"]]')
+        self.args.no_extras_confirmed = False
+        self.enterContext(patch.object(s, 'blackhole_expected', return_value={'1'}))
+        self.post = self.enterContext(patch.object(s, 'http_json', return_value={'status': 'queued'}))
+        self.download = root / release if nested else root
+        self.download.mkdir(parents=True)
+        self.old = b'Scene release notes\r\n'
+        self.original = b'Scene release notes\n'
+        self.nfo = self.download / 'grp-101.nfo'
+        self.second = self.download / 'grp-101(1).nfo'
+        self.nfo.write_bytes(self.old)
+        self.second.write_bytes(self.old)
+        self.target = self.base / release / self.nfo.name
+        self.details = {'name': release, 'files': [
+            {'name': self.nfo.name, 'crc': f'{zlib.crc32(self.original):08X}'}],
+            'archived-files': [{'name': self.original_name, 'crc': f'{zlib.crc32(self.video.read_bytes()):08X}'}]}
+        def fetch(url):
+            return self.original if url.endswith('/grp-101.nfo') else json.dumps(self.details).encode()
+        self.fetch = self.enterContext(patch.object(srrdb_check, 'fetch', side_effect=fetch))
+
+    def assert_repaired(self, folder):
+        self.post.assert_called_once()
+        self.assertEqual(list(self.target.parent.glob('*.nfo')), [self.target])
+        self.assertEqual(self.target.read_bytes(), self.original)
+        self.assertTrue(self.target.samefile(folder / self.nfo.name))
+        self.assertFalse((folder / self.second.name).exists())
+        nfo, = json.loads(next((self.base / '_events').glob('*/plan.json')).read_text())['extras']
+        self.assertEqual(nfo['relative'], self.nfo.name)
+        self.assertTrue(self.target.samefile(nfo['snapshot']))
+
+    def test_equal_nfos_dry_then_live_blackhole_keeps_old_hardlinks_intact(self):
+        self.duplicate_fixture('Usenet Blackhole')
+        (self.library / self.nfo.name).hardlink_to(self.nfo)
+        (self.library / self.second.name).hardlink_to(self.second)
+        unrelated = self.library / 'other-episode.nfo'
+        unrelated.write_bytes(b'other episode')
+        outside = self.root / 'saved-file'
+        outside.hardlink_to(self.nfo)
+        self.args.dry_run = True
+        s.run(self.config, self.event, self.args)
+        self.post.assert_not_called()
+        self.assertFalse(self.target.parent.exists())
+        self.assertFalse(list(self.base.rglob('srrdb-*.extra')))
+        for path in (self.nfo, self.second):
+            self.assertTrue(path.samefile(self.library / path.name))
+            self.assertEqual(path.read_bytes(), self.old)
+        self.args.dry_run = False
+        s.run(self.config, self.event, self.args)
+        self.assert_repaired(self.library)
+        self.assertEqual(self.nfo.read_bytes(), self.original)
+        self.assertFalse(self.second.exists())
+        self.assertFalse(self.nfo.samefile(self.target))
+        self.assertEqual(outside.read_bytes(), self.old)
+        self.assertEqual(unrelated.read_bytes(), b'other episode')
+
+    def test_matching_nfos_collapse_without_a_download(self):
+        self.duplicate_fixture()
+        self.nfo.write_bytes(self.original)
+        self.second.write_bytes(self.original)
+        s.run(self.config, self.event, self.args)
+        self.fetch.assert_called_once()  # metadata only
+        self.assert_repaired(self.library)
+        self.assertFalse(self.second.exists())
+        self.assertEqual(self.nfo.read_bytes(), self.original)
+
+    def test_srrdb_disabled_preserves_local_extra_filter(self):
+        self.duplicate_fixture()
+        self.config['SRRDB_CHECK'] = 'false'
+        self.second.write_bytes(b'')
+        s.run(self.config, self.event, self.args)
+        self.fetch.assert_not_called()
+        self.post.assert_called_once()
+        self.assertTrue(self.target.samefile(self.nfo))
+        self.assertEqual(self.second.read_bytes(), b'')
+        self.assertFalse((self.target.parent / self.second.name).exists())
+
+    def test_two_referenced_episode_nfos_remain_separate(self):
+        self.duplicate_fixture()
+        self.second = self.second.rename(self.download / 'grp-102.nfo')
+        self.details['files'] = [{'name': p.name, 'crc': f'{zlib.crc32(self.old):08X}'}
+                                 for p in (self.nfo, self.second)]
+        s.run(self.config, self.event, self.args)
+        self.fetch.assert_called_once()
+        self.post.assert_called_once()
+        for path in (self.nfo, self.second):
+            self.assertTrue((self.library / path.name).samefile(path))
+            self.assertTrue((self.target.parent / path.name).samefile(path))
+
+    def test_nested_usenet_nfos_repair_in_place_with_new_canonical_name(self):
+        self.duplicate_fixture(nested=True)
+        self.nfo.rename(self.download / 'local.nfo')
+        s.run(self.config, self.event, self.args)
+        self.assert_repaired(self.library / self.plan['release'])
+        self.assertEqual(list(self.download.iterdir()), [self.nfo])
+        self.assertEqual(self.nfo.read_bytes(), self.original)
+        self.assertFalse(self.nfo.samefile(self.target))
+
+    def test_duplicate_torrent_nfos_never_mutate_source_even_after_repair(self):
+        self.duplicate_fixture('qBittorrent')
+        s.run(self.config, self.event, self.args)
+        self.assert_repaired(self.library)
+        for path in (self.nfo, self.second):
+            self.assertEqual(path.read_bytes(), self.old)
+
+    def test_duplicate_replay_does_not_change_download(self):
+        self.duplicate_fixture()
+        self.args.replay = Path('old-event.json')
+        s.run(self.config, self.event, self.args)
+        self.assert_repaired(self.library)
+        self.assertEqual(self.nfo.read_bytes(), self.old)
+        self.assertEqual(self.second.read_bytes(), self.old)
+
+    def test_duplicate_nfos_from_early_links_never_recreate_download(self):
+        self.duplicate_fixture()
+        early = dict(self.event, sonarr_episodefile_paths='', sonarr_episodefile_sourcefolder=str(self.download))
+        s.run(self.config, early, self.args)
+        self.nfo.unlink()
+        self.second.unlink()
+        self.download.rmdir()
+        s.run(self.config, self.event, self.args)
+        self.assert_repaired(self.library)
+        self.assertFalse(self.download.exists())
+
+    def test_different_nfos_choose_secondary_crc_instead_of_exact_name(self):
+        self.duplicate_fixture()
+        self.second.write_bytes(self.original)
+        witness = self.root / 'matching-file'
+        witness.hardlink_to(self.second)
+        for path in (self.nfo, self.second):
+            (self.library / path.name).hardlink_to(path)
+        self.args.dry_run = True
+        s.run(self.config, self.event, self.args)
+        self.post.assert_not_called()
+        self.fetch.assert_called_once()
+        self.assertFalse(self.target.exists())
+        self.assertEqual(self.nfo.read_bytes(), self.old)
+        self.assertTrue(self.second.samefile(witness))
+        for path in (self.nfo, self.second):
+            self.assertTrue(path.samefile(self.library / path.name))
+        self.args.dry_run = False
+        self.fetch.reset_mock()
+        s.run(self.config, self.event, self.args)
+        self.fetch.assert_called_once()
+        self.assert_repaired(self.library)
+        self.assertTrue(self.nfo.samefile(witness))
+        self.assertFalse(self.second.exists())
+
+    def test_empty_and_mediainfo_candidates_do_not_hide_local_crc_match(self):
+        self.duplicate_fixture()
+        self.nfo.write_bytes(b'')
+        self.second.write_bytes(self.original)
+        third = self.download / 'grp-101(2).nfo'
+        third.write_bytes(b'General\nFormat             : Matroska')
+        s.run(self.config, self.event, self.args)
+        self.fetch.assert_called_once()
+        self.assert_repaired(self.library)
+        self.assertEqual(list(self.download.iterdir()), [self.nfo])
+        self.assertEqual(self.nfo.read_bytes(), self.original)
+
+    def test_different_nfos_without_crc_match_load_one_original(self):
+        self.duplicate_fixture('Usenet Blackhole')
+        self.nfo.write_bytes(b'')
+        self.second.write_bytes(b'General\nFormat             : Matroska')
+        s.run(self.config, self.event, self.args)
+        self.assertEqual(self.fetch.call_count, 2)
+        self.assertTrue(self.fetch.call_args.args[0].endswith('/grp-101.nfo'))
+        self.assert_repaired(self.library)
+        self.assertEqual(self.nfo.read_bytes(), self.original)
+        self.assertFalse(self.second.exists())
+
+    def test_different_nfos_local_crc_match_preserves_torrent_paths(self):
+        self.duplicate_fixture('qBittorrent')
+        self.second.write_bytes(self.original)
+        s.run(self.config, self.event, self.args)
+        self.fetch.assert_called_once()
+        self.assert_repaired(self.library)
+        self.assertEqual(self.nfo.read_bytes(), self.old)
+        self.assertEqual(self.second.read_bytes(), self.original)
+
+    def test_multiple_candidates_without_reference_never_publish_invalid_nfo(self):
+        self.duplicate_fixture()
+        self.second.write_bytes(b'')
+        self.fetch.side_effect = lambda url: b'[]'
+        with self.assertRaisesRegex(ValueError, 'Mehrdeutige NFO'):
+            s.run(self.config, self.event, self.args)
+        self.post.assert_not_called()
+        self.assertEqual(self.nfo.read_bytes(), self.old)
+        self.assertEqual(self.second.read_bytes(), b'')
+        self.assertEqual(list(self.library.iterdir()), [self.video])
+        self.assertFalse(self.target.exists())
+
+    def test_different_nfos_without_reference_crc_stop_before_download(self):
+        self.duplicate_fixture()
+        self.second.write_bytes(self.original)
+        self.details['files'][0].pop('crc')
+        with self.assertRaisesRegex(ValueError, 'CRC32'):
+            s.run(self.config, self.event, self.args)
+        self.fetch.assert_called_once()
+        self.post.assert_not_called()
+        self.assertEqual(self.nfo.read_bytes(), self.old)
+        self.assertEqual(self.second.read_bytes(), self.original)
+        self.assertEqual(list(self.library.iterdir()), [self.video])
+        self.assertFalse(self.target.exists())
+
+    def test_bad_original_crc_blocks_all_duplicate_edits(self):
+        self.duplicate_fixture()
+        self.second.write_bytes(b'Other notes')
+        self.original = b'wrong download'
+        with self.assertRaisesRegex(ValueError, 'CRC32'):
+            s.run(self.config, self.event, self.args)
+        self.post.assert_not_called()
+        self.assertEqual(self.nfo.read_bytes(), self.old)
+        self.assertEqual(self.second.read_bytes(), b'Other notes')
+        self.assertEqual(list(self.library.iterdir()), [self.video])
+        self.assertFalse(self.target.exists())
+
+    def test_download_reused_after_capture_is_not_touched(self):
+        self.duplicate_fixture()
+        fetch = self.fetch.side_effect
+        def swap(url):
+            if url.endswith('/grp-101.nfo'):
+                fresh = self.download / 'fresh'
+                fresh.write_bytes(self.old)
+                fresh.replace(self.second)
+            return fetch(url)
+        self.fetch.side_effect = swap
+        with self.assertRaisesRegex(ValueError, 'Download-NFO seit der Sicherung ersetzt'):
+            s.run(self.config, self.event, self.args)
+        self.post.assert_not_called()
+        self.assertEqual(self.nfo.read_bytes(), self.old)
+        self.assertEqual(self.second.read_bytes(), self.old)
+        self.assertFalse(self.target.exists())
+
+    def test_duplicate_conflict_in_library_rolls_back_download(self):
+        self.duplicate_fixture()
+        self.second.write_bytes(self.original)
+        other = self.library / self.nfo.name
+        other.write_bytes(b'belongs to a different episode')
+        with self.assertRaises(ValueError):
+            s.run(self.config, self.event, self.args)
+        self.post.assert_not_called()
+        self.assertEqual(other.read_bytes(), b'belongs to a different episode')
+        self.assertEqual(self.nfo.read_bytes(), self.old)
+        self.assertEqual(self.second.read_bytes(), self.original)
+        self.assertFalse(self.target.exists())
+
     def test_early_hardlink_survives_download_removal_and_transit_unlink(self):
         self.args.no_extras_confirmed = False
         self.config['XREL_CHECK'] = 'false'

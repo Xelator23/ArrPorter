@@ -301,6 +301,79 @@ class ActivityTests(unittest.TestCase):
         self.assertNotIn('403', row['message'])
         self.assertNotIn('invalid', json.dumps(row))
 
+    def test_ambiguous_nfo_in_release_root_survives_shell_trap(self):
+        row = self.movie_log('Extras: 6 aktuelle Dateien übernommen.\n'
+                             'ERROR: srrDB: Mehrdeutige NFO-Zuordnung unter ..\n'
+                             + NOW + ' ERROR: Abbruch in Zeile 254.\n')
+        self.assertEqual((row['status'], row['issue']), ('error', 'srrDB · NFO nicht eindeutig'))
+        self.assertIn('Mehrere NFO-Dateien', row['message'])
+        self.assertIn('Hauptordner des Releases', row['message'])
+        self.assertIn('Keine Übergabe an upPollo.', row['message'])
+        self.assertNotIn('..', row['message'])
+        self.assertNotIn('Inhalt', row['message'])
+
+    def test_radarr_nfo_comparison_shows_only_a_validated_pair(self):
+        for identical, fragment in ((True, 'denselben Inhalt'), (False, 'unterschiedlichen Inhalt')):
+            pair = dict(names=['movie-1080p.nfo', 'movie-1080p(1).nfo'], identical=identical)
+            row = self.movie_log('ERROR: srrDB: Mehrdeutige NFO-Zuordnung unter Extras. Kandidaten: ' + json.dumps(pair))
+            self.assertIn('Unterordner', row['message'])
+            self.assertIn(fragment, row['message'])
+            for name in pair['names']:
+                self.assertIn(name, row['message'])
+
+    def test_srrdb_known_causes_in_both_services(self):
+        examples = (
+            ('Unbekannter Block in der Subs-SRR (0x7a).', ['Untertitel', '0x7a']),
+            ('Ungültige API-Antwort. Keine Übergabe an upPollo.', ['Ungültige API-Antwort']),
+            ('NFO seit der Sicherung verändert.', ['seit der Sicherung verändert']),
+            ('Unterschiedliche NFO-Inhalte mit derselben Referenz-CRC32.', ['Unterschiedliche NFO-Inhalte', 'CRC32']),
+            ('NFO-Wiederherstellung unvollständig. Sicherung unter /private/path', ['wiederhergestellt', 'Sicherung']),
+            ('Original-NFO ist nicht brauchbar.', ['nicht brauchbar']),
+            ('Mehrdeutige CRC32-Zuordnung für Subs/film.sup (1234ABCD).', ['Subs/film.sup', 'Mehrdeutige']),
+            ('Lokale Untertitelprüfung fehlgeschlagen: fehlender Partner Subs/film.sub.', ['IDX/SUB', 'Subs/film.sub']),
+            ('Lokale Untertitelprüfung fehlgeschlagen: ungültiger IDX-Eintrag in Subs/film.idx.', ['IDX-Eintrag', 'film.idx']),
+            ("Release-Name erwartet 'Film.1080p-G', geplant 'film.1080p-g'.", ['Kleinschreibung', 'Film.1080p-G', 'film.1080p-g']),
+            ("Release-Ordner erwartet 'Film.1080p-G', geplant 'Film.G'; fehlt: Subs/film.idx; "
+             "unerwarteter Name/Pfad: other.idx (lokal CRC32 1234ABCD). Keine Übergabe an upPollo.",
+             ['Film.1080p-G', 'Film.G', 'Subs/film.idx', 'other.idx']),
+            ('CRC32 weicht ab: film.mkv (srrDB ABCD0001, lokal ABCD0002). Keine Übergabe an upPollo.',
+             ['film.mkv', 'ABCD0001', 'ABCD0002']),
+            ('CRC32 der geladenen NFO weicht ab: film.nfo (srrDB ABCD0001, Download BBBB0002). Keine Übergabe an upPollo.',
+             ['film.nfo', 'ABCD0001', 'BBBB0002']),
+            ('Original-NFO film.nfo nicht abrufbar: srrDB: Abruf von https://private.invalid/token '
+             'fehlgeschlagen (Versuch 1/2): HTTP Error 403: private.. Keine Übergabe an upPollo.', ['Original-NFO', 'HTTP 403']),
+            ('Abruf von https://private.invalid/film.srr fehlgeschlagen (Versuch 2/2): <urlopen error timed out>.',
+             ['Untertitel', 'zu lange']),
+        )
+        for service, base in self.bases.items():
+            path = base / '_logs' / (JOB + '.log')
+            for error, fragments in examples:
+                with self.subTest(service=service, error=error):
+                    path.write_text(f'{NOW} ERROR: srrDB: {error}\n', encoding='utf-8')
+                    row, = activity.snapshot({service + '-demo': base})['jobs']
+                    self.assertEqual(row['status'], 'error')
+                    for part in fragments:
+                        self.assertIn(part, row['message'])
+                    self.assertNotIn('private', json.dumps(row))
+                    self.assertEqual(row['message'].count('Keine Übergabe'), 1)
+
+    def test_srrdb_limits_and_private_payloads(self):
+        row = self.movie_log('ERROR: srrDB: ' + '; '.join(f'fehlt: file{n}.idx' for n in range(10))
+                             + '. Keine Übergabe an upPollo.')
+        self.assertIn('4 weitere Abweichungen', row['message'])
+        self.assertNotIn('file6.idx', row['message'])
+        for text in ('Abruf von https://private.invalid/key', 'fehlt: /private/test.mkv',
+                     'fehlt: Subs/secret-token.idx', 'unerwarteter Name/Pfad: user@private.mkv',
+                     'Mehrdeutige NFO-Zuordnung unter /private. Kandidaten: {"names":[null, 1],"identical":true}',
+                     'Mehrdeutige NFO-Zuordnung unter .. Kandidaten: {"names":["private.nfo","b.nfo"],"identical":true}',
+                     'Mehrdeutige NFO-Zuordnung unter .. Kandidaten: private',
+                     "Release-Ordner erwartet 'test', geplant '/private/path'", 'unbekannt private'):
+            with self.subTest(text=text):
+                row = self.movie_log('ERROR: srrDB: ' + text)
+                self.assertNotIn('private', json.dumps(row))
+                self.assertNotIn('secret', json.dumps(row))
+                self.assertNotIn('Details stehen im Protokoll', row['message'])
+
     def test_legacy_subtitle_diagnosis_reuses_only_release(self):
         row = self.movie_log('xREL: Release-Eintrag "Blaues.Licht.2022.German.1080p-G" gefunden; /private\n'
                              'ERROR: srrDB: Untertitel unter Subs angekündigt, Originalnamen nicht belegbar.\n'

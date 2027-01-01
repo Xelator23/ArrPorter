@@ -416,9 +416,10 @@ def capture_extras(root, spool, *, single_video=None):
     write_json(marker, {'root': str(scope), 'complete': True, 'files': captured_keys, 'capturedAt': now()})
     return True
 
-def extras_for(plan, spool, imdb, *, single_video=None):
+def extras_for(plan, spool, imdb, *, single_video=None, check_duplicates=False):
     extras = []
     root = Path(plan['root'])
+    nfo_folders = {}
     for record in sorted(spool.glob('*.json')):
         item = saved_extra(spool, record.stem)
         try:
@@ -437,10 +438,17 @@ def extras_for(plan, spool, imdb, *, single_video=None):
         item['validNfo'] = False
         if rel.suffix.lower() == '.nfo':
             item['validNfo'] = usable_nfo(Path(item['snapshot']).read_bytes())
+            if check_duplicates:
+                nfo_folders.setdefault(rel.parent, []).append(item)
             # Series packs may legitimately contain episode IMDb IDs: retain Sonarr IDs.
             if not item['validNfo']:
                 continue
         extras.append(item)
+    # Keep even empty files and MediaInfo dumps in a candidate set until srrDB
+    # can select the original. Never publish an unverified, unusable candidate.
+    for group in nfo_folders.values():
+        if len(group) > 1:
+            extras.extend(item for item in group if not item['validNfo'])
     return extras
 
 def library_source(config, event, spool):
@@ -540,6 +548,29 @@ def publish_extras(dest, files, dry_run, *, extras_only=False):
     action = f'DRY RUN OK: {links} geplant' if dry_run else f'EXTRAS OK: {links} angelegt'
     suffix = ' Kein Upload.' if extras_only else ''
     log(f'{action}, {len(files) - count} bereits identisch. Ziel: {dest}.{suffix}')
+
+
+def repair_duplicate_nfos(stack, root, library, originals, canonical, data, snapshot, dry_run, update_source):
+    """Keep the original download structure even if Transit folded a repeated folder."""
+    from nfo_repair import repair_nfos
+    candidates = {Path(item['original']): item['sha256'] for item in originals}
+    parents = {p.parent for p in candidates}
+    require(len(parents) == 1 and len(candidates) == len(originals) > 1,
+            'srrDB: NFOs stammen nicht aus demselben Quellordner.')
+    target = parents.pop() / safe_part(PurePosixPath(canonical).name)
+    for item in originals:
+        old = Path(item['snapshot'])
+        require(old.is_file() and old.resolve() == old and checksum(old) == item['sha256'],
+                'Extras-Sicherung wurde während der NFO-Prüfung verändert')
+        original = Path(item['original'])
+        if update_source and os.path.lexists(original):
+            require(not original.is_symlink() and original.resolve() == original and original.samefile(old),
+                    'Download-NFO seit der Sicherung ersetzt')
+    if update_source:
+        stack.enter_context(repair_nfos(root, candidates, target, data, dry_run=dry_run, source=True))
+    local = {library / path.relative_to(root): digest for path, digest in candidates.items()}
+    stack.enter_context(repair_nfos(library, local, library / target.relative_to(root), data,
+                                    link=snapshot, dry_run=dry_run))
 
 
 def payload_for(plan, event, dest, config):
@@ -698,7 +729,8 @@ def process_pack(config, event, args, base, spool, job, *, recovered=False):
         log('Wiederherstellung: Verifizierte Sicherung des Staffelpacks verwendet.')
     elif secured and not captured:
         log('Extras: Verifizierte Sicherung aus der Einzelmeldung verwendet; Originalordner inzwischen entfernt.')
-    extras = extras_for(plan, extras_spool, event.get('sonarr_series_imdbid', ''), single_video=single)
+    extras = extras_for(plan, extras_spool, event.get('sonarr_series_imdbid', ''), single_video=single,
+                        check_duplicates=config.get('SRRDB_CHECK', 'true') == 'true')
     if confirmed_snapshot:
         require(bool(extras), 'Bestätigte Extras-Sicherung ist leer')
         log('Extras: Vollständigkeit der vorhandenen Sicherung vom Betreiber für diesen Replay bestätigt.')
@@ -719,10 +751,21 @@ def process_pack(config, event, args, base, spool, job, *, recovered=False):
     log(report)
     files = {corrections.get(item['relative'], item['relative']): item.get('imported') or item['snapshot']
              for item in plan['videos'] + extras}
+    nfos = {item['relative']: item for item in extras if item['relative'].lower().endswith('.nfo')}
+    duplicates = {}
     report, replacements = check_srrdb(plan['release'], plan['transitFolder'], files,
                                        enabled=config.get('SRRDB_CHECK', 'true'),
-                                       direct_candidate=direct_mkv(plan, extras), mkv_plan=corrections)
+                                       direct_candidate=direct_mkv(plan, extras), mkv_plan=corrections,
+                                       **({'nfo_duplicates': duplicates} if len(nfos) > 1 else {}))
     log(report)
+    if duplicates:
+        removed = {name for group in duplicates.values() for name in group}
+        require(len(duplicates) == 1 and duplicates.keys() == replacements.keys() and removed == nfos.keys(),
+                'srrDB: Unvollständiger NFO-Ersatzplan.')
+        extras = [item for item in extras if item['relative'] not in removed]
+    else:
+        for name, item in nfos.items():
+            require(item['validNfo'], f'srrDB: Mehrdeutige NFO-Zuordnung unter {PurePosixPath(name).parent}.')
     for item in plan['videos'] + extras:
         item['relative'] = corrections.get(item['relative'], item['relative'])
     by_name = {item['relative']: item for item in extras}
@@ -740,31 +783,43 @@ def process_pack(config, event, args, base, spool, job, *, recovered=False):
     dest = base / transit_name
     require_empty_upload_target(config, plan)
     payload = payload_for(plan, event, dest, config)
+    dry_run = config.get('DRY_RUN', 'true') == 'true' or args.dry_run
     for rel, data in replacements.items():
         snapshot = Path(by_name[rel]['snapshot'])
         if snapshot.exists() or snapshot.is_symlink():
             require(snapshot.is_file() and snapshot.resolve() == snapshot
                     and checksum(snapshot) == by_name[rel]['sha256'], 'srrDB-NFO-Sicherung wurde verändert')
-        else:
+        elif not (dry_run and rel in duplicates):
             store_nfo(snapshot, data)
     plan['extras'] = extras
     write_json(spool / ('recovery-plan.json' if recovered and args.dry_run else 'plan.json'), plan)
-    with transit_locks(base, plan):
+    with transit_locks(base, plan), contextlib.ExitStack() as repairs:
         require(not dest.exists() and not dest.is_symlink(), 'Transitpfad existiert bereits; wird nicht verändert')
         if kind == 'file':
             legacy = base / plan['transitFolder']
             require(not legacy.exists() and not legacy.is_symlink(), 'Alter Release-Transit existiert noch; keine parallele Dateiübergabe')
             log('Transit: Einzelne MKV ohne Extras wird direkt übergeben: ' + transit_name)
-        dry_run = config.get('DRY_RUN', 'true') == 'true' or args.dry_run
         if extras:
             # Only the transit uses corrected scene names. New srrDB NFOs have no local name.
             library = destination(series_root, event)
             sidecars = []
             for item in extras:
+                if item['relative'] in duplicates:
+                    continue
                 rel = (Path(item['original']).relative_to(root) if 'original' in item
                        else Path(item['relative']))
                 sidecars.append((rel, Path(item['snapshot']), item['sha256']))
-            publish_extras(library, sidecars, dry_run)
+            for canonical, names in duplicates.items():
+                # Never patch a torrent, loose-file parent or reused historical path.
+                update_source = (captured and not single and not getattr(args, 'replay', None)
+                                 and source == str(root) and root.name == plan['release']
+                                 and event.get('sonarr_download_client_type', '').lower()
+                                 in {'sabnzbd', 'nzbget', 'usenet blackhole'})
+                repair_duplicate_nfos(repairs, root, library, [nfos[name] for name in names],
+                                      canonical, replacements[canonical], Path(by_name[canonical]['snapshot']),
+                                      dry_run, update_source)
+            if sidecars:
+                publish_extras(library, sidecars, dry_run)
         log(f"PLAN OK: {plan['releaseType']}; {len(plan['videos'])} Videos; {len(extras)} Extras; Job={job}; Path={dest}")
         if dry_run:
             log('DRY RUN OK: Kein Video-Transit und kein Upload; Plan/Extras-Sicherung gespeichert.')
@@ -794,6 +849,8 @@ def process_pack(config, event, args, base, spool, job, *, recovered=False):
                 os.link(original, target)
                 require(os.path.samefile(original, target), 'Hardlink-Verifizierung fehlgeschlagen')
         require_empty_upload_target(config, plan)
+        # A failed or ambiguous POST must retain the verified library/transit pair.
+        repairs.close()
         state['submittedAt'] = now()
         status('submitting')
         try:

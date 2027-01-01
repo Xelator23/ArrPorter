@@ -193,7 +193,8 @@ for res in "${!ALLOWED_RESOLUTIONS[@]}"; do
     fi
 done
 [[ "$FOUND" == true ]] || filter_skip 'Keine erlaubte Auflösung erkannt.'
-# Prefer a sidecar matching the imported video or release; never choose an arbitrary NFO.
+# With several candidates only the final CRC-verified NFO may supply IMDb
+# metadata or satisfy a group requirement. Its name alone proves neither.
 NFO=''
 [[ -f ${RADARR_EXTRAS_MANIFEST:-} && ! -L "$RADARR_EXTRAS_MANIFEST" ]] || die 'Aktuelle Extras-Liste fehlt; radarr-import-chain.sh verwenden.'
 EXTRAS_BASE=${RADARR_EXTRAS_PREVIEW:-$BASE}
@@ -207,12 +208,7 @@ for extra in "${CURRENT_EXTRAS[@]}"; do
     [[ "$actual" == "$expected" ]] || die 'Aktuelles Extra wurde verändert.'
     [[ ${extra,,} != *.nfo ]] || NFOS+=("$extra")
 done
-for candidate in "${NFOS[@]}"; do
-    stem=$(basename -- "$candidate"); stem=${stem%.*}
-    video_stem=$(basename -- "$VIDEO"); video_stem=${video_stem%.*}
-    if [[ ${stem,,} == ${video_stem,,} || ${stem,,} == ${RELEASE,,} ]]; then NFO=$candidate; break; fi
-done
-if [[ -z "$NFO" && ${#NFOS[@]} == 1 ]]; then NFO=${NFOS[0]}; fi
+if (( ${#NFOS[@]} == 1 )); then NFO=${NFOS[0]}; fi
 VALID_NFO=false
 if [[ -n "$NFO" && -s "$NFO" ]]; then
     VALID_NFO=true
@@ -223,7 +219,8 @@ fi
 export RT_REQUIRED_NFO_GROUP=''
 for group in "${NFO_REQUIRED_GROUPS[@]}"; do
     if [[ "$UPPER" == *"-${group^^}" && "$VALID_NFO" != true ]]; then
-        (( ${#NFOS[@]} == 0 )) || filter_skip "Keine eindeutige, brauchbare NFO für $group"
+        # Python handles missing NFOs and CRC-based selection among candidates.
+        (( ${#NFOS[@]} != 1 )) || filter_skip "Keine eindeutige, brauchbare NFO für $group"
         RT_REQUIRED_NFO_GROUP=$group
     fi
 done

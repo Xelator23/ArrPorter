@@ -138,13 +138,25 @@ Für separat archivierte Untertitel liest ArrPorter zusätzlich die Subs-SRR-Met
 
 **Samples** gehören wie Proof, SFV und Archivteile nicht zum Transit. Beim srrDB-Abgleich ignoriert ArrPorter die Ordner `Sample/` und `Samples/` sowie MKV- und MP4-Dateien, deren letzter Namensbestandteil vor der Endung `sample` ist. Dazu gehören `sample.mkv`, `film-sample.mkv` und `film.Sample.mp4`. Groß- und Kleinschreibung spielen keine Rolle. `Sample.Story.1080p.mkv` und `film-sample.srt` bleiben prüfpflichtig. Fehlt das Hauptvideo oder weicht seine CRC32 ab, stoppt die Übergabe.
 
-**Nur NFOs kann ArrPorter nachladen.** Fehlt eine bei srrDB gelistete NFO oder weicht ihre CRC32 ab, ruft ArrPorter die Original-NFO dieses Releases ab. Bei gleichzeitig abweichendem Namen und Inhalt muss nach dem Abgleich im selben Unterordner genau eine lokale und eine erwartete NFO übrig sein. Bei Mehrdeutigkeit bricht ArrPorter ab. Es übernimmt die empfangenen Bytes einschließlich Kodierung und Zeilenenden erst nach erfolgreichem CRC32-Abgleich. Eine nachgeladene, brauchbare NFO erfüllt auch die NFO-Pflicht einer Release-Gruppe. Eine einzelne MKV wird dann zusammen mit der NFO im Release-Ordner übergeben. Fehlt die Referenz-CRC32 oder scheitert der Abruf, stoppt die Übergabe.
+**Nur NFOs kann ArrPorter nachladen.** Fehlt eine bei srrDB gelistete NFO oder passt keine lokale CRC32, ruft ArrPorter die Original-NFO dieses Releases ab. Die Zuordnung zum Ordner und zur erwarteten NFO muss eindeutig sein. ArrPorter übernimmt die empfangenen Bytes einschließlich Kodierung und Zeilenenden erst nach erfolgreichem CRC32-Abgleich. Eine nachgeladene, brauchbare NFO erfüllt auch die NFO-Pflicht einer Release-Gruppe. Eine einzelne MKV wird dann zusammen mit der NFO im Release-Ordner übergeben. Fehlt die Referenz-CRC32 oder scheitert der Abruf, stoppt die Übergabe.
 
 Im Radarr-Livebetrieb teilen sich Filmordner, Auftragsverzeichnis und Transit die nachgeladene NFO über [Hardlinks](RADARR.md#srrdb-im-probelauf-prüfen). Bei SABnzbd, NZBGet und Usenet Blackhole ersetzt ArrPorter zusätzlich eine vorhandene Download-NFO mit abweichender CRC32 unter ihrem bisherigen Namen. Dafür braucht der Radarr-Dienst Schreibzugriff auf das Verzeichnis der NFO. Fehlt sie, legt ArrPorter dort keine Datei an. Quell-Torrents bleiben unverändert.
 
-Sonarr speichert die nachgeladene NFO bei den Extras des Auftrags und verlinkt sie im Livebetrieb im Staffelordner und im Transit. Die ursprüngliche Download-NFO bleibt in Sonarr unverändert. Im Probelauf testen beide Dienste den Abruf und die Prüfsumme, ohne die Download-NFO zu ändern. Bei einer ergänzten Datei steht im Joblog `lokal fehlend` zusammen mit der CRC32 des Originals.
+Sonarr speichert die nachgeladene NFO bei den Extras des Auftrags und verlinkt sie im Livebetrieb im Staffelordner und im Transit. Eine einzelne Download-NFO bleibt in Sonarr unverändert. Im Probelauf testen beide Dienste den Abruf und die Prüfsumme, ohne die Download-NFO zu ändern. Bei einer ergänzten Datei steht im Joblog `lokal fehlend` zusammen mit der CRC32 des Originals.
 
 Bei „Kein Eintrag“ laufen die lokalen Prüfungen wie bisher weiter. Bei einem Timeout während des Verbindungsaufbaus oder Lesens wiederholt ArrPorter den betroffenen srrDB-Abruf nach zwei Sekunden einmal. Das Socket-Timeout beträgt beim ersten Versuch 15 Sekunden, beim zweiten 30 Sekunden. Scheitert auch dieser Versuch, nennt die Fehlermeldung die betroffene URL. Netzwerkfehler und unlesbare Metadaten brechen die Übergabe ab. Prüfe das Joblog, behebe die Ursache und stoße den Import-Hook erneut an. Bereits vorhandene Jobstatus werden weiterhin gegen doppelte Übergaben geschützt.
+
+#### Mehrere lokale NFOs
+
+Ein Download enthält z. B. `film.nfo` und `film(1).nfo` mit unterschiedlichem Inhalt. Gibt srrDB für das gesamte Release genau eine NFO mit CRC32 vor, prüft ArrPorter jede erfasste NFO des Imports. Alle Kandidaten müssen im selben relativen Ordner wie die Referenz liegen.
+
+- **Ein Treffer.** Passt nur `film(1).nfo`, verwendet ArrPorter deren Inhalt unter dem Originalnamen `film.nfo`. Die Metadaten von srrDB reichen dafür aus.
+- **Mehrere Treffer.** Sind die passenden Dateien bytegleich, genügt eine davon. Haben sie trotz gleicher CRC32 unterschiedlichen Inhalt, stoppt ArrPorter vor der Übergabe.
+- **Kein Treffer.** ArrPorter lädt die Original-NFO und prüft ihre CRC32. Auch unterschiedliche Zeilenenden ändern die CRC32. Scheitert der Abruf oder die Prüfung, bleiben alle lokalen NFOs erhalten und die Übergabe entfällt.
+
+Im Livebetrieb verlinkt ArrPorter nur die geprüfte NFO im Film- oder Staffelordner und im Transit. Im eindeutig zugeordneten Downloadordner von SABnzbd, NZBGet oder Usenet Blackhole bleibt ebenfalls eine NFO übrig, sofern die erfassten Dateien noch unverändert vorliegen. ArrPorter behält dort den passenden lokalen Treffer oder legt das geprüfte Original als eigenständige Datei ab. Quell-Torrents bleiben unverändert. Sonarr verändert die Quelle auch bei Replay und Wiederherstellung nicht.
+
+Ohne eindeutige srrDB-Vorgabe gibt es keine automatische Zusammenführung. Mehrere separat gelistete Episoden-NFOs bleiben eigenständige Dateien. Der Probelauf ändert weder Download noch Bibliothek und legt keinen Video-Transit an. Der reine Sonarr-Extras-Modus arbeitet weiterhin ohne srrDB.
 
 #### Lokale Untertitelprüfung
 

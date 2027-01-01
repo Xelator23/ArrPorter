@@ -1,6 +1,6 @@
 ![ArrPorter · P2 Datenfluss](assets/arrporter-banner.png)
 
-# ArrPorter v1.3.0
+# ArrPorter v1.3.1
 
 **Originalname bleibt. Release kommt an.** Radarr und Sonarr können Videos beim Import umbenennen. ArrPorter legt im Transit einen Hardlink mit dem ursprünglichen Dateinamen an und übergibt das Release an upPollo. Das funktioniert unter Linux mit und ohne Docker. Bibliothek und Transit müssen Hardlinks auf demselben Dateisystem erlauben.
 
@@ -12,12 +12,12 @@ Wähle ein Paket. Alle vier enthalten dieselben Importskripte für Radarr und So
 
 | Download | Einrichtung |
 |---|---|
-| [Nur Skripte](https://github.com/Xelator23/ArrPorter/releases/download/v1.3.0/ArrPorter-v1.3.0-scripts.tar.gz) | [Importskripte unter Linux](docs/ANLEITUNG.md) |
-| [Skripte und Unraid-Vorlage](https://github.com/Xelator23/ArrPorter/releases/download/v1.3.0/ArrPorter-v1.3.0-unraid.tar.gz) | [Unraid mit :latest und P2-Icon](docs/WEBUI.md#1-unraid-mit-vorlage) |
-| [Skripte und Docker Compose](https://github.com/Xelator23/ArrPorter/releases/download/v1.3.0/ArrPorter-v1.3.0-compose.tar.gz) | [Compose mit eigener .env](docs/WEBUI.md#2-docker-compose-unter-linux) |
-| [Skripte und uv](https://github.com/Xelator23/ArrPorter/releases/download/v1.3.0/ArrPorter-v1.3.0-uv.tar.gz) | [Nativ starten, optional mit systemd](docs/WEBUI.md#3-nativ-unter-linux-mit-uv) |
+| [Nur Skripte](https://github.com/Xelator23/ArrPorter/releases/download/v1.3.1/ArrPorter-v1.3.1-scripts.tar.gz) | [Importskripte unter Linux](docs/ANLEITUNG.md) |
+| [Skripte und Unraid-Vorlage](https://github.com/Xelator23/ArrPorter/releases/download/v1.3.1/ArrPorter-v1.3.1-unraid.tar.gz) | [Unraid mit :latest und P2-Icon](docs/WEBUI.md#1-unraid-mit-vorlage) |
+| [Skripte und Docker Compose](https://github.com/Xelator23/ArrPorter/releases/download/v1.3.1/ArrPorter-v1.3.1-compose.tar.gz) | [Compose mit eigener .env](docs/WEBUI.md#2-docker-compose-unter-linux) |
+| [Skripte und uv](https://github.com/Xelator23/ArrPorter/releases/download/v1.3.1/ArrPorter-v1.3.1-uv.tar.gz) | [Nativ starten, optional mit systemd](docs/WEBUI.md#3-nativ-unter-linux-mit-uv) |
 
-[Release und SHA256SUMS](https://github.com/Xelator23/ArrPorter/releases/tag/v1.3.0) · Installierte Version mit `bash sonarr/sonarr-uppollo.sh --version` oder `bash radarr/radarr-import-chain.sh --version` prüfen.
+[Release und SHA256SUMS](https://github.com/Xelator23/ArrPorter/releases/tag/v1.3.1) · Installierte Version mit `bash sonarr/sonarr-uppollo.sh --version` oder `bash radarr/radarr-import-chain.sh --version` prüfen.
 
 ## Optionale Weboberfläche
 
@@ -25,9 +25,14 @@ In der [Weboberfläche](docs/WEBUI.md) richtest du Radarr, Sonarr, upPollo und q
 
 > **HTTP ohne Anmeldung auf Port 8781.** Jeder mit Zugriff kann Einstellungen ändern und Übergaben auslösen. Verwende die UI nur lokal oder im vertrauenswürdigen Heimnetz.
 
-![ArrPorter mit P2-Logo, Energiering und Aufträgen aus Beispieldaten](https://raw.githubusercontent.com/Xelator23/ArrPorter/v1.3.0/assets/dashboard.png)
+![ArrPorter mit P2-Logo, Energiering und Aufträgen aus Beispieldaten](https://raw.githubusercontent.com/Xelator23/ArrPorter/v1.3.1/assets/dashboard.png)
 
 ## Was ist neu?
+
+- **[NFO-Auswahl per CRC32](docs/ANLEITUNG.md#mehrere-lokale-nfos)** – Bei mehreren NFOs im gleichen Ordner und einer eindeutigen srrDB-Vorgabe übernehmen Radarr und Sonarr die passende Datei. Nur wenn keine passt, lädt ArrPorter das Original.
+- **[srrDB-Fehler im Auftrag](docs/WEBUI.md#filmtitel-und-fehlergründe)** – Die Details zeigen fehlende Dateien, abweichende Prüfsummen und Konflikte bei der Zuordnung direkt an.
+
+## Weitere Funktionen
 
 - **[Mehrere Instanzen](docs/INSTANZEN.md)** – Zum Beispiel Radarr 4K und Sonarr Anime. Bestehende Verbindungen und Pfade bleiben erhalten. Neue Instanzen lassen sich auch ohne UI einrichten.
 - **[Einstellungen](docs/WEBUI.md#bedienung-und-erster-test)** – Verbindungen testen, Pfade eintragen, Filter übernehmen und Betriebsarten wählen. Gespeicherte Schlüssel bleiben im Backend.
@@ -38,7 +43,7 @@ In der [Weboberfläche](docs/WEBUI.md) richtest du Radarr, Sonarr, upPollo und q
 - **[Aktueller Transitbestand](docs/WEBUI.md#transitbestand)** – Die Übersicht zählt die tatsächlich vorhandenen Dateien der geladenen Aufträge. Wenn mehrere Übergaben denselben Pfad nutzen, zählt er nur einmal. Die Auftragshistorie bleibt erhalten.
 - **[Quellen](docs/WEBUI.md#quellen-verwalten)** – Die UI erkennt bei älteren Importen auch passende Client-Typen und zeigt, wie viele Aufträge pro Dienst noch keine Zuordnung haben.
 
-- **[Ein Update für UI und Importskripte](docs/WEBUI.md#gemeinsame-updates)** – Unraid und Compose verwenden `ghcr.io/xelator23/arrporter:latest`. Stell Radarr und Sonarr einmal auf die Skripte unter `config/live` um. Ab dann aktiviert ein Container-Update die passende Version für beide Dienste und den Cleanup. Wer eine Version festlegen möchte, verwendet zum Beispiel `:1.3.0`.
+- **[Ein Update für UI und Importskripte](docs/WEBUI.md#gemeinsame-updates)** – Unraid und Compose verwenden `ghcr.io/xelator23/arrporter:latest`. Stell Radarr und Sonarr einmal auf die Skripte unter `config/live` um. Ab dann aktiviert ein Container-Update die passende Version für beide Dienste und den Cleanup. Wer eine Version festlegen möchte, verwendet zum Beispiel `:1.3.1`.
 - **[Auftragsprotokoll](docs/WEBUI.md#auftragsprotokoll)** – Öffne in den Auftragsdetails neben der ID die letzten Meldungen von Radarr oder Sonarr. Die ID lässt sich direkt kopieren. Vertrauliche Angaben werden ausgeblendet.
 - **P2 Datenfluss** – [Logo](assets/arrporter-logo.png), [App-Icon](assets/arrporter-icon.png) und [Banner](assets/arrporter-banner.png) verwenden das gemeinsame Motiv mit dem goldenen und blauen Datenstrom.
 
@@ -90,7 +95,8 @@ Aus `Subs/Langer Filmtitel-forced.idx` kann im Transit `Subs/grp-film-forced.idx
 | `Transitname laut CRC32` | Eine Datei mit abweichendem Namen wurde eindeutig zugeordnet. Das Log zeigt den bisherigen und den geplanten Namen. |
 | `srrDB OK` | Namen, Pfade und Prüfsummen stimmen. Der Import-Hook fährt fort. |
 | `srrDB WARNUNG: Untertitel nur lokal geprüft` | Die Untertitel haben die lokale Prüfung bestanden. Die Originalbytes aller Spuren lassen sich damit nicht bestätigen. Der Import-Hook fährt fort. |
-| `Original-NFO geladen und geprüft` | ArrPorter hat eine fehlende oder abweichende NFO bei srrDB abgerufen und geprüft. Weichen Name und Inhalt ab, muss im selben Unterordner genau eine lokale und eine erwartete NFO übrig sein. |
+| `Lokale NFO bestätigt, kein Download erforderlich` | ArrPorter hat unter mehreren NFOs eine mit passender CRC32 gefunden und verwendet sie unter dem Originalnamen. |
+| `Original-NFO geladen und geprüft` | Die NFO fehlte oder keine lokale NFO hatte die erwartete CRC32. ArrPorter hat das Original bei srrDB abgerufen und geprüft. |
 | `Mehrdeutige CRC32-Zuordnung` oder `Mehrdeutige NFO-Zuordnung` | Die Dateien lassen sich nicht eindeutig zuordnen. ArrPorter stoppt vor der Übergabe. |
 | `fehlt`, `unerwarteter Name/Pfad` oder `CRC32 weicht ab` | ArrPorter stoppt vor der Übergabe an upPollo. Das Log nennt die betroffene Datei und bei einem CRC32-Fehler beide Prüfwerte. |
 | `Kein Eintrag` | Das Release wird mit den lokalen Prüfungen weiterverarbeitet. Das gilt auch für P2P-Releases ohne srrDB-Eintrag. |

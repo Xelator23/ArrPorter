@@ -11,10 +11,14 @@ import publish_hooks as hooks
 
 
 class ManifestTests(unittest.TestCase):
-    def test_only_pre_subtitle_releases_use_the_old_file_list(self):
-        self.assertEqual(set(hooks.PREVIOUS_MANIFESTS), {'1.2.0', '1.2.1', '1.2.2', '1.2.3'})
-        for manifest in hooks.PREVIOUS_MANIFESTS.values():
-            self.assertEqual(set(manifest), set(hooks.FILES) - {'scripts/subtitle_check.py'})
+    def test_installed_manifests_are_pinned_to_known_predecessors(self):
+        pre_nfo = set(hooks.FILES) - {'scripts/nfo_repair.py'}
+        for patch_number in range(6):
+            old = hooks.installed_files(f'1.2.{patch_number}-0123456789abcdef')
+            self.assertEqual(set(old), pre_nfo if patch_number >= 4 else pre_nfo - {'scripts/subtitle_check.py'})
+        self.assertEqual(set(hooks.installed_files('1.3.0-c2e5350a4cf666a8')), pre_nfo)
+        for snapshot in ('1.3.0-0123456789abcdef', '1.3.1-c2e5350a4cf666a8', '2.0.0-0123456789abcdef'):
+            self.assertEqual(hooks.installed_files(snapshot), hooks.FILES)
 
     def test_runtime_allowlist_and_deterministic_names(self):
         data = hooks.contents(hooks.ROOT)
@@ -23,6 +27,7 @@ class ManifestTests(unittest.TestCase):
         self.assertIn('sonarr/uppollo_connection_test.py', data)
         self.assertIn('scripts/auto_cleanup.py', data)
         self.assertIn('scripts/subtitle_check.py', data)
+        self.assertIn('scripts/nfo_repair.py', data)
         for name in data:
             self.assertTrue(name == 'VERSION' or name.endswith(('.py', '.awk', '.sh')))
             self.assertNotIn(Path(name).name, {'publish_hooks.py', 'recovery_ui.py', 'setup.sh', 'cleanup.sh'})
@@ -50,7 +55,7 @@ class PublishTests(unittest.TestCase):
         for folder in ('config', 'config/radarr', 'config/sonarr', *hooks.DIRS):
             (self.root / folder).mkdir(mode=0o700)
         for name in hooks.FILES:
-            (self.root / name).write_bytes(b'1.2.4\n' if name == 'VERSION' else name.encode())
+            (self.root / name).write_bytes(b'1.3.0\n' if name == 'VERSION' else name.encode())
         for name in hooks.LINKS:
             path = self.config / name
             path.write_bytes(b'private-sentinel')
@@ -72,6 +77,7 @@ class PublishTests(unittest.TestCase):
         # digest alone must not make an invalid version/file combination valid.
         data = hooks.contents(self.root)
         data['VERSION'] = (version + '\n').encode()
+        del data['scripts/nfo_repair.py']
         if not with_subtitles:
             del data['scripts/subtitle_check.py']
         folder = self.config / 'versions' / hooks.release_name(data)
@@ -97,13 +103,15 @@ class PublishTests(unittest.TestCase):
                 self.assertEqual(self.live.resolve(), self.config / target)
                 self.assertEqual((self.live / 'VERSION').read_bytes(), b'1.3.0\n')
                 self.assertTrue((self.live / 'scripts/subtitle_check.py').is_file())
+                self.assertTrue((self.live / 'scripts/nfo_repair.py').is_file())
+                self.assertFalse((old / 'scripts/nfo_repair.py').exists())
                 self.assertEqual((old / 'VERSION').read_text().strip(), version)
                 self.assertEqual((old / 'scripts/subtitle_check.py').exists(), patch_number >= 4)
                 self.assertEqual(hooks.publish(self.root), target)
                 self.live.unlink()
 
     def test_manifest_cannot_be_chosen_by_adding_or_removing_a_file(self):
-        for version, with_subtitles in (('1.2.3', True), ('1.2.4', False), ('1.2.5', False)):
+        for version, with_subtitles in (('1.2.3', True), ('1.2.4', False), ('1.2.5', False), ('1.3.0', True)):
             with self.subTest(version=version):
                 old = self.install_snapshot(version, with_subtitles=with_subtitles)
                 self.skipped()
@@ -123,7 +131,7 @@ class PublishTests(unittest.TestCase):
 
     def test_snapshot_is_complete_private_and_idempotent(self):
         target = hooks.publish(self.root)
-        self.assertRegex(target, r'^versions/1\.2\.4-[a-f0-9]{16}$')
+        self.assertRegex(target, r'^versions/1\.3\.0-[a-f0-9]{16}$')
         self.assertEqual(os.readlink(self.live), target)
         for directory in ('versions', target, *(target + '/' + d for d in hooks.DIRS)):
             self.assertEqual((self.config / directory).stat().st_mode & 0o777, 0o700)
@@ -145,16 +153,16 @@ class PublishTests(unittest.TestCase):
     def test_update_rollback_and_interrupted_switch(self):
         first = hooks.publish(self.root)
         old = self.live.resolve()
-        (self.root / 'VERSION').write_bytes(b'1.3.0\n')
+        (self.root / 'VERSION').write_bytes(b'1.3.1\n')
         with patch.object(os, 'replace', side_effect=OSError('private-sentinel')):
             self.skipped()
         self.assertEqual(self.live.resolve(), old)
         self.assertFalse(list(self.config.glob('.live-*')))
         second = hooks.publish(self.root)
         self.assertNotEqual(first, second)
-        self.assertEqual((old / 'VERSION').read_bytes(), b'1.2.4\n')
-        self.assertEqual((self.live / 'VERSION').read_bytes(), b'1.3.0\n')
-        (self.root / 'VERSION').write_bytes(b'1.2.4\n')
+        self.assertEqual((old / 'VERSION').read_bytes(), b'1.3.0\n')
+        self.assertEqual((self.live / 'VERSION').read_bytes(), b'1.3.1\n')
+        (self.root / 'VERSION').write_bytes(b'1.3.0\n')
         self.assertEqual(hooks.publish(self.root), first)
         self.assertEqual(self.live.resolve(), old)
         self.assertTrue((self.config / second).is_dir())
@@ -164,10 +172,10 @@ class PublishTests(unittest.TestCase):
 
     def test_tampering_blocks_both_upgrade_and_rollback(self):
         original = self.config / hooks.publish(self.root)
-        (self.root / 'VERSION').write_bytes(b'1.3.0\n')
+        (self.root / 'VERSION').write_bytes(b'1.3.1\n')
         current = self.config / hooks.publish(self.root)
         (original / 'radarr/radarr-import-chain.sh').write_bytes(b'modified')
-        (self.root / 'VERSION').write_bytes(b'1.2.4\n')
+        (self.root / 'VERSION').write_bytes(b'1.3.0\n')
         self.skipped()
         self.assertEqual(self.live.resolve(), current)
         self.assertEqual((original / 'radarr/radarr-import-chain.sh').read_bytes(), b'modified')

@@ -17,6 +17,7 @@ scripts/*
 !scripts/xrel_check.py
 !scripts/srrdb_check.py
 !scripts/subtitle_check.py
+!scripts/nfo_repair.py
 !radarr/
 radarr/*
 !radarr/radarr-import-chain.sh
@@ -62,6 +63,7 @@ sonarr/*
 !sonarr/filters.conf.example
 !sonarr/ui_sources.py
 !sonarr/ui_activity.py
+!sonarr/ui_srrdb.py
 !sonarr/ui_radarr.py
 !sonarr/ui_logs.py
 !sonarr/web/

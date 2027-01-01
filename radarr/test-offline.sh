@@ -442,6 +442,50 @@ cmp "$ROOT/expected.nfo" "$ROOT/media/release.nfo"
 [[ ! -e "$radarr_moviefile_sourcefolder/release.nfo" ]]
 echo 'PASS: required NFO restored into directory layout for direct-MKV group'
 (
+  setup_case required_duplicate
+  before=$(wc -l < "$MOCK_CALLS")
+  printf 'original\r\n' > "$radarr_moviefile_sourcefolder/release.nfo"
+  cp "$radarr_moviefile_sourcefolder/release.nfo" "$radarr_moviefile_sourcefolder/release(1).nfo"
+  MOCK_SRRDB_NFO=true bash "$HERE/radarr-import-chain.sh"
+  assert_state accepted_unverified
+  cmp "$ROOT/expected.nfo" "$radarr_moviefile_sourcefolder/release.nfo"
+  cmp "$ROOT/expected.nfo" "$ROOT/media/release.nfo"
+  [[ "$ROOT/media/release.nfo" -ef "$ROOT/transit-$CASE/$radarr_moviefile_scenename/release.nfo" ]]
+  [[ ! -e "$radarr_moviefile_sourcefolder/release(1).nfo" && ! -e "$ROOT/media/release(1).nfo" ]]
+  [[ ! -e "$ROOT/transit-$CASE/$radarr_moviefile_scenename/release(1).nfo" ]]
+  [[ $(wc -l < "$MOCK_CALLS") -eq $((before + 1)) ]]
+  setup_case required_duplicate_local
+  cp "$radarr_moviefile_sourcefolder/release.nfo" "$radarr_moviefile_sourcefolder/release(1).nfo"
+  # A redundant NFO fetch would return corrupt bytes and fail this import.
+  MOCK_SRRDB_NFO=true MOCK_BAD_NFO=true bash "$HERE/radarr-import-chain.sh"
+  assert_state accepted_unverified
+  grep -Fq 'kein Download erforderlich' "$ROOT/transit-$CASE/_logs/"*.log
+  [[ ! -e "$radarr_moviefile_sourcefolder/release(1).nfo" ]]
+  [[ "$ROOT/media/release.nfo" -ef "$ROOT/transit-$CASE/$radarr_moviefile_scenename/release.nfo" ]]
+  [[ $(wc -l < "$MOCK_CALLS") -eq $((before + 2)) ]]
+  setup_case required_crc_match
+  # A release-name match with the wrong IMDb ID must not mask a valid NFO.
+  printf 'IMDb tt9876543\n' > "$radarr_moviefile_sourcefolder/$radarr_moviefile_scenename.nfo"
+  MOCK_SRRDB_NFO=true MOCK_BAD_NFO=true bash "$HERE/radarr-import-chain.sh"
+  assert_state accepted_unverified
+  grep -Fq 'kein Download erforderlich' "$ROOT/transit-$CASE/_logs/"*.log
+  cmp "$ROOT/expected.nfo" "$radarr_moviefile_sourcefolder/release.nfo"
+  [[ ! -e "$radarr_moviefile_sourcefolder/$radarr_moviefile_scenename.nfo" ]]
+  [[ "$ROOT/media/release.nfo" -ef "$ROOT/transit-$CASE/$radarr_moviefile_scenename/release.nfo" ]]
+  [[ $(wc -l < "$MOCK_CALLS") -eq $((before + 3)) ]]
+  setup_case required_crc_miss
+  printf 'first\n' > "$radarr_moviefile_sourcefolder/release.nfo"
+  printf 'second\n' > "$radarr_moviefile_sourcefolder/release(1).nfo"
+  MOCK_SRRDB_NFO=true bash "$HERE/radarr-import-chain.sh"
+  assert_state accepted_unverified
+  grep -Fq 'Original-NFO geladen und geprüft' "$ROOT/transit-$CASE/_logs/"*.log
+  cmp "$ROOT/expected.nfo" "$radarr_moviefile_sourcefolder/release.nfo"
+  [[ ! -e "$radarr_moviefile_sourcefolder/release(1).nfo" ]]
+  [[ "$ROOT/media/release.nfo" -ef "$ROOT/transit-$CASE/$radarr_moviefile_scenename/release.nfo" ]]
+  [[ $(wc -l < "$MOCK_CALLS") -eq $((before + 4)) ]]
+  echo 'PASS: NFO-Pflicht prüft die CRC32 aller Kandidaten und lädt nur bei Bedarf das Original'
+)
+(
   export radarr_download_client_type='Usenet Blackhole'
   unset radarr_moviefile_scenename radarr_release_title radarr_download_client_release_title
   export radarr_moviefile_sourcefolder="$ROOT/complete/movies"
