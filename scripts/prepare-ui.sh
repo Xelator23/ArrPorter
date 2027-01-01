@@ -80,8 +80,10 @@ same_instances() {
     diff -qr --no-dereference instances "$1" >/dev/null || fail 'Konflikt mit vorhandenen Instanzen.'
 }
 migrate_instances=false
+link_instances=false
 if [[ -L instances ]]; then
-    [[ $(readlink -- instances) == config/instances ]] || fail 'Fremder Link für Instanzen.'
+    IFS= read -r -d '' target < <(readlink -z -- instances) || fail 'Unlesbarer Instanzlink.'
+    [[ "$target" == config/instances ]] || fail 'Fremder Link für Instanzen.'
     check_instances config/instances
 elif [[ -e instances ]]; then
     check_instances instances
@@ -92,7 +94,7 @@ elif [[ -e instances ]]; then
 elif [[ -e config/instances || -L config/instances ]]; then
     check_instances config/instances
     # Also recover from interruption between backing up instances and linking it.
-    ln -sT -- config/instances instances
+    link_instances=true
 fi
 
 # Switch the shared file last. Until then legacy hooks can still read every file.
@@ -128,6 +130,7 @@ for i in "${!files[@]}"; do
     fi
 done
 if (( ${#pending[@]} == 0 )) && [[ "$migrate_instances" == false ]]; then
+    if [[ "$link_instances" == true ]]; then ln -sT -- config/instances instances; fi
     echo "OK: UI-Konfiguration für $owner ist bereits eingerichtet."
     exit 0
 fi
@@ -198,6 +201,7 @@ if [[ "$migrate_instances" == true ]]; then
     [[ instances -ef /proc/self/fd/6 ]] || fail 'Instanzverzeichnis inzwischen ersetzt.'
     mv -nT -- instances "$backup/instances"
     [[ "$backup/instances" -ef /proc/self/fd/6 ]] || fail 'Sicherung der Instanzen fehlgeschlagen.'
-    ln -sT -- config/instances instances
+    link_instances=true
 fi
+if [[ "$link_instances" == true ]]; then ln -sT -- config/instances instances; fi
 printf 'OK: Konfiguration für %s vorbereitet. Nur config/ für die UI schreibbar einbinden.\n' "$owner"

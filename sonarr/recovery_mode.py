@@ -55,7 +55,6 @@ def backup(path, data):
             stream.write(data)
             stream.flush()
             os.fsync(stream.fileno())
-        os.fsync(fd)
     finally:
         os.close(fd)
 

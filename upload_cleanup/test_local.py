@@ -115,6 +115,29 @@ class LocalCleanupTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(self.calls.exists())
 
+    def test_named_instance_reloads_its_own_scope_in_nested_cleanup(self):
+        for app in ('radarr', 'sonarr'):
+            identity = app + '-4k'
+            profile = self.root / 'instances' / identity
+            profile.mkdir(parents=True)
+            settings = profile / 'settings.conf'
+            base = self.transit / identity
+            settings.write_text(f"{app.upper()}_TRANSIT_BASE='{base}'\n")
+            self.env['ARRPORTER_INSTANCE'] = identity
+            result = self.run_pass(app)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(self.calls.read_text(), 'dupe|--check\n')
+            self.assertTrue((base / '_state/.auto-cleanup.lock').exists())
+            (base / '_state' / (self.job + '.json')).write_text(json.dumps(self.record))
+            result = self.run_pass(app)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn(f'--check|{self.job}|uppollo_log', self.calls.read_text())
+            with settings.open('a') as stream:
+                stream.write(f'{app.upper()}_ENABLED=false\n')
+            result = self.run_pass(app, '--apply')
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse(self.calls.exists())
+
     def test_v122_requires_correlated_core_and_background_completion(self):
         log = (
             f'time=2026-01-01T10:00:01Z level=PROGRESS msg="New Upload: {self.path}" upload_id=3a79370f endpoint=/api/upload\n'

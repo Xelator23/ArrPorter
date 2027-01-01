@@ -597,7 +597,7 @@ def main():
             s['transitKind'] = 'directory'
         elif not found and manifest.get('sourceScope') == 'shared' and len(s['files']) == 1 and not manifest['files']:
             s['transitKind'] = 'file'
-            print('Transit: Direkte Einzeldatei geplant (keine Extras, kein srrDB-Eintrag).', file=sys.stderr)
+            print('Transit: Direkte Einzeldatei geplant (keine Extras, keine srrDB-Vorgabe).', file=sys.stderr)
         dest = exact(base / (s['transitVideoName'] if s['transitKind'] == 'file' else s['transitFolder']))
         require(not dest.exists() and not dest.is_symlink(), f'Transit existiert bereits: {dest}')
         s['path'] = str(dest)

@@ -100,7 +100,13 @@ class SourceTests(unittest.TestCase):
             with self.assertRaises(ui.SourceError):
                 ui.save_sources(self.root, previous['version'], [TYPE])
         self.assertEqual(conf.read_bytes(), b'API_KEY=private')
-        self.assertEqual(len(list(self.root.iterdir())), 2)
+        backups = self.root / '.backups'
+        self.assertEqual(set(self.root.iterdir()), {conf, self.path, backups})
+        copies = list(backups.glob('sources.json.*.bak'))
+        self.assertEqual(len(copies), 4)
+        for copy in copies:
+            self.assertEqual(copy.stat().st_mode & 0o777, 0o600)
+            self.assertNotIn(b'private', copy.read_bytes())
 
     @unittest.skipUnless(os.name == 'posix', 'Linux mounts and file locks')
     def test_mounted_config_and_conflicting_updates(self):
@@ -125,7 +131,9 @@ class SourceTests(unittest.TestCase):
         with patch.object(os, 'replace', side_effect=OSError('private')), self.assertRaises(ui.SourceError):
             ui.save_sources(self.root, version, [TYPE])
         self.assertEqual(target.read_bytes(), original)
-        self.assertEqual(list(config.iterdir()), [target])
+        self.assertEqual(set(config.iterdir()), {target, config / '.backups'})
+        copy, = (config / '.backups').glob('sources.json.*.bak')
+        self.assertEqual(copy.read_bytes(), original)
         def change(_):
             target.write_bytes(original + b' ')
         with patch.object(os, 'fsync', side_effect=change), self.assertRaises(ui.SourceError):

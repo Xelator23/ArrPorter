@@ -72,7 +72,7 @@ def assign(jobs, items):
             job['sourceViaType'] = True
 
 
-def _snapshot(directory):
+def _snapshot(directory, *, copy=None):
     if not directory.is_dir() or directory.resolve() != directory:
         raise SourceError(READONLY)
     path = directory / 'sources.json'
@@ -95,7 +95,10 @@ def _snapshot(directory):
             or type(settings['schema']) is not int or settings['schema'] != 1):
         raise SourceError(READONLY)
     editable = editable and meta.st_uid == os.geteuid() and bool(meta.st_mode & 0o200) and os.access(path, os.W_OK)
-    return validate(settings['items']), sha256(raw).hexdigest(), editable
+    result = validate(settings['items']), sha256(raw).hexdigest(), editable
+    if copy is not None:
+        copy.append(raw)
+    return result
 
 
 def read_sources(root):
@@ -120,15 +123,16 @@ def save_sources(root, version, items):
         fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            def check():
+            def check(copy=None):
                 if config_root(root) != directory or not os.path.samestat(os.fstat(fd), directory.stat()):
                     raise SourceError(STALE)
-                _, current, editable = _snapshot(directory)
+                _, current, editable = _snapshot(directory, copy=copy)
                 if not editable:
                     raise SourceError(READONLY)
                 if version != current:
                     raise SourceError(STALE)
-            check()
+            original = []
+            check(original)
             raw = (json.dumps(dict(schema=1, items=items), ensure_ascii=False, indent=2) + '\n').encode()
             if len(raw) > MAX_BYTES:
                 raise SourceError('Die Quellenliste ist zu groß.')
@@ -138,9 +142,9 @@ def save_sources(root, version, items):
                     stream.write(raw)
                     stream.flush()
                     os.fsync(stream.fileno())
-                if path.exists():
+                if original:
                     from recovery_mode import backup
-                    backup(path, path.read_bytes())
+                    backup(path, original[0])
                 check()
                 os.replace(name, path)
             finally:
