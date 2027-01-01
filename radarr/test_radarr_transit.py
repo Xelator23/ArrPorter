@@ -42,12 +42,13 @@ class TransitTests(unittest.TestCase):
         self.manifest['files'].append({'path': str(p), 'sha256': r.digest(p)})
         return str(p)
 
-    def prepare_xrel(self, dry_run=True, canonical='Film.1080p-WeebPinn', release='Film.1080p-WEEBPINN'):
+    def prepare_xrel(self, dry_run=True, canonical='Film.1080p-WeebPinn', release='Film.1080p-WEEBPINN',
+                     folder='Original Folder'):
         manifest_path = self.root / 'extras.json'
         manifest_path.write_text(json.dumps(self.manifest), encoding='utf-8')
         config = dict(TRANSIT_BASE=str(self.base), RADARR_EXTRAS_MANIFEST=str(manifest_path),
                       RT_BASE=str(self.movie), RT_VIDEO=str(self.video), RT_VIDEO_NAME=release.lower()+'.mkv',
-                      RT_FOLDER='Original Folder', RT_RELEASE=release, RT_JOB=self.job,
+                      RT_FOLDER=folder, RT_RELEASE=release, RT_JOB=self.job,
                       RT_HASH='test-download', RT_DRY_RUN='true' if dry_run else 'false', XREL_CHECK='true')
         output = io.StringIO()
         with patch.dict(os.environ, config), patch.object(sys, 'argv', ['radarr_transit.py', 'prepare']), \
@@ -125,6 +126,35 @@ class TransitTests(unittest.TestCase):
 
     def test_srrdb_crc_names_only_in_transit_and_cleanup_inventory(self):
         self._check_srrdb_crc_names(replace_nfo=False)
+
+    def test_sfv_only_vobsub_still_verifies_video_and_replaces_wrong_nfo(self):
+        release = 'Demo.2025.German.1080p-GROUP'
+        nfo = Path(self.extra('demo.nfo', b'notes\r\n'))
+        original = b'notes\n'
+        self.extra('demo.idx', b'# VobSub index file, v7 (do not modify this line!)\n'
+                   b'id: de, index: 0\ntimestamp: 00:00:01:000, filepos: 000000000\n')
+        self.extra('demo.sub', (b'\x00\x00\x01\xba' + bytes(10) + b'\x00\x00\x01\xbd').ljust(2048, b'\0'))
+        details = {'name': release, 'files': [
+            {'name': 'demo.nfo', 'crc': f'{zlib.crc32(original):08X}'},
+            {'name': 'Subs/demo-subs.sfv', 'crc': '12345678'}],
+            'archived-files': [{'name': 'demo.mkv', 'crc': f'{zlib.crc32(self.video.read_bytes()):08X}'}]}
+        def read(url):
+            if url.endswith('/demo.nfo'):
+                return original
+            self.assertTrue(url.endswith('/details/' + release), url)
+            return json.dumps(details).encode()
+        with patch.dict(os.environ, RT_NFO=str(nfo)), patch.object(srrdb_check, 'fetch', side_effect=read), \
+             contextlib.redirect_stderr(io.StringIO()) as log:
+            result = self.prepare_xrel(dry_run=False, canonical=release, release=release, folder=release)
+        self.assertIn('srrDB WARNUNG: Untertitel nur lokal geprüft.', log.getvalue())
+        dest = self.base / release
+        self.assertEqual({p.relative_to(dest).as_posix() for p in r.inventory(self.base, result)},
+                         {'demo.mkv', 'demo.nfo', 'Subs/demo.idx', 'Subs/demo.sub'})
+        self.assertTrue((dest / 'demo.mkv').samefile(self.video))
+        self.assertTrue((dest / 'demo.nfo').samefile(nfo))
+        self.assertEqual(nfo.read_bytes(), original)
+        for name in ('demo.idx', 'demo.sub'):
+            self.assertEqual((dest / 'Subs' / name).read_bytes(), (self.movie / name).read_bytes())
 
     def test_srrdb_renamed_and_wrong_nfo_verified_before_library_commit(self):
         self._check_srrdb_crc_names(replace_nfo=True)

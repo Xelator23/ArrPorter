@@ -98,6 +98,8 @@ _PUBLIC = re.compile(
     r'|Transit: Doppelte gleichnamige Release-Ordner bei \d+ Dateien entfernt\.'
     r'|Transit: Direkte Einzeldatei geplant \(keine Extras, kein srrDB-Eintrag\)\.'
     r'|xREL: Namensabgleich deaktiviert\.'
+    r'|srrDB WARNUNG: Untertitel nur lokal geprüft\. Originalnamen und CRC32 sind nicht vollständig durch srrDB bestätigt\.'
+    r'|srrDB: Dateien mit bestätigter CRC32: \d+\. Nur lokal geprüfte Untertiteldateien: \d+\.'
     r'|DRY RUN OK: Kein Video-Transit und kein Upload; Plan/Extras-Sicherung gespeichert\.'
     r'|HTTP 2\d\d: Übergabe beantwortet\. Verarbeitung NICHT bestätigt; Transit bleibt erhalten\.'
     r'|Kein automatischer Cleanup ohne dokumentierte Abschlussbestätigung und verifizierten endgültigen Dateipfad\.'
@@ -138,7 +140,8 @@ _PREFIX = re.compile(
     r'|(?:ERROR: )?xREL: (?:Kein Eintrag|Release-Eintrag|Release-Name weicht ab|Abruf fehlgeschlagen)'
     r'|(?:ERROR: )?srrDB: (?:Kein Eintrag|Original-NFO geladen und geprüft|Download-NFO durch geprüftes Original ersetzt'
     r'|Sample übersprungen|CRC32 weicht ab|CRC32-Referenz fehlt|fehlt:|unerwarteter Name/Pfad|Abruf von'
-    r'|Zeitüberschreitung|Metadaten nicht abrufbar|Untertitel unter|Unbekannter Block in der Subs-SRR)'
+    r'|Zeitüberschreitung|Metadaten nicht abrufbar|Untertitel unter|Lokale Untertitelprüfung fehlgeschlagen: '
+    r'|Unbekannter Block in der Subs-SRR)'
     r'|ERROR: (?:Upload-Zielbasis fehlt oder ist nicht eingebunden|Upload-Ziel existiert bereits'
     r'|Originalordner nicht mehr verfügbar|Nicht unterstützter Download-Client|Hardlink nicht möglich'
     r'|Namenskonflikt im Serienordner|Transitpfad existiert bereits|Konfiguration fehlt)'
@@ -158,6 +161,9 @@ def _public(body, job):
     # Retain useful HTTP status numbers, never arbitrary errors or response bodies.
     if body == 'xREL: HTTP 403 bei api.xrel.to. Wechsel zu api-alternate.xrel.top.':
         return 'xREL: HTTP 403. Wechsel zum alternativen Server.'
+    if (body.startswith('ERROR: srrDB: Untertitel unter ') and
+            body.endswith(' angekündigt, lokal fehlen passende Untertitel.')):
+        return 'ERROR: srrDB: Untertitel unter ' + HIDDEN + ' angekündigt, lokal fehlen passende Untertitel.'
     code = re.search(r'\bHTTP(?: Error)?[ :]+([1-5][0-9]{2})\b', body)
     if code:
         prefix = re.match(r'(?:ERROR: )?(?:xREL: |srrDB: |upPollo )?', body)[0]

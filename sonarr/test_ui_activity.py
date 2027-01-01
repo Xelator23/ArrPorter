@@ -310,6 +310,24 @@ class ActivityTests(unittest.TestCase):
         self.assertNotIn('private', json.dumps(row))
         self.assertTrue(row['legacyMovie'])
 
+    def test_subtitle_errors_and_successful_fallback_for_both_services(self):
+        for service, base in self.bases.items():
+            path = base / '_logs' / (JOB + '.log')
+            for text, issue in (
+                ('Untertitel unter /private angekündigt, lokal fehlen passende Untertitel.', 'srrDB · Untertitel fehlen'),
+                ('Lokale Untertitelprüfung fehlgeschlagen: /private/test.idx.', 'Untertitel lokal nicht prüfbar'),
+            ):
+                with self.subTest(service=service, issue=issue):
+                    path.write_text(f'{NOW} ERROR: srrDB: {text}\nERROR: Abbruch in Zeile 245.\n', encoding='utf-8')
+                    row, = activity.snapshot({service: base})['jobs']
+                    self.assertEqual((row['status'], row['issue']), ('error', issue))
+                    self.assertNotIn('private', json.dumps(row))
+            path.write_text('srrDB WARNUNG: Untertitel nur lokal geprüft. Originalnamen und CRC32 sind '
+                            'nicht vollständig durch srrDB bestätigt.\nDRY RUN OK: Test\n', encoding='utf-8')
+            row, = activity.snapshot({service: base})['jobs']
+            self.assertEqual(row['status'], 'tested')
+            self.assertNotIn('issue', row)
+
     def test_movie_identity_and_reason_stay_in_current_attempt(self):
         row = self.movie_log('Film-Metadaten: {"title":"Alt","year":2020}\n'
                              'ERROR: xREL: Abruf fehlgeschlagen (HTTP 400).\n'

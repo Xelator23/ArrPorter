@@ -17,6 +17,7 @@ class ManifestTests(unittest.TestCase):
         self.assertIn('radarr/uppollo_connection_test.py', data)
         self.assertIn('sonarr/uppollo_connection_test.py', data)
         self.assertIn('scripts/auto_cleanup.py', data)
+        self.assertIn('scripts/subtitle_check.py', data)
         for name in data:
             self.assertTrue(name == 'VERSION' or name.endswith(('.py', '.awk', '.sh')))
             self.assertNotIn(Path(name).name, {'publish_hooks.py', 'recovery_ui.py', 'setup.sh', 'cleanup.sh'})

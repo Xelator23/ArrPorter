@@ -14,10 +14,10 @@ from urllib.parse import quote
 from urllib.request import HTTPRedirectHandler, build_opener
 import zlib
 
+from subtitle_check import SUB_FILES, WARNING as SUBTITLE_WARNING, archive_members, validate_subtitles
+
 
 VIDEOS = {'.mkv', '.mp4'}
-SUBS = {'.idx', '.sub', '.srt', '.vtt', '.ass', '.ssa', '.sup'}
-SUB_FILES = SUBS | {'.ifo'}
 MEDIA = VIDEOS | SUB_FILES | {'.nfo'}
 LIMIT = 4 * 1024 * 1024
 
@@ -181,7 +181,7 @@ def reference(release, read, *, ignored_samples=None):
     if details['name'] != release:
         raise ValueError(f'srrDB: Release-Name erwartet {details["name"]!r}, geplant {release!r}.')
     expected = {}
-    sub_dirs = set()
+    archives = set()
     for key in ('files', 'archived-files'):
         rows = details.get(key)
         if not isinstance(rows, list):
@@ -202,7 +202,7 @@ def reference(release, read, *, ignored_samples=None):
             subtitle_area = (any(x.lower() in {'subs', 'subtitles', 'vobsubs'} for x in path.parts[:-1])
                              or re.search(r'[._-](?:vob)?subs?\.(?:srr|sfv|rar)$', path.name, re.I))
             if subtitle_area and suffix in {'.sfv', '.srr', '.rar'}:
-                sub_dirs.add(path.parent)
+                archives.add(path)
             if suffix not in MEDIA and not (subtitle_area and suffix == '.srr'):
                 continue
             crc = api_crc(row, path)
@@ -211,15 +211,14 @@ def reference(release, read, *, ignored_samples=None):
                 if zlib.crc32(data) != crc:
                     raise ValueError(f'srrDB: CRC32 der Metadaten fehlt oder stimmt nicht für {path}.')
                 for member, member_crc in subs_members(data).items():
+                    if member_crc is None:
+                        raise ValueError(f'srrDB: Unvollständige Archivfolge in {path} für {member}.')
                     record_crc(expected, path.parent / member, member_crc)
             else:
                 record_crc(expected, path, crc)
-    for directory in sub_dirs:
-        if not any(p.suffix.lower() in SUBS and directory in p.parents for p in expected):
-            raise ValueError(f'srrDB: Untertitel unter {directory} angekündigt, Originalnamen nicht belegbar.')
     if not any(p.suffix.lower() in VIDEOS for p in expected):
         raise ValueError('srrDB: Keine prüfbare Videodatei im Release-Eintrag.')
-    return expected
+    return expected, archives
 
 
 def check(release, folder, files, read=None, *, direct_candidate=False, mkv_plan=None):
@@ -275,9 +274,10 @@ def check_release(release, folder, files, read=None, *, direct_candidate=False, 
     """Publish original → transit names in mkv_plan only after every check succeeds."""
     read = read or fetch
     ignored_samples = set()
-    expected = reference(release, read, ignored_samples=ignored_samples)
-    if expected is None:
+    reference_data = reference(release, read, ignored_samples=ignored_samples)
+    if reference_data is None:
         return f'srrDB: Kein Eintrag für {release}. Übergabe mit lokalen Prüfungen.', {}, False
+    expected, archives = reference_data
     actual = {relative(name): Path(source) for name, source in files.items()}
     if len(actual) != len(files):
         raise ValueError('srrDB: Doppelte Dateipfade im Transitplan.')
@@ -299,6 +299,8 @@ def check_release(release, folder, files, read=None, *, direct_candidate=False, 
             raise ValueError('srrDB: Direkte Übergabe erfordert genau eine Datei.')
         folder = None
     projected = {PurePosixPath(p.name) if direct else p: p for p in actual}
+    # Keep local-only files separate: they are never CRC references or rename targets.
+    local_only = archive_members(archives, expected, projected)
     for path, source_name in projected.items():
         if source_name in original_names and sum(
                 p.parent == path.parent and p.name.lower() == path.name.lower() for p in expected) > 1:
@@ -312,17 +314,20 @@ def check_release(release, folder, files, read=None, *, direct_candidate=False, 
     if folder is not None and folder != release:
         problems.append(f'Release-Ordner erwartet {release!r}, geplant {folder!r}')
     for path in sorted(expected.keys() - checksums.keys()):
-        if expected[path] is None:
+        if expected[path] is None and path.suffix.lower() not in SUB_FILES:
             problems.append(f'CRC32-Referenz fehlt: {path}')
         elif path.suffix.lower() != '.nfo':
             problems.append(f'fehlt: {path}')
         else:
             requested_nfos[path] = None
-    for path in sorted(checksums.keys() - expected.keys()):
+    for path in sorted(checksums.keys() - expected.keys() - local_only):
         problems.append(f'unerwarteter Name/Pfad: {path} (lokal CRC32 {checksums[path]:08X})')
     for path in sorted(expected.keys() & checksums.keys()):
         if expected[path] is None:
-            problems.append(f'CRC32-Referenz fehlt: {path}')
+            if path.suffix.lower() in SUB_FILES:
+                local_only.add(path)
+            else:
+                problems.append(f'CRC32-Referenz fehlt: {path}')
             continue
         checksum = checksums[path]
         if checksum != expected[path]:
@@ -332,6 +337,7 @@ def check_release(release, folder, files, read=None, *, direct_candidate=False, 
                 problems.append(f'CRC32 weicht ab: {path} (srrDB {expected[path]:08X}, lokal {checksum:08X})')
     if problems:
         raise ValueError('srrDB: ' + '; '.join(problems) + '. Keine Übergabe an upPollo.')
+    validate_subtitles({renames.get(p, p): actual[name] for p, name in projected.items()}, local_only)
     replacements = {}
     messages = [f'srrDB: Sample übersprungen: {path}' for path in sorted(ignored_samples)]
     overrides = {}
@@ -361,5 +367,10 @@ def check_release(release, folder, files, read=None, *, direct_candidate=False, 
         messages.append(f'srrDB: Original-NFO geladen und geprüft: {path} ({previous}, Original {crc:08X}).')
     if overrides:
         mkv_plan.update(overrides)
-    messages.append(f'srrDB OK: {release}, {len(expected)} Dateinamen, Pfade und CRC32-Prüfsummen stimmen überein.')
+    if local_only:
+        verified = sum(crc is not None for crc in expected.values())
+        messages.append(f'srrDB: Dateien mit bestätigter CRC32: {verified}. Nur lokal geprüfte Untertiteldateien: {len(local_only)}.')
+        messages.append(SUBTITLE_WARNING)
+    else:
+        messages.append(f'srrDB OK: {release}, {len(expected)} Dateinamen, Pfade und CRC32-Prüfsummen stimmen überein.')
     return '\n'.join(messages), replacements, True

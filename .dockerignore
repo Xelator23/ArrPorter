@@ -15,6 +15,7 @@ scripts/*
 !scripts/select-service.sh
 !scripts/xrel_check.py
 !scripts/srrdb_check.py
+!scripts/subtitle_check.py
 !radarr/
 radarr/*
 !radarr/radarr-import-chain.sh

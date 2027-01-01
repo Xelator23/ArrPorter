@@ -63,6 +63,23 @@ class TranscriptTests(unittest.TestCase):
         self.assertNotIn('secret', str(result))
         self.assertEqual(public[3:], lines[3:])
 
+    def test_local_subtitle_warning_and_private_errors(self):
+        warning = ('srrDB WARNUNG: Untertitel nur lokal geprüft. Originalnamen und CRC32 sind '
+                   'nicht vollständig durch srrDB bestätigt.')
+        for prefix in ('', NOW):
+            line = prefix + warning
+            self.assertEqual(transcript(line.encode()), dict(lines=[line], redacted=False, truncated=False))
+            counts = prefix + 'srrDB: Dateien mit bestätigter CRC32: 2. Nur lokal geprüfte Untertiteldateien: 2.'
+            self.assertEqual(transcript(counts.encode())['lines'], [counts])
+            local = prefix + 'ERROR: srrDB: Lokale Untertitelprüfung fehlgeschlagen: '
+            rows = [line + ' /private', local + 'ungültige Datei /private/sub.idx.',
+                    prefix + 'ERROR: srrDB: Untertitel unter /private angekündigt, lokal fehlen passende Untertitel.']
+            result = transcript('\n'.join(rows).encode())
+            self.assertTrue(result['redacted'])
+            self.assertNotIn('private', str(result))
+            self.assertEqual(result['lines'][1], local + logs.HIDDEN)
+            self.assertIn('lokal fehlen passende Untertitel.', result['lines'][2])
+
     def test_no_raw_diagnostics_credentials_or_controls(self):
         rows = [
             'ERROR: HTTP 401 response: private', 'curl: (6) Could not resolve host: private',

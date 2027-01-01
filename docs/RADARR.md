@@ -41,6 +41,8 @@ Unterordner durchsucht ArrPorter nur bei einem eigenen Release-Ordner. Dafür mu
 
 ## srrDB im Probelauf prüfen
 
+Wenn srrDB nur das Untertitelarchiv oder einzelne Untertitel ohne Prüfsumme meldet, greift die [lokale Untertitelprüfung](ANLEITUNG.md#lokale-untertitelprüfung). Du erkennst sie im Auftragsprotokoll an `srrDB WARNUNG`. Die CRC32-Prüfung für Video und NFO bleibt aktiv.
+
 Radarr plant `.ifo` und `.sup` zusammen mit den anderen Untertiteldateien unter `Subs/`. Im Transit kann ArrPorter auch vollständig abweichende Namen anhand von CRC32, Dateiendung und Unterordner [eindeutig zuordnen](ANLEITUNG.md#srrdb-abgleich-vor-der-übergabe). Im Joblog siehst du die Zuordnung unter `Transitname laut CRC32`.
 
 Bei einer NFO mit falschem Namen und abweichendem Inhalt übernimmt Radarr die von srrDB geladenen und geprüften Bytes erst im Livebetrieb. Die vorhandene NFO aus dem aktuellen Download behält im Filmordner ihren lokalen Namen. Im Transit erhält sie den srrDB-Namen. Mehrere mögliche NFOs stoppen die automatische Ersetzung.

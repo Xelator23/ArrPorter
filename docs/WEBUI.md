@@ -1,4 +1,4 @@
-# ArrPorter v1.2.3 · Optionale Weboberfläche
+# ArrPorter v1.2.4 · Optionale Weboberfläche
 
 Die [Skriptinstallation](ANLEITUNG.md) genügt für Importe, Extras, Cleanup und die [Wiederherstellung von Staffeln](PACK-RECOVERY.md). Radarr startet weiter `radarr/radarr-import-chain.sh`, Sonarr `sonarr/sonarr-uppollo.sh`. Ergänze bei Bedarf **eine** der drei Varianten unten. Die Oberfläche arbeitet mit deinen echten Aufträgen und Einstellungen.
 
@@ -114,13 +114,13 @@ Diese Prüfung liest nur Metadaten. Sie entfernt weder Dateien noch Aufträge un
 
 Die UI liest beim Öffnen ausschließlich `_logs/<Auftrags-ID>.log` aus dem Transit des gewählten Dienstes. Du siehst bekannte Meldungen, etwa Filterentscheidungen, Extras und den HTTP-Status. Private Pfade, vertrauliche Felder und unbekannte Diagnoseausgaben werden ausgeblendet. Lange Logs zeigen bis zu 200 Zeilen aus dem Anfang und dem neuesten Abschnitt. Das vollständige Original bleibt auf dem Server. Fehlt das Protokoll, prüfe den Transitpfad und die Leserechte der UI. Das allgemeine Cleanup-Log und die Logs von upPollo gehören nicht zur Auftragsansicht.
 
-![Auftragsprotokoll mit Beispieldaten](https://raw.githubusercontent.com/Xelator23/ArrPorter/v1.2.3/assets/job-log.png)
+![Auftragsprotokoll mit Beispieldaten](https://raw.githubusercontent.com/Xelator23/ArrPorter/v1.2.4/assets/job-log.png)
 
 ## Quellen verwalten
 
 Unter **Quellen** siehst du die zuletzt erkannten Clients. Klicke einen davon an oder wähle **Quelle hinzufügen**. Das Stiftsymbol ändert Anzeigename und Zuordnung. Der Papierkorb entfernt den Eintrag nach Bestätigung. Dabei bleiben Aufträge, Dateien, Importfilter und die Download-Clients selbst unverändert. **Standard wiederherstellen** setzt die Liste auf Torrent, Usenet, Blackhole und Sonstige zurück.
 
-![Quellenverwaltung mit Beispielaufträgen](https://raw.githubusercontent.com/Xelator23/ArrPorter/v1.2.3/assets/sources.png)
+![Quellenverwaltung mit Beispielaufträgen](https://raw.githubusercontent.com/Xelator23/ArrPorter/v1.2.4/assets/sources.png)
 
 ### Mehrere Blackholes unterscheiden
 
@@ -185,7 +185,7 @@ Beim Containerstart erscheint im Docker-Log **ArrPorter-Hooks bereit unter confi
 
 ArrPorter legt vollständige Skriptversionen in `config/versions/` ab und schaltet `config/live` erst nach der Prüfung um. Laufende Importe behalten ihre Version. Der integrierte Cleanup wechselt zwischen Durchläufen. Der Git-Checkout und die Einstellungen bleiben unverändert. Bei einem Fehler bleibt die vorherige Skriptversion erhalten. Prüfe bei einer Warnung im Containerlog die beiden Versionsausgaben und die Dateirechte. Ändere die Dateien unter `versions/` nicht von Hand. Die bisherigen Versionen bleiben für laufende Prozesse und einen Wechsel zurück erhalten.
 
-**Feste Version** – Wähle ab v1.2.0 beispielsweise `ghcr.io/xelator23/arrporter:1.2.3` als Repository oder als `ARRPORTER_IMAGE` in der Compose-Datei `.env`. Erstelle den Container neu. Die bisherigen Versionen v1.0 und v1.1 kennen den Pfad `config/live` noch nicht.
+**Feste Version** – Wähle ab v1.2.0 beispielsweise `ghcr.io/xelator23/arrporter:1.2.4` als Repository oder als `ARRPORTER_IMAGE` in der Compose-Datei `.env`. Erstelle den Container neu. Die bisherigen Versionen v1.0 und v1.1 kennen den Pfad `config/live` noch nicht.
 
 ### Lokal bauen
 

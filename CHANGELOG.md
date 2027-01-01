@@ -2,6 +2,11 @@
 
 [Zur Projektübersicht](README.md) · [Bestehende Installation aktualisieren](docs/ANLEITUNG.md#7-updates-und-bestehende-installationen) · [Alle Commits](https://github.com/Xelator23/ArrPorter/commits/main/)
 
+## v1.2.4
+
+- Radarr und Sonarr können ein Release mit einer Warnung übergeben, wenn srrDB nur das Untertitelarchiv nennt oder für gelistete Untertitel die CRC32 fehlt. ArrPorter prüft dann die passenden lokalen Dateien einschließlich aller IDX-Verweise auf die SUB.
+- Fehlende Spuren, unvollständige Paare und widersprüchliche Prüfsummen stoppen die Übergabe weiterhin. Die Oberfläche zeigt die Warnung im Protokoll und erklärt Abbrüche in den Auftragsdetails.
+
 ## v1.2.3
 
 - Radarr protokolliert Filmtitel und Jahr vor der Filterprüfung. Die Weboberfläche zeigt bei frühen Abbrüchen einen Kurzgrund in der Liste und die Fehlerbeschreibung in den Auftragsdetails.

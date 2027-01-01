@@ -1,6 +1,6 @@
 ![ArrPorter · P2 Datenfluss](assets/arrporter-banner.png)
 
-# ArrPorter v1.2.3
+# ArrPorter v1.2.4
 
 **Originalname bleibt. Release kommt an.** Radarr und Sonarr können Videos beim Import umbenennen. ArrPorter legt im Transit einen Hardlink mit dem ursprünglichen Dateinamen an und übergibt das Release an upPollo. Das funktioniert unter Linux mit und ohne Docker. Bibliothek und Transit müssen Hardlinks auf demselben Dateisystem erlauben.
 
@@ -12,12 +12,12 @@ Wähle ein Paket. Alle vier enthalten dieselben Importskripte für Radarr und So
 
 | Download | Einrichtung |
 |---|---|
-| [Nur Skripte](https://github.com/Xelator23/ArrPorter/releases/download/v1.2.3/ArrPorter-v1.2.3-scripts.tar.gz) | [Importskripte unter Linux](docs/ANLEITUNG.md) |
-| [Skripte und Unraid-Vorlage](https://github.com/Xelator23/ArrPorter/releases/download/v1.2.3/ArrPorter-v1.2.3-unraid.tar.gz) | [Unraid mit :latest und P2-Icon](docs/WEBUI.md#1-unraid-mit-vorlage) |
-| [Skripte und Docker Compose](https://github.com/Xelator23/ArrPorter/releases/download/v1.2.3/ArrPorter-v1.2.3-compose.tar.gz) | [Compose mit eigener .env](docs/WEBUI.md#2-docker-compose-unter-linux) |
-| [Skripte und uv](https://github.com/Xelator23/ArrPorter/releases/download/v1.2.3/ArrPorter-v1.2.3-uv.tar.gz) | [Nativ starten, optional mit systemd](docs/WEBUI.md#3-nativ-unter-linux-mit-uv) |
+| [Nur Skripte](https://github.com/Xelator23/ArrPorter/releases/download/v1.2.4/ArrPorter-v1.2.4-scripts.tar.gz) | [Importskripte unter Linux](docs/ANLEITUNG.md) |
+| [Skripte und Unraid-Vorlage](https://github.com/Xelator23/ArrPorter/releases/download/v1.2.4/ArrPorter-v1.2.4-unraid.tar.gz) | [Unraid mit :latest und P2-Icon](docs/WEBUI.md#1-unraid-mit-vorlage) |
+| [Skripte und Docker Compose](https://github.com/Xelator23/ArrPorter/releases/download/v1.2.4/ArrPorter-v1.2.4-compose.tar.gz) | [Compose mit eigener .env](docs/WEBUI.md#2-docker-compose-unter-linux) |
+| [Skripte und uv](https://github.com/Xelator23/ArrPorter/releases/download/v1.2.4/ArrPorter-v1.2.4-uv.tar.gz) | [Nativ starten, optional mit systemd](docs/WEBUI.md#3-nativ-unter-linux-mit-uv) |
 
-[Release und SHA256SUMS](https://github.com/Xelator23/ArrPorter/releases/tag/v1.2.3) · Installierte Version mit `bash sonarr/sonarr-uppollo.sh --version` oder `bash radarr/radarr-import-chain.sh --version` prüfen.
+[Release und SHA256SUMS](https://github.com/Xelator23/ArrPorter/releases/tag/v1.2.4) · Installierte Version mit `bash sonarr/sonarr-uppollo.sh --version` oder `bash radarr/radarr-import-chain.sh --version` prüfen.
 
 ## Optionale Weboberfläche
 
@@ -25,16 +25,17 @@ Die [Weboberfläche](docs/WEBUI.md) zeigt Aufträge und Quellen, bearbeitet die 
 
 > **HTTP ohne Anmeldung auf Port 8781.** Jeder mit Zugriff kann Einstellungen ändern und Übergaben auslösen. Verwende die UI nur lokal oder im vertrauenswürdigen Heimnetz.
 
-![ArrPorter mit P2-Logo, Energiering und Aufträgen aus Beispieldaten](https://raw.githubusercontent.com/Xelator23/ArrPorter/v1.2.3/assets/dashboard.png)
+![ArrPorter mit P2-Logo, Energiering und Aufträgen aus Beispieldaten](https://raw.githubusercontent.com/Xelator23/ArrPorter/v1.2.4/assets/dashboard.png)
 
 ## Was ist neu?
 
+- **[Lokale Untertitelprüfung](docs/ANLEITUNG.md#lokale-untertitelprüfung)** – Führt srrDB nur das Untertitelarchiv auf oder fehlt einer Untertiteldatei die CRC32, prüfen Radarr und Sonarr die passenden Dateien lokal. Das Protokoll weist auf die eingeschränkte Prüfung hin.
 - **[Filmtitel und Fehlergründe](docs/WEBUI.md#filmtitel-und-fehlergründe)** – Die Liste zeigt Titel, Jahr und einen kurzen Grund auch bei frühen Radarr-Abbrüchen. Die Auftragsdetails erklären die Ursache. Ausgeschlossene Quelltracker erscheinen als **Übersprungen**.
 - **[Letzte Aufträge](docs/WEBUI.md#automatische-aktualisierung)** – Die offene Übersicht erkennt neue Importe, Statuswechsel und Cleanup-Läufe automatisch. Die Transitsumme aktualisiert sich mit der Liste. Deine Quellenauswahl bleibt erhalten.
 - **[Aktueller Transitbestand](docs/WEBUI.md#transitbestand)** – Die Übersicht zählt die tatsächlich vorhandenen Dateien der geladenen Aufträge. Wenn mehrere Übergaben denselben Pfad nutzen, zählt er nur einmal. Die Auftragshistorie bleibt erhalten.
 - **[Quellen](docs/WEBUI.md#quellen-verwalten)** – Die UI erkennt bei älteren Importen auch passende Client-Typen und zeigt, wie viele Aufträge pro Dienst noch keine Zuordnung haben.
 
-- **[Ein Update für UI und Importskripte](docs/WEBUI.md#gemeinsame-updates)** – Unraid und Compose verwenden `ghcr.io/xelator23/arrporter:latest`. Stell Radarr und Sonarr einmal auf die Skripte unter `config/live` um. Ab dann aktiviert ein Container-Update die passende Version für beide Dienste und den Cleanup. Wer eine Version festlegen möchte, verwendet zum Beispiel `:1.2.3`.
+- **[Ein Update für UI und Importskripte](docs/WEBUI.md#gemeinsame-updates)** – Unraid und Compose verwenden `ghcr.io/xelator23/arrporter:latest`. Stell Radarr und Sonarr einmal auf die Skripte unter `config/live` um. Ab dann aktiviert ein Container-Update die passende Version für beide Dienste und den Cleanup. Wer eine Version festlegen möchte, verwendet zum Beispiel `:1.2.4`.
 - **[Auftragsprotokoll](docs/WEBUI.md#auftragsprotokoll)** – Öffne in den Auftragsdetails neben der ID die letzten Meldungen von Radarr oder Sonarr. Die ID lässt sich direkt kopieren. Vertrauliche Angaben werden ausgeblendet.
 - **P2 Datenfluss** – [Logo](assets/arrporter-logo.png), [App-Icon](assets/arrporter-icon.png) und [Banner](assets/arrporter-banner.png) verwenden das gemeinsame Motiv mit dem goldenen und blauen Datenstrom.
 
@@ -76,7 +77,7 @@ Ohne xREL-Treffer läuft die srrDB-Prüfung mit den ursprünglichen Namen weiter
 
 ## srrDB-Prüfung vor dem Upload
 
-Radarr und Sonarr fragen beim Import den exakten Release-Namen bei srrDB ab. Bei einem Treffer prüft ArrPorter die geplanten Pfade und die CRC32 jedes Videos und jeder unterstützten Begleitdatei. Das gilt auch im Probelauf.
+Radarr und Sonarr fragen beim Import den exakten Release-Namen bei srrDB ab. Bei einem Treffer prüft ArrPorter die geplanten Pfade und alle verfügbaren CRC32-Werte. Für Videos und NFOs ist die Referenz-CRC32 Pflicht. Das gilt auch im Probelauf.
 
 Aus `Subs/Langer Filmtitel-forced.idx` kann im Transit `Subs/grp-film-forced.idx` werden, wenn beide Dateien dieselbe CRC32 haben und die Zuordnung in beide Richtungen eindeutig ist. Der Unterordner muss exakt übereinstimmen und die Dateiendung gleich sein. Jede `.sub` wird separat geprüft. Video- und Untertiteldateien in der Bibliothek behalten ihre Namen.
 
@@ -85,12 +86,13 @@ Aus `Subs/Langer Filmtitel-forced.idx` kann im Transit `Subs/grp-film-forced.idx
 | `MKV-Schreibweise hat Vorrang vor xREL` | ArrPorter verwendet den geprüften MKV-Namen aus der srrDB-Dateiliste. Der Release-Ordner behält seinen Namen. |
 | `Transitname laut CRC32` | Eine Datei mit abweichendem Namen wurde eindeutig zugeordnet. Das Log zeigt den bisherigen und den geplanten Namen. |
 | `srrDB OK` | Namen, Pfade und Prüfsummen stimmen. Der Import-Hook fährt fort. |
+| `srrDB WARNUNG: Untertitel nur lokal geprüft` | Die Untertitel haben die lokale Prüfung bestanden. Die Originalbytes aller Spuren lassen sich damit nicht bestätigen. Der Import-Hook fährt fort. |
 | `Original-NFO geladen und geprüft` | ArrPorter hat eine fehlende oder abweichende NFO bei srrDB abgerufen und geprüft. Weichen Name und Inhalt ab, muss im selben Unterordner genau eine lokale und eine erwartete NFO übrig sein. |
 | `Mehrdeutige CRC32-Zuordnung` oder `Mehrdeutige NFO-Zuordnung` | Die Dateien lassen sich nicht eindeutig zuordnen. ArrPorter stoppt vor der Übergabe. |
 | `fehlt`, `unerwarteter Name/Pfad` oder `CRC32 weicht ab` | ArrPorter stoppt vor der Übergabe an upPollo. Das Log nennt die betroffene Datei und bei einem CRC32-Fehler beide Prüfwerte. |
 | `Kein Eintrag` | Das Release wird mit den lokalen Prüfungen weiterverarbeitet. Das gilt auch für P2P-Releases ohne srrDB-Eintrag. |
 
-Ist srrDB nicht erreichbar oder fehlt eine benötigte Referenz-Prüfsumme in einem bekannten Release, stoppt die Übergabe ebenfalls. [Details zum srrDB-Abgleich](docs/ANLEITUNG.md#srrdb-abgleich-vor-der-übergabe)
+Ist srrDB nicht erreichbar, fehlen angekündigte Untertitel oder passt eine IDX nicht zur SUB, stoppt die Übergabe. [Details zum srrDB-Abgleich](docs/ANLEITUNG.md#srrdb-abgleich-vor-der-übergabe)
 
 ## Konfiguration und Probelauf
 

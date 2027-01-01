@@ -141,6 +141,36 @@ class XrelPipelineTests(unittest.TestCase):
             self.assertEqual((dest / target).read_bytes(), data)
             self.assertEqual((root / original).read_bytes(), data)
 
+    def test_sfv_only_vobsub_requires_both_snapshots_before_post(self):
+        release = self.plan['release']
+        self.plan['transitFolder'] = release
+        self.plan['videos'][0]['relative'] = 'demo.mkv'
+        self.config['XREL_CHECK'] = 'false'
+        subs = Path(self.plan['root']) / 'Subs'
+        subs.mkdir(parents=True)
+        (subs / 'demo.idx').write_bytes(b'# VobSub index file, v7 (do not modify this line!)\n'
+                                        b'id: de, index: 0\ntimestamp: 00:00:01:000, filepos: 000000000\n')
+        details = {'name': release, 'files': [{'name': 'Subs/demo-subs.sfv', 'crc': '12345678'}],
+                   'archived-files': [{'name': 'demo.mkv', 'crc': f'{zlib.crc32(self.video.read_bytes()):08X}'}]}
+        dest = self.base / release
+        with patch.object(srrdb_check, 'fetch', return_value=json.dumps(details).encode()), \
+             patch.object(s, 'http_json', return_value={'status': 'queued'}) as post:
+            with self.assertRaisesRegex(ValueError, r'fehlender Partner Subs/demo\.sub'):
+                s.run(self.config, self.event, self.args)
+            post.assert_not_called()
+            self.assertFalse(dest.exists())
+            self.assertFalse((self.library / 'Subs').exists())
+            self.assertFalse(list((self.base / '_state').glob('*.json')))
+            (subs / 'demo.sub').write_bytes((b'\x00\x00\x01\xba' + bytes(10) + b'\x00\x00\x01\xbd').ljust(2048, b'\0'))
+            s.run(self.config, self.event, self.args)
+            post.assert_called_once()
+            self.assertEqual(post.call_args.args[1]['Path'], str(dest))
+        self.assertIn('srrDB WARNUNG: Untertitel nur lokal geprüft.', s.LOG_PATH.read_text(encoding='utf-8'))
+        self.assertTrue((dest / 'demo.mkv').samefile(self.video))
+        for name in ('demo.idx', 'demo.sub'):
+            self.assertTrue((dest / 'Subs' / name).samefile(subs / name))
+            self.assertTrue((self.library / 'Subs' / name).samefile(subs / name))
+
     def test_corrected_nfo_links_verified_bytes_without_changing_the_download(self):
         release = self.plan['release']
         self.plan['transitFolder'] = release

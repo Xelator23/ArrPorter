@@ -387,9 +387,197 @@ class CheckTests(unittest.TestCase):
             check('Movie-G', None, {}, lambda url: b'<html>')
 
     def test_unresolved_subs_and_malformed_headers(self):
-        self.details['files'] = [{'name': 'Subs/movie.sfv', 'size': 31}]
-        with self.assertRaisesRegex(ValueError, 'nicht belegbar'):
+        self.details['files'][2] = {'name': 'Subs/movie.sfv', 'size': 31}
+        with self.assertRaisesRegex(ValueError, 'Lokale Untertitelprüfung fehlgeschlagen'):
             self.run_check()
         for invalid in [b'', self.srr[:-1], block(0x69) + archive_member('../sample.idx')]:
             with self.subTest(invalid=invalid), self.assertRaises(ValueError):
                 subs_members(invalid)
+
+    def test_sfv_does_not_make_incomplete_subs_srr_optional(self):
+        self.details['files'].append({'name': 'Subs/movie.sfv'})
+        self.srr = block(0x69) + archive_member('movie.sub', flags=0x8002)
+        self.details['files'][2]['crc'] = f'{zlib.crc32(self.srr):08X}'
+        with self.assertRaisesRegex(ValueError, 'Unvollständige Archivfolge'):
+            self.run_check()
+
+
+class LocalSubtitleTests(unittest.TestCase):
+    packet = (b'\0\0\1\xba' + bytes(10) + b'\0\0\1\xbd').ljust(2048, b'\0')
+    index = (b'# VobSub index file, v7 (do not modify this line!)\r\nid: de, index: 0\r\n'
+             b'timestamp: 00:00:01:000, filepos: 000000000\r\n'
+             b'timestamp: 00:00:02:000, filepos: 000000800\r\n')
+    text = b'1\n00:00:00,800 --> 00:00:01,900\nTest\n'
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.files = {}
+        self.store('movie.mkv', b'abc')
+        self.entries = [{'name': 'Subs/movie-subs.sfv', 'crc': 'ABCD1234'}]
+        self.video = {'name': 'movie.mkv', 'crc': '352441C2'}
+        self.plan = {}
+
+    def store(self, name, data):
+        # Deliberately use opaque snapshot names as in Sonarr.
+        source = self.root / str(len(self.files))
+        source.write_bytes(data)
+        self.files[name] = source
+
+    def pair(self, base='Subs/movie'):
+        self.store(base + '.idx', self.index)
+        self.store(base + '.sub', self.packet * 2)
+
+    def verify(self):
+        def lookup(url):
+            self.assertEqual(url, 'https://api.srrdb.com/v1/details/Film-G')
+            return json.dumps({'name': 'Film-G', 'files': self.entries, 'archived-files': [self.video]}).encode()
+        return check('Film-G', 'Film-G', self.files, lookup, mkv_plan=self.plan)[0]
+
+    def test_local_pairs_and_forced_track_keep_names(self):
+        self.pair()
+        self.pair('Subs/movie-de-forced')
+        self.entries.append({'name': 'Subs/movie-subs.rar', 'crc': '00000000'})
+        report = self.verify()
+        self.assertIn('Dateien mit bestätigter CRC32: 1. Nur lokal geprüfte Untertiteldateien: 4.', report)
+        self.assertIn('srrDB WARNUNG: Untertitel nur lokal geprüft.', report)
+        self.assertNotIn('srrDB OK:', report)
+        self.assertFalse(self.plan)
+
+    def test_generic_and_top_level_archive(self):
+        self.pair()
+        for marker in ('Subs/subs.sfv', 'movie-subs.rar'):
+            self.entries = [{'name': marker}]
+            self.assertIn('srrDB WARNUNG', self.verify())
+
+    def test_episode_subtitles_cannot_satisfy_another_episode(self):
+        self.entries = [{'name': 'E01/Subs/main-subs.sfv'}, {'name': 'E02/Subs/main-subs.sfv'}]
+        self.video['name'] = 'E01/main.mkv'
+        self.files['E01/main.mkv'] = self.files.pop('movie.mkv')
+        self.entries.append({'name': 'E02/main.mkv', 'crc': '352441C2'})
+        self.store('E02/main.mkv', b'abc')
+        self.pair('E01/Subs/main')
+        with self.assertRaisesRegex(ValueError, 'Untertitel unter E02/Subs'):
+            self.verify()
+        self.pair('E02/Subs/main')
+        self.assertIn('srrDB WARNUNG', self.verify())
+
+    def test_no_archive_marker_cannot_admit_arbitrary_track(self):
+        self.entries = []
+        self.pair()
+        with self.assertRaisesRegex(ValueError, 'unerwarteter Name/Pfad'):
+            self.verify()
+
+    def test_listed_orphan_even_with_correct_crc(self):
+        self.entries = [{'name': 'Subs/movie.idx', 'crc': f'{zlib.crc32(self.index):08X}'}]
+        self.store('Subs/movie.idx', self.index)
+        with self.assertRaisesRegex(ValueError, 'fehlender Partner'):
+            self.verify()
+
+    def test_empty_missing_foreign_or_misplaced(self):
+        for path in ('Subs/other.srt', 'Subs/de/movie.srt', 'movie.srt', 'Subs/movie.ifo', None):
+            with self.subTest(path=path):
+                if path:
+                    self.store(path, self.text)
+                with self.assertRaisesRegex(ValueError, 'lokal fehlen passende Untertitel'):
+                    self.verify()
+                if path:
+                    del self.files[path]
+
+    def test_archive_cannot_hide_extra_subtitles_or_missing_episode(self):
+        self.pair()
+        self.entries.append({'name': 'Subs/other-subs.sfv'})
+        with self.assertRaisesRegex(ValueError, 'lokal fehlen passende Untertitel'):
+            self.verify()
+        self.entries.pop()
+        self.store('Subs/other.srt', self.text)
+        with self.assertRaisesRegex(ValueError, 'unerwarteter Name/Pfad: Subs/other.srt'):
+            self.verify()
+
+    def test_sfv_does_not_override_an_explicit_list(self):
+        self.pair()
+        self.entries.append({'name': 'Subs/movie.srt', 'crc': '12345678'})
+        with self.assertRaisesRegex(ValueError, 'fehlt: Subs/movie.srt'):
+            self.verify()
+        self.store('Subs/movie.srt', self.text)
+        with self.assertRaisesRegex(ValueError, 'CRC32 weicht ab: Subs/movie.srt'):
+            self.verify()
+
+    def test_missing_partner_and_mixed_stems(self):
+        self.store('Subs/movie.idx', self.index)
+        with self.assertRaisesRegex(ValueError, 'fehlender Partner'):
+            self.verify()
+        self.store('Subs/movie-forced.sub', self.packet)
+        with self.assertRaisesRegex(ValueError, 'fehlender Partner'):
+            self.verify()
+        del self.files['Subs/movie.idx']
+        with self.assertRaisesRegex(ValueError, 'fehlender Partner'):
+            self.verify()
+
+    def test_every_offset_and_packet_checked_before_nfo_download_or_rename(self):
+        self.pair()
+        self.files['other.mkv'] = self.files.pop('movie.mkv')
+        self.entries.append({'name': 'movie.nfo', 'crc': '352441C2'})
+        for idx, sub in ((b'', self.packet), (self.index, b''), (self.index, self.packet),
+                         (self.index, self.packet + bytes(2048)), (self.index, self.packet * 2 + b'X'),
+                         (self.index.replace(b'800', b'801'), self.packet * 2),
+                         (self.index.replace(b'800', b'XYZ'), self.packet * 2)):
+            self.files['Subs/movie.idx'].write_bytes(idx)
+            self.files['Subs/movie.sub'].write_bytes(sub)
+            with self.subTest(length=len(sub)), self.assertRaisesRegex(ValueError, 'Lokale Untertitelprüfung'):
+                self.verify()
+            self.assertEqual(self.plan, {})
+
+    def test_named_missing_crc_and_known_crc_on_other_half(self):
+        self.pair()
+        self.entries = [{'name': 'Subs/movie.idx'}, {'name': 'Subs/movie.sub', 'crc': '00000000'}]
+        with self.assertRaisesRegex(ValueError, 'CRC32 weicht ab: Subs/movie.sub'):
+            self.verify()
+        self.entries[1]['crc'] = f'{zlib.crc32(self.packet * 2):08X}'
+        self.assertIn('srrDB WARNUNG', self.verify())
+        self.files['Subs/movie.idx'].write_bytes(self.index + b'timestamp: garbage')
+        with self.assertRaisesRegex(ValueError, 'Lokale Untertitelprüfung'):
+            self.verify()
+        self.files['Subs/Movie.idx'] = self.files.pop('Subs/movie.idx')
+        with self.assertRaisesRegex(ValueError, 'fehlt: Subs/movie.idx'):
+            self.verify()
+
+    def test_video_nfo_and_invalid_crc_remain_strict(self):
+        self.pair()
+        for crc in (None, '00000000', 'broken'):
+            self.video['crc'] = crc
+            with self.subTest(crc=crc), self.assertRaisesRegex(ValueError, 'CRC32'):
+                self.verify()
+        self.video['crc'] = '352441C2'
+        self.entries.append({'name': 'movie.nfo'})
+        with self.assertRaisesRegex(ValueError, 'CRC32-Referenz fehlt: movie.nfo'):
+            self.verify()
+        self.entries[1] = {'name': 'Subs/movie.idx', 'crc': 'broken'}
+        with self.assertRaisesRegex(ValueError, 'Ungültige CRC32'):
+            self.verify()
+
+    def test_other_formats_and_incomplete_tracks(self):
+        dialogue = b'[Events]\nDialogue: 0,0:00:02.30,0:00:03.30,Default,,0,0,0,,Test\n'
+        pgs = b'PG' + bytes(8)
+        for ext, content in [('srt', self.text), ('vtt', b'WEBVTT\n\n00:01.000 --> 00:02.000\nTest\n'),
+                             ('ass', dialogue), ('ssa', dialogue),
+                             ('sup', pgs + b'\x15\0\x01X' + pgs + b'\x80\0\0')]:
+            with self.subTest(ext=ext):
+                path = 'Subs/movie.' + ext
+                self.store(path, content)
+                self.assertIn('srrDB WARNUNG', self.verify())
+                self.files[path].write_bytes(b'broken')
+                with self.assertRaisesRegex(ValueError, 'Lokale Untertitelprüfung'):
+                    self.verify()
+                del self.files[path]
+
+    def test_ifo_requires_a_real_track(self):
+        self.store('Subs/movie.ifo', b'DVDVIDEO-VTS' + bytes(2048))
+        with self.assertRaisesRegex(ValueError, 'lokal fehlen'):
+            self.verify()
+        self.pair()
+        self.assertIn('srrDB WARNUNG', self.verify())
+        self.files['Subs/movie.ifo'].write_bytes(b'bad')
+        with self.assertRaisesRegex(ValueError, 'IFO'):
+            self.verify()

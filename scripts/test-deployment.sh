@@ -17,6 +17,7 @@ for kind in scripts unraid compose uv; do
         [[ $(bash sonarr/sonarr-uppollo.sh --version) == "ArrPorter v$version" ]]
         [[ $(bash radarr/radarr-import-chain.sh --version) == "ArrPorter v$version" ]]
         [[ ! -e arrporter.conf && -f sonarr/pack_recovery.py && -f upload_cleanup/run-local.sh ]]
+        (cd scripts && python3 -B -c 'import srrdb_check, subtitle_check')
         if [[ $kind == scripts ]]; then
             [[ ! -e sonarr/web && ! -e sonarr/recovery_ui.py && ! -e sonarr/ui_sources.py && ! -e Dockerfile ]]
             [[ ! -e sonarr/ui_logs.py && ! -e sonarr/ui_radarr.py && ! -e scripts/publish_hooks.py ]]
@@ -171,6 +172,7 @@ print('PASS: early movie title and tracker exclusion without upload state or pri
 print('PASS: isolated HTTP UI, shared config, recovery modes, filters and packaged scripts')
 PY
 test -L config/live
+test -r config/live/scripts/subtitle_check.py
 for hook in sonarr/sonarr-uppollo.sh radarr/radarr-import-chain.sh; do
     [[ $(config/live/"$hook" --version) == "ArrPorter v$version" ]]
 done

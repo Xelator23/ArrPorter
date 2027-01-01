@@ -80,6 +80,8 @@ Genau eine MKV ohne Extras geht für `snk`, `WeebPinn`, `DRiFTKiNG`, `ToonsHub` 
 
 ### srrDB im Probelauf prüfen
 
+Die [lokale Untertitelprüfung](ANLEITUNG.md#lokale-untertitelprüfung) verwendet bei fehlenden Untertitel-Prüfsummen die gesicherten Extras des Imports. IDX und SUB müssen im selben geplanten Ordner liegen. Der Modus `SONARR_EXTRAS_ONLY=true` bleibt ohne srrDB-Abfrage.
+
 Im Upload-Modus kann Sonarr die Transitnamen von Videos und Extras per [CRC32-Abgleich](ANLEITUNG.md#srrdb-abgleich-vor-der-übergabe) korrigieren. Jede Datei muss sich im selben Unterordner mit gleicher Endung eindeutig zuordnen lassen. Das gilt auch für `.ifo` und `.sup`. Im reinen Extras-Modus bleiben die lokalen Namen erhalten.
 
 Mit `XREL_CHECK=true` (Standard) schlägt ArrPorter für eine passende MKV die Schreibweise des xREL-Release-Namens vor. Bei einem Konflikt hat der eindeutige MKV-Name aus der srrDB-Dateiliste am selben relativen Pfad nach erfolgreichem CRC32-Abgleich Vorrang. Aus einem Staffelpack-Namen werden keine neuen Namen für einzelne Folgen abgeleitet. [xREL-Abgleich und Grenzen](ANLEITUNG.md#xrel-schreibweise-der-mkv)

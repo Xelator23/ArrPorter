@@ -128,9 +128,9 @@ Bei einem Treffer vergleicht ArrPorter den geplanten Release-Ordner und die rela
 
 **Wenn die Dateinamen abweichen**, reserviert ArrPorter zuerst alle exakten Pfade. Für jede übrige Datei muss die CRC32 im selben relativen Unterordner und mit derselben Endung sowohl lokal als auch in der Referenz eindeutig sein. Bei der Endung spielt die Großschreibung keine Rolle. ArrPorter übernimmt den vollständigen Zielnamen aus der Referenz. Die Korrektur gilt für den Transit und dessen Cleanup. Sie verändert weder die Quelldateinamen noch die Namen in der Bibliothek.
 
-Damit kann etwa `Subs/Film 2020-forced.idx` zu `Subs/grp-film-forced.idx` werden. Die zugehörige `.sub` muss eine eigene passende Prüfsumme haben. Ein Wechsel von `Subs/` nach `Subs/de/` oder von `.ifo` zu `.nfo` ist ausgeschlossen. Mehrdeutige Prüfsummen, fehlende Dateien und widersprüchliche Pfade stoppen die Übergabe. Das gilt auch bei deaktiviertem xREL-Abgleich.
+Damit kann etwa `Subs/Film 2020-forced.idx` zu `Subs/grp-film-forced.idx` werden. Für eine Umbenennung der zugehörigen `.sub` braucht ArrPorter deren eigene passende Prüfsumme. Ein Wechsel von `Subs/` nach `Subs/de/` oder von `.ifo` zu `.nfo` ist ausgeschlossen. Mehrdeutige Prüfsummen, fehlende Dateien und widersprüchliche Pfade stoppen die Übergabe. Das gilt auch bei deaktiviertem xREL-Abgleich.
 
-ArrPorter liest diese Dateien blockweise vollständig und vergleicht die CRC32 ihrer Originalbytes mit srrDB. Bei großen Videos oder Staffel-Packs dauert der Probelauf entsprechend länger. Bei einer Abweichung zeigt das Joblog den Dateinamen sowie die CRC32 von srrDB und der lokalen Datei. Fehlt im bekannten Release eine prüfbare Referenz-CRC32, stoppt die Übergabe ebenfalls. Die angezeigte Dateigröße spielt für diesen Vergleich keine Rolle.
+ArrPorter liest diese Dateien blockweise vollständig und vergleicht die CRC32 ihrer Originalbytes mit srrDB. Bei großen Videos oder Staffel-Packs dauert der Probelauf entsprechend länger. Bei einer Abweichung zeigt das Joblog den Dateinamen sowie die CRC32 von srrDB und der lokalen Datei. Fehlt im bekannten Release eine Referenz-CRC32 für ein Video oder eine NFO, stoppt die Übergabe. Die angezeigte Dateigröße spielt für diesen Vergleich keine Rolle.
 
 Für separat archivierte Untertitel liest ArrPorter zusätzlich die Subs-SRR-Metadaten, einschließlich dort aufgeführter IFO- und SUP-Dateien. Eine IFO allein belegt keine vollständige Untertitelspur. Fehlt etwa die IDX eines VobSub-Paars, enthält das Joblog den fehlenden Pfad. ArrPorter lädt weder IFOs noch Untertitel nach.
 
@@ -142,7 +142,18 @@ Im Radarr-Livebetrieb teilen sich Filmordner, Auftragsverzeichnis und Transit di
 
 Sonarr speichert die nachgeladene NFO bei den Extras des Auftrags und verlinkt sie im Livebetrieb im Staffelordner und im Transit. Die ursprüngliche Download-NFO bleibt in Sonarr unverändert. Im Probelauf testen beide Dienste den Abruf und die Prüfsumme, ohne die Download-NFO zu ändern. Bei einer ergänzten Datei steht im Joblog `lokal fehlend` zusammen mit der CRC32 des Originals.
 
-Bei „Kein Eintrag“ laufen die lokalen Prüfungen wie bisher weiter. Bei einem Timeout während des Verbindungsaufbaus oder Lesens wiederholt ArrPorter den betroffenen srrDB-Abruf nach zwei Sekunden einmal. Das Socket-Timeout beträgt beim ersten Versuch 15 Sekunden, beim zweiten 30 Sekunden. Scheitert auch dieser Versuch, nennt die Fehlermeldung die betroffene URL. Netzwerkfehler, unlesbare Metadaten und angekündigte Subs ohne auswertbare Dateiliste brechen die Übergabe ab. Prüfe das Joblog, behebe die Ursache und stoße den Import-Hook erneut an. Bereits vorhandene Jobstatus werden weiterhin gegen doppelte Übergaben geschützt.
+Bei „Kein Eintrag“ laufen die lokalen Prüfungen wie bisher weiter. Bei einem Timeout während des Verbindungsaufbaus oder Lesens wiederholt ArrPorter den betroffenen srrDB-Abruf nach zwei Sekunden einmal. Das Socket-Timeout beträgt beim ersten Versuch 15 Sekunden, beim zweiten 30 Sekunden. Scheitert auch dieser Versuch, nennt die Fehlermeldung die betroffene URL. Netzwerkfehler und unlesbare Metadaten brechen die Übergabe ab. Prüfe das Joblog, behebe die Ursache und stoße den Import-Hook erneut an. Bereits vorhandene Jobstatus werden weiterhin gegen doppelte Übergaben geschützt.
+
+#### Lokale Untertitelprüfung
+
+Ab v1.2.4 gilt die Prüfung automatisch für Radarr und Sonarr bei bekannten Releases, auch im Probelauf. Sie greift in zwei Fällen.
+
+- **Nur ein Archiv ist verzeichnet.** Bei `Subs/film-subs.sfv` oder `Subs/film-subs.rar` ohne einzelne Spuren sucht ArrPorter im geplanten Verzeichnis nach passenden Dateien wie `Subs/film.idx` und `Subs/film.sub`. Übliche Sprach- und Spurzusätze wie `.de` und `-forced` sind möglich. Eine IFO allein genügt nicht. SFV und RAR gelangen nicht in den Transit.
+- **Ein Dateiname ist bekannt, die CRC32 fehlt.** Der Pfad muss exakt passen. Die Datei behält ihren Namen. Jede verfügbare Referenz-CRC32 bleibt verbindlich, auch für den anderen Teil eines IDX/SUB-Paars. Fehlerhafte Subs-SRR-Metadaten führen weiterhin zum Abbruch.
+
+Bei VobSub müssen IDX und SUB im selben Ordner denselben Basisnamen haben. ArrPorter prüft alle IDX-Positionen auf passende MPEG-Pakete in der SUB. Für Textuntertitel, PGS-SUP und IFO prüft es die jeweilige Dateistruktur. Fehlende Partner, nicht lesbare Spuren oder unerwartete Dateien stoppen die Übergabe.
+
+Nach bestandener Prüfung steht im Auftragsprotokoll `srrDB WARNUNG: Untertitel nur lokal geprüft`. ArrPorter fährt mit den übrigen Prüfungen fort. Ohne vollständige Referenz lassen sich weder die Originalbytes noch die Anzahl aller ursprünglich enthaltenen Spuren beweisen. Frühere Abbrüche werden durch ein Update nicht automatisch wiederholt.
 
 ## 5. Cleanup integriert aktivieren
 

@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 FILES = (
     'VERSION',
     'scripts/load-config.sh', 'scripts/select-service.sh', 'scripts/auto_cleanup.py',
-    'scripts/client_label.py', 'scripts/srrdb_check.py', 'scripts/xrel_check.py',
+    'scripts/client_label.py', 'scripts/srrdb_check.py', 'scripts/subtitle_check.py', 'scripts/xrel_check.py',
     'radarr/radarr-import-chain.sh', 'radarr/radarr-uppollo.sh', 'radarr/radarr_move_extras.sh',
     'radarr/radarr_extras.py', 'radarr/radarr_transit.py', 'radarr/uppollo_connection_test.py',
     'sonarr/sonarr-uppollo.sh', 'sonarr/sonarr_uppollo.py', 'sonarr/sonarr_library.py',

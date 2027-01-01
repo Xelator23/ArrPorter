@@ -348,8 +348,20 @@ def _log_fields(log, job, service):
     return source, release, status, client, client_type, movie, cause
 
 
-def _radarr_reason(status, cause, state):
+def _job_reason(service, status, cause, state):
     """Only static explanations and numeric HTTP codes are public. Keep raw logs private."""
+    if status == 'error' and not state:
+        if cause.startswith('ERROR: srrDB: Lokale Untertitelprüfung fehlgeschlagen: '):
+            return ('Untertitel lokal nicht prüfbar', 'Die lokale Untertitelprüfung ist fehlgeschlagen. '
+                    'Prüfe die Dateien auf Beschädigungen und die Zuordnung der IDX- und SUB-Dateien.')
+        if cause.startswith('ERROR: srrDB: Untertitel unter '):
+            if cause.endswith(' angekündigt, lokal fehlen passende Untertitel.'):
+                return ('srrDB · Untertitel fehlen', 'Im erwarteten Ordner fehlen die angekündigten Untertitel. '
+                        'ArrPorter hat die Übergabe an upPollo gestoppt.')
+            return ('srrDB · Untertitel nicht prüfbar', 'srrDB kündigt Untertitel an. Die Originalnamen lassen sich '
+                    'nicht bestätigen. Deshalb hat ArrPorter die Übergabe an upPollo gestoppt.')
+    if service != 'radarr':
+        return None
     if state:
         if state.get('status') == 'outcome_unknown':
             return 'Übergabe unklar', 'Die Antwort von upPollo fehlt. Prüfe dort den Auftrag vor einem erneuten Versuch.'
@@ -371,9 +383,6 @@ def _radarr_reason(status, cause, state):
         return 'Filter aktiv', 'Ein Filter hat die Übergabe angehalten. Prüfe das Auftragsprotokoll.'
     if status != 'error':
         return None
-    if cause.startswith('ERROR: srrDB: Untertitel unter '):
-        return ('srrDB · Untertitel nicht prüfbar', 'srrDB kündigt Untertitel an. Die Originalnamen lassen sich '
-                'nicht bestätigen. Deshalb hat ArrPorter die Übergabe an upPollo gestoppt.')
     if cause.startswith('ERROR: srrDB: CRC32'):
         return 'srrDB · CRC32-Prüfung', 'Die Prüfsumme fehlt oder weicht ab. Die Übergabe wurde gestoppt.'
     if cause.startswith(('ERROR: srrDB: fehlt:', 'ERROR: srrDB: unerwarteter Name/Pfad:')):
@@ -436,9 +445,9 @@ def _job(reader, service, base, job, mtime):
             row['year'] = movie['year']
         if not movie and not state and status in ('skipped', 'blocked', 'error'):
             row['legacyMovie'] = True
-        reason = _radarr_reason(status, cause, state)
-        if reason:
-            row['issue'], row['message'] = reason
+    reason = _job_reason(service, status, cause, state)
+    if reason:
+        row['issue'], row['message'] = reason
     reader.inventory(base, state, plan, row)
     return row
 
