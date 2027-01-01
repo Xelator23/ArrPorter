@@ -2,6 +2,11 @@
 
 [Zur Projektübersicht](README.md) · [Bestehende Installation aktualisieren](docs/ANLEITUNG.md#7-updates-und-bestehende-installationen) · [Alle Commits](https://github.com/Xelator23/ArrPorter/commits/main/)
 
+## v1.2.5
+
+- Das Container-Update erkennt unveränderte Skriptversionen von v1.2.0 bis v1.2.3 wieder. In v1.2.4 konnte die neue Untertitelprüfung den Wechsel von `config/live` verhindern.
+- ArrPorter prüft die Dateiliste der installierten Version und die vollständige neue Version getrennt. Bei unerwarteten Einträgen, fehlenden Dateien oder einer falschen Prüfsumme bleibt der bisherige Pfad aktiv.
+
 ## v1.2.4
 
 - Radarr und Sonarr können ein Release mit einer Warnung übergeben, wenn srrDB nur das Untertitelarchiv nennt oder für gelistete Untertitel die CRC32 fehlt. ArrPorter prüft dann die passenden lokalen Dateien einschließlich aller IDX-Verweise auf die SUB.

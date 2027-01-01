@@ -11,6 +11,11 @@ import publish_hooks as hooks
 
 
 class ManifestTests(unittest.TestCase):
+    def test_only_pre_subtitle_releases_use_the_old_file_list(self):
+        self.assertEqual(set(hooks.PREVIOUS_MANIFESTS), {'1.2.0', '1.2.1', '1.2.2', '1.2.3'})
+        for manifest in hooks.PREVIOUS_MANIFESTS.values():
+            self.assertEqual(set(manifest), set(hooks.FILES) - {'scripts/subtitle_check.py'})
+
     def test_runtime_allowlist_and_deterministic_names(self):
         data = hooks.contents(hooks.ROOT)
         self.assertIn('upload_cleanup/sonarr/uppollo-completions.awk', data)
@@ -45,7 +50,7 @@ class PublishTests(unittest.TestCase):
         for folder in ('config', 'config/radarr', 'config/sonarr', *hooks.DIRS):
             (self.root / folder).mkdir(mode=0o700)
         for name in hooks.FILES:
-            (self.root / name).write_bytes(b'1.2.0\n' if name == 'VERSION' else name.encode())
+            (self.root / name).write_bytes(b'1.2.4\n' if name == 'VERSION' else name.encode())
         for name in hooks.LINKS:
             path = self.config / name
             path.write_bytes(b'private-sentinel')
@@ -62,9 +67,63 @@ class PublishTests(unittest.TestCase):
         self.assertIn('WARNUNG', output.getvalue())
         self.assertNotIn('private-sentinel', output.getvalue())
 
+    def install_snapshot(self, version, *, with_subtitles=False):
+        # Generate the directory name from the actual fixture files. A matching
+        # digest alone must not make an invalid version/file combination valid.
+        data = hooks.contents(self.root)
+        data['VERSION'] = (version + '\n').encode()
+        if not with_subtitles:
+            del data['scripts/subtitle_check.py']
+        folder = self.config / 'versions' / hooks.release_name(data)
+        folder.parent.mkdir(mode=0o700, exist_ok=True)
+        folder.mkdir(mode=0o700)
+        for subdir in hooks.DIRS:
+            (folder / subdir).mkdir(mode=0o700)
+        for name, body in data.items():
+            (folder / name).write_bytes(body)
+            (folder / name).chmod(hooks.mode(name))
+        for name, target in hooks.LINKS.items():
+            (folder / name).symlink_to(target)
+        self.live.symlink_to(folder.relative_to(self.config))
+        return folder
+
+    def test_upgrade_all_previous_hook_versions(self):
+        (self.root / 'VERSION').write_bytes(b'1.2.5\n')
+        for patch_number in range(5):
+            version = f'1.2.{patch_number}'
+            with self.subTest(version=version):
+                old = self.install_snapshot(version, with_subtitles=patch_number == 4)
+                target = hooks.publish(self.root)
+                self.assertEqual(self.live.resolve(), self.config / target)
+                self.assertEqual((self.live / 'VERSION').read_bytes(), b'1.2.5\n')
+                self.assertTrue((self.live / 'scripts/subtitle_check.py').is_file())
+                self.assertEqual((old / 'VERSION').read_text().strip(), version)
+                self.assertEqual((old / 'scripts/subtitle_check.py').exists(), patch_number == 4)
+                self.assertEqual(hooks.publish(self.root), target)
+                self.live.unlink()
+
+    def test_manifest_cannot_be_chosen_by_adding_or_removing_a_file(self):
+        for version, with_subtitles in (('1.2.3', True), ('1.2.4', False), ('1.2.5', False)):
+            with self.subTest(version=version):
+                old = self.install_snapshot(version, with_subtitles=with_subtitles)
+                self.skipped()
+                self.assertEqual(self.live.resolve(), old)
+                self.live.unlink()
+
+    def test_legacy_snapshot_still_requires_matching_digest_and_version(self):
+        old = self.install_snapshot('1.2.3')
+        for name in ('scripts/srrdb_check.py', 'VERSION'):
+            with self.subTest(name=name):
+                file = old / name
+                original = file.read_bytes()
+                file.write_bytes(b'1.2.2\n')
+                self.skipped()
+                self.assertEqual(self.live.resolve(), old)
+                file.write_bytes(original)
+
     def test_snapshot_is_complete_private_and_idempotent(self):
         target = hooks.publish(self.root)
-        self.assertRegex(target, r'^versions/1\.2\.0-[a-f0-9]{16}$')
+        self.assertRegex(target, r'^versions/1\.2\.4-[a-f0-9]{16}$')
         self.assertEqual(os.readlink(self.live), target)
         for directory in ('versions', target, *(target + '/' + d for d in hooks.DIRS)):
             self.assertEqual((self.config / directory).stat().st_mode & 0o777, 0o700)
@@ -93,9 +152,9 @@ class PublishTests(unittest.TestCase):
         self.assertFalse(list(self.config.glob('.live-*')))
         second = hooks.publish(self.root)
         self.assertNotEqual(first, second)
-        self.assertEqual((old / 'VERSION').read_bytes(), b'1.2.0\n')
+        self.assertEqual((old / 'VERSION').read_bytes(), b'1.2.4\n')
         self.assertEqual((self.live / 'VERSION').read_bytes(), b'1.3.0\n')
-        (self.root / 'VERSION').write_bytes(b'1.2.0\n')
+        (self.root / 'VERSION').write_bytes(b'1.2.4\n')
         self.assertEqual(hooks.publish(self.root), first)
         self.assertEqual(self.live.resolve(), old)
         self.assertTrue((self.config / second).is_dir())
@@ -108,7 +167,7 @@ class PublishTests(unittest.TestCase):
         (self.root / 'VERSION').write_bytes(b'1.3.0\n')
         current = self.config / hooks.publish(self.root)
         (original / 'radarr/radarr-import-chain.sh').write_bytes(b'modified')
-        (self.root / 'VERSION').write_bytes(b'1.2.0\n')
+        (self.root / 'VERSION').write_bytes(b'1.2.4\n')
         self.skipped()
         self.assertEqual(self.live.resolve(), current)
         self.assertEqual((original / 'radarr/radarr-import-chain.sh').read_bytes(), b'modified')

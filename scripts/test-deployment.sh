@@ -43,6 +43,32 @@ export ARRPORTER_DATA="$testroot/data" ARRPORTER_HOST=127.0.0.1 ARRPORTER_PORT=1
 export ARRPORTER_UID="$(id -u)" ARRPORTER_GID="$(id -g)"
 mkdir -p "$ARRPORTER_DATA"/arrporter-transit/{radarr,sonarr}/{_state,_events,_logs}
 bash scripts/prepare-ui.sh "$ARRPORTER_UID:$ARRPORTER_GID"
+# Simulate an existing 1.2.3 installation on the disposable bind mount.
+# Build the old layout independently of the publisher's upgrade logic.
+python3 -B - <<'PY'
+import os
+from pathlib import Path
+from scripts import publish_hooks as hooks
+
+os.umask(0o077)
+config = Path('config')
+files = {name: Path(name).read_bytes() for name in hooks.FILES if name != 'scripts/subtitle_check.py'}
+files['VERSION'] = b'1.2.3\n'
+old = config / 'versions' / hooks.release_name(files)
+old.mkdir(parents=True, mode=0o700)
+for directory in hooks.DIRS:
+    (old / directory).mkdir(mode=0o700)
+for name, data in files.items():
+    path = old / name
+    path.write_bytes(data)
+    path.chmod(hooks.mode(name))
+for name, target in hooks.LINKS.items():
+    (old / name).symlink_to(target)
+(config / 'live').symlink_to(old.relative_to(config))
+PY
+previous=$(readlink config/live)
+[[ $previous == versions/1.2.3-* && ! -e config/live/scripts/subtitle_check.py ]]
+cp -a -- "config/$previous" "$testroot/previous-hooks"
 docker compose -f compose.yaml config --images | grep -Fx ghcr.io/xelator23/arrporter:latest
 docker compose config -q
 cleanup_check() {
@@ -182,6 +208,10 @@ for app in radarr sonarr; do
 done
 test config/live/arrporter.conf -ef arrporter.conf
 snapshot=$(readlink config/live)
+[[ $snapshot == "versions/$version-"* && $snapshot != "$previous" ]]
+diff -qr --no-dereference "$testroot/previous-hooks" "config/$previous"
+(cd config/live/scripts && python3 -B -c 'import srrdb_check, subtitle_check')
+echo "PASS: upgraded $previous to $snapshot with subtitle checks, previous hooks unchanged"
 docker compose exec -T ui python3 -IB /app/scripts/publish_hooks.py | grep 'Hooks bereit'
 [[ $(readlink config/live) == "$snapshot" ]]
 docker compose exec -T ui sh -ec 'test ! -e /app/config/live/scripts/publish_hooks.py && test ! -e /app/config/live/sonarr/recovery_ui.py'

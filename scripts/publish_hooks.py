@@ -12,10 +12,10 @@ ROOT = Path(__file__).resolve().parents[1]
 
 # Copy only runtime dependencies from the image. Never walk the build context
 # looking for scripts, and never export the UI, host installer or private files.
-FILES = (
+FILES_1_2_0 = (
     'VERSION',
     'scripts/load-config.sh', 'scripts/select-service.sh', 'scripts/auto_cleanup.py',
-    'scripts/client_label.py', 'scripts/srrdb_check.py', 'scripts/subtitle_check.py', 'scripts/xrel_check.py',
+    'scripts/client_label.py', 'scripts/srrdb_check.py', 'scripts/xrel_check.py',
     'radarr/radarr-import-chain.sh', 'radarr/radarr-uppollo.sh', 'radarr/radarr_move_extras.sh',
     'radarr/radarr_extras.py', 'radarr/radarr_transit.py', 'radarr/uppollo_connection_test.py',
     'sonarr/sonarr-uppollo.sh', 'sonarr/sonarr_uppollo.py', 'sonarr/sonarr_library.py',
@@ -28,6 +28,9 @@ FILES = (
     *(f'upload_cleanup/{app}/{item}' for app in ('radarr', 'sonarr') for item in (
         'auto-cleanup-unraid.sh', 'cleanup-confirmed.sh', 'cleanup-duplicates.sh', 'uppollo-completions.awk')),
 )
+# Keep the previous manifest frozen. Only the installed snapshot can use it.
+PREVIOUS_MANIFESTS = dict.fromkeys(('1.2.0', '1.2.1', '1.2.2', '1.2.3'), FILES_1_2_0)
+FILES = (*FILES_1_2_0, 'scripts/subtitle_check.py')
 LINKS = {'arrporter.conf': '../../arrporter.conf',
          'radarr/filters.conf': '../../../radarr/filters.conf',
          'sonarr/filters.conf': '../../../sonarr/filters.conf'}
@@ -71,26 +74,26 @@ def mode(name):
     return 0o755 if name.endswith('.sh') else 0o644
 
 
-def contents(folder, device=None):
+def contents(folder, device=None, *, files=FILES):
     """Read regular files only. Reject changed permissions and extra snapshot entries."""
     if device is not None:
-        expected = set(FILES) | set(LINKS) | set(DIRS)
+        expected = set(files) | set(LINKS) | set(DIRS)
         for directory in ('', *DIRS):
             parent = folder / directory
             private(parent, True, device)
             with os.scandir(parent) as entries:
                 for entry in entries:
                     name = f'{directory}/{entry.name}' if directory else entry.name
-                    require(name in expected)
+                    require(name in expected, 'Die Hook-Version enthält einen unerwarteten Eintrag.')
                     expected.remove(name)
-        require(not expected)
+        require(not expected, 'In der Hook-Version fehlen erwartete Dateien oder Links.')
         for name, target in LINKS.items():
             path = folder / name
             st = path.lstat()
             require(stat.S_ISLNK(st.st_mode) and st.st_uid == os.geteuid() and st.st_nlink == 1
                     and os.readlink(path) == target)
     data = {}
-    for name in FILES:
+    for name in files:
         path = folder / name
         st = path.lstat()
         require(path.resolve() == path and stat.S_ISREG(st.st_mode) and st.st_nlink == 1
@@ -125,7 +128,12 @@ def active(config, device):
     match = TARGET.fullmatch(os.readlink(link))
     require(match, FOREIGN)
     private(config / 'versions', True, device)
-    require(release_name(contents(config / match[0], device)) == match[1])
+    # The target selects the file list only. Verify VERSION and the digest
+    # against that same target on both checks before replacing live.
+    version = match[1].partition('-')[0]
+    files = PREVIOUS_MANIFESTS.get(version, FILES)
+    require(release_name(contents(config / match[0], device, files=files)) == match[1],
+            'Version oder Prüfsumme der installierten Hooks stimmt nicht mit dem Ordnernamen überein.')
     return match[0], st.st_ino, st.st_ctime_ns
 
 
