@@ -17,7 +17,8 @@ for kind in scripts unraid compose uv; do
         [[ $(bash sonarr/sonarr-uppollo.sh --version) == "ArrPorter v$version" ]]
         [[ $(bash radarr/radarr-import-chain.sh --version) == "ArrPorter v$version" ]]
         [[ ! -e arrporter.conf && -f sonarr/pack_recovery.py && -f upload_cleanup/run-local.sh ]]
-        (cd scripts && python3 -B -c 'import srrdb_check, subtitle_check, nfo_repair')
+        (cd scripts && python3 -B -c 'import srrdb_check, srrdb_lookup, subtitle_check, nfo_repair')
+        (cd radarr && python3 -B -c 'import radarr_release')
         if [[ $kind == scripts ]]; then
             [[ ! -e sonarr/web && ! -e sonarr/recovery_ui.py && ! -e sonarr/ui_sources.py && ! -e Dockerfile ]]
             [[ ! -e sonarr/ui_logs.py && ! -e sonarr/ui_radarr.py && ! -e scripts/publish_hooks.py ]]
@@ -40,7 +41,7 @@ for kind in scripts unraid compose uv; do
 done
 # Never run code from the old version. Use its tracked files as upgrade input.
 mkdir "$testroot/old"
-git archive --format=tar b82fa5e74ca65652d512c5e148119c24ef344705 | tar -xf - -C "$testroot/old"
+git archive --format=tar ca2dc902f6beb77b931b7963f3e85a0c5fee67c7 | tar -xf - -C "$testroot/old"
 cd "$testroot/compose/arrporter"
 export COMPOSE_PROJECT_NAME="arrporter-test-$$"
 printf 'services:\n  ui:\n    image: %s:ci\n    build: .\n    pull_policy: build\n' "$COMPOSE_PROJECT_NAME" > compose.override.yaml
@@ -50,7 +51,7 @@ export ARRPORTER_DATA="$testroot/data" ARRPORTER_HOST=127.0.0.1 ARRPORTER_PORT=1
 export ARRPORTER_UID="$(id -u)" ARRPORTER_GID="$(id -g)"
 mkdir -p "$ARRPORTER_DATA"/arrporter-transit/{radarr,sonarr}/{_state,_events,_logs}
 bash scripts/prepare-ui.sh "$ARRPORTER_UID:$ARRPORTER_GID"
-# Install the actual 1.3.2 hook contents on the disposable bind mount.
+# Install the actual 1.3.3 hook contents on the disposable bind mount.
 # Build the old layout independently of the publisher's upgrade logic.
 python3 -B - "$testroot/old" <<'PY'
 import os, sys
@@ -59,7 +60,7 @@ from scripts import publish_hooks as hooks
 
 os.umask(0o077)
 config = Path('config')
-files = {name: (Path(sys.argv[1]) / name).read_bytes() for name in hooks.FILES}
+files = {name: (Path(sys.argv[1]) / name).read_bytes() for name in hooks.FILES_1_3_1}
 old = config / 'versions' / hooks.release_name(files)
 old.mkdir(parents=True, mode=0o700)
 for directory in hooks.DIRS:
@@ -73,7 +74,8 @@ for name, target in hooks.LINKS.items():
 (config / 'live').symlink_to(old.relative_to(config))
 PY
 previous=$(readlink config/live)
-[[ $previous == versions/1.3.2-68ac5aa06b49299c && -f config/live/scripts/nfo_repair.py ]]
+[[ $previous == versions/1.3.3-5d078636262e306a && -f config/live/scripts/nfo_repair.py ]]
+[[ ! -e config/live/scripts/srrdb_lookup.py && ! -e config/live/radarr/radarr_release.py ]]
 cp -a -- "config/$previous" "$testroot/previous-hooks"
 docker compose -f compose.yaml config --images | grep -Fx ghcr.io/xelator23/arrporter:latest
 docker compose config -q
@@ -242,6 +244,8 @@ done
 test -L config/live
 test -r config/live/scripts/subtitle_check.py
 test -r config/live/scripts/nfo_repair.py
+test -r config/live/scripts/srrdb_lookup.py
+test -r config/live/radarr/radarr_release.py
 for hook in sonarr/sonarr-uppollo.sh radarr/radarr-import-chain.sh; do
     [[ $(config/live/"$hook" --version) == "ArrPorter v$version" ]]
 done
@@ -253,7 +257,8 @@ test config/live/arrporter.conf -ef arrporter.conf
 snapshot=$(readlink config/live)
 [[ $snapshot == "versions/$version-"* && $snapshot != "$previous" ]]
 diff -qr --no-dereference "$testroot/previous-hooks" "config/$previous"
-(cd config/live/scripts && python3 -B -c 'import srrdb_check, subtitle_check, nfo_repair')
+(cd config/live/scripts && python3 -B -c 'import srrdb_check, srrdb_lookup, subtitle_check, nfo_repair')
+(cd config/live/radarr && python3 -B -c 'import radarr_release')
 echo "PASS: upgraded $previous to $snapshot, previous hooks unchanged"
 docker compose exec -T ui python3 -IB /app/scripts/publish_hooks.py | grep 'Hooks bereit'
 [[ $(readlink config/live) == "$snapshot" ]]

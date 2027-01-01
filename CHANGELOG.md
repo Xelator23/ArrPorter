@@ -2,6 +2,12 @@
 
 [Zur Projektübersicht](README.md) · [Bestehende Installation aktualisieren](docs/ANLEITUNG.md#7-updates-und-bestehende-installationen) · [Alle Commits](https://github.com/Xelator23/ArrPorter/commits/main/)
 
+## v1.3.4
+
+- Bei manuellen Radarr-Importen über Usenet Blackhole prüft ArrPorter den Release-Namen vor den Gruppenfiltern. Als Quellen dienen Importdaten, Downloadordner, Originaldateiname sowie Radarr-Historie und Warteschlange mit passender Download-ID.
+- Bei einem fehlenden Namen kann die optionale srrDB-Suche die MKV über Filmtitel, Jahr, Gruppe, Bytezahl und CRC32 zuordnen. Mehrdeutige Zuordnungen stoppen die Übergabe.
+- Passende Untertitel mit `_ger` und `_ger_forced` gelangen unter `Subs/` in den Transit. Bei einem offenen früheren Auftrag oder belegten Kurzpfad stoppt die Übergabe. Die Weboberfläche zeigt den Grund.
+
 ## v1.3.3
 
 - Radarr und Sonarr erkennen bei der [srrDB-Abfrage](docs/ANLEITUNG.md#srrdb-abgleich-vor-der-übergabe) eine einmalige HTTP-302-Weiterleitung, wenn nur die Groß- und Kleinschreibung des Release-Namens abweicht. Die Zielantwort muss den Namen bestätigen. Die Prüfung der Dateien und CRC32-Werte bleibt aktiv.

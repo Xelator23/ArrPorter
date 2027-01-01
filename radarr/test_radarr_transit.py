@@ -43,6 +43,27 @@ class TransitTests(unittest.TestCase):
         self.manifest['files'].append({'path': str(p), 'sha256': r.digest(p)})
         return str(p)
 
+    def test_short_name_handoff_is_protected_after_release_resolution(self):
+        state = {'source': str(self.video), 'job': self.job, 'transitVideoName': 'grp-short_1080p.mkv',
+                 'release': 'Film.2014.1080p-GRP', 'transitFolder': 'Film.2014.1080p-GRP'}
+        for root in (self.base, self.upload):
+            for name in ('grp-short_1080p', 'grp-short_1080p.mkv'):
+                target = root / name
+                target.touch()
+                with self.assertRaisesRegex(ValueError, 'Alter Transit'):
+                    r.check_old_blackhole(self.base, state)
+                self.assertTrue(target.exists())
+                target.unlink()
+        old = self.base / '_state' / ('b' * 64 + '.json')
+        previous = dict(source=str(self.video), release='grp-short_1080p', status='accepted_unverified')
+        old.write_text(json.dumps(previous))
+        with self.assertRaisesRegex(ValueError, 'Offene Übergabe'):
+            r.check_old_blackhole(self.base, state)
+        old.write_text(json.dumps(dict(previous, source='other.mkv')))
+        r.check_old_blackhole(self.base, state)
+        old.write_text(json.dumps(dict(previous, status='cleaned')))
+        r.check_old_blackhole(self.base, state)
+
     def prepare_xrel(self, dry_run=True, canonical='Film.1080p-WeebPinn', release='Film.1080p-WEEBPINN',
                      folder='Original Folder'):
         manifest_path = self.root / 'extras.json'

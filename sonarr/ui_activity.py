@@ -401,6 +401,18 @@ def _log_fields(log, job, service):
     return source, release, status, client, client_type, movie, cause
 
 
+BLACKHOLE_ERRORS = {
+    'Offene Übergabe für dieselbe Videodatei.': 'Früherer Auftrag offen',
+    'Alter Transit oder Upload unter dem Dateinamen vorhanden.': 'Früherer Pfad belegt',
+    'Mehrere Release-Namen für denselben Download.': 'Release-Name mehrdeutig',
+    'Kein vollständiger Release-Name zum MKV-Kurznamen gefunden.': 'Release-Name fehlt',
+    'Unerwartete Radarr-Antwort.': 'Radarr-Antwort unvollständig',
+    'Radarr-Abfrage fehlgeschlagen.': 'Radarr nicht erreichbar',
+    'Warteschlange nicht vollständig prüfbar.': 'Warteschlange zu groß',
+    'Unsicherer Release-Name.': 'Release-Name ungültig',
+}
+
+
 def _job_reason(service, status, cause, state):
     """Keep raw logs private and prefer the final state over earlier diagnostics."""
     if status == 'error' and not state and cause.startswith('ERROR: srrDB:'):
@@ -434,6 +446,10 @@ def _job_reason(service, status, cause, state):
         return 'Filter aktiv', 'Ein Filter hat die Übergabe angehalten. Prüfe das Auftragsprotokoll.'
     if status != 'error':
         return None
+    if cause.startswith('ERROR: Blackhole: '):
+        error = cause.removeprefix('ERROR: Blackhole: ')
+        if error in BLACKHOLE_ERRORS:
+            return BLACKHOLE_ERRORS[error], error + ' Keine neue Übergabe an upPollo.'
     if cause.startswith('ERROR: xREL:'):
         code = re.search(r'\(HTTP ([1-5]\d\d)\)', cause)
         if code:

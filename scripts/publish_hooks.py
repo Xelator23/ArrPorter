@@ -29,12 +29,15 @@ FILES_1_2_0 = (
         'auto-cleanup-unraid.sh', 'cleanup-confirmed.sh', 'cleanup-duplicates.sh', 'uppollo-completions.awk')),
 )
 FILES_1_2_4 = (*FILES_1_2_0, 'scripts/subtitle_check.py')
-FILES = (*FILES_1_2_4, 'scripts/nfo_repair.py')
-# Only installed snapshots use a historical manifest. For 1.3.0 pin the
-# released snapshot so local builds of the same version require the new file.
+FILES_1_3_1 = (*FILES_1_2_4, 'scripts/nfo_repair.py')
+FILES = (*FILES_1_3_1, 'scripts/srrdb_lookup.py', 'radarr/radarr_release.py')
+# Only installed snapshots use historical manifests. For 1.3.x pin the actual
+# releases so builds with other contents must still include all current files.
 PREVIOUS_MANIFESTS = {
     **dict.fromkeys(('1.2.0', '1.2.1', '1.2.2', '1.2.3'), FILES_1_2_0),
     **dict.fromkeys(('1.2.4', '1.2.5', '1.3.0-c2e5350a4cf666a8'), FILES_1_2_4),
+    **dict.fromkeys(('1.3.1-1d02f80f4a5f460f', '1.3.2-68ac5aa06b49299c',
+                     '1.3.3-5d078636262e306a'), FILES_1_3_1),
 }
 LINKS = {'arrporter.conf': '../../arrporter.conf',
          'radarr/filters.conf': '../../../radarr/filters.conf',

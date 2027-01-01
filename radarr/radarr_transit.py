@@ -93,6 +93,28 @@ def guard(s):
     for path in roots:
         require(not path.exists() and not path.is_symlink(), f'Upload-Ziel existiert bereits: {path}')
 
+def check_old_blackhole(base, s):
+    """A new download ID and a corrected directory must not bypass an open import."""
+    name = safe_rel(s['transitVideoName'])
+    require(len(name.parts) == 1, 'Ungültiger Videoname')
+    if name.stem.casefold() == s['transitFolder'].casefold():
+        return
+    for location in {base, target_base(s['release']), exact(os.environ.get('CLIENT_UPLOAD_BASE') or '/data/torrents/upload')}:
+        for alias in (name.stem, name.name):
+            if os.path.lexists(location / alias):
+                raise ValueError('Blackhole: Alter Transit oder Upload unter dem Dateinamen vorhanden.')
+    # Stale accepted jobs must also be checked when the directory was removed manually.
+    for file in (base / '_state').glob('*.json'):
+        if not re.fullmatch('[a-f0-9]{64}', file.stem) or file.stem == s['job']:
+            continue
+        previous = read(file)
+        if (previous.get('source') == s['source']
+                and previous.get('status') in {'preparing', 'submitting', 'accepted_unverified',
+                                               'outcome_unknown', 'cleanup_started', 'duplicate_cleanup_started'}
+                and (previous.get('transitVideoName') == name.name
+                     or previous.get('release') in (name.stem, s['release']))):
+            raise ValueError('Blackhole: Offene Übergabe für dieselbe Videodatei.')
+
 def collapse(rel, folder):
     parts = list(safe_rel(rel).parts)
     while len(parts) > 1 and parts[0] == folder:
@@ -625,6 +647,8 @@ def run(locks):
         manifest = read(e['RADARR_EXTRAS_MANIFEST'])
         s = plan(base, movie, Path(e['RT_VIDEO']), e['RT_VIDEO_NAME'], e['RT_FOLDER'], e['RT_RELEASE'], e['RT_JOB'], manifest, e.get('RT_NFO', ''), preview)
         s['downloadId'] = e['RT_HASH']
+        if e.get('RT_SOURCE_KIND') == 'blackhole':
+            check_old_blackhole(base, s)
         sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
         from xrel_check import check as check_xrel
         from srrdb_check import check_release, store_nfo, usable_nfo
@@ -643,6 +667,8 @@ def run(locks):
                                                     direct_candidate=s['transitKind'] == 'file', mkv_plan=corrections,
                                                     transit_plan=s,
                                                     **({'nfo_duplicates': duplicates} if len(nfos) > 1 else {}))
+        require(found or e.get('RT_RELEASE_ORIGIN') != 'srrDB-CRC32',
+                'srrDB: Bestätigter Suchtreffer bei der Abschlussprüfung nicht mehr verfügbar.')
         if s['transitFolder'] != e['RT_FOLDER'] or s['release'] != e['RT_RELEASE']:
             # Bash holds the original folder lock. Serialize all spellings
             # converging on the same srrDB folder before creating any links.

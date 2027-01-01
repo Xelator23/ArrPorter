@@ -37,9 +37,24 @@ Liegt etwa `Film.A.mkv` direkt in `complete/movies/`, prüft ArrPorter nur Datei
 
 **Ohne Extras und ohne srrDB-Eintrag** landet die lose MKV oder MP4 direkt im Transit, zum Beispiel als `<Transit>/Film.A.mkv`. Das gilt unabhängig von der Release-Gruppe. Die NFO-Pflicht und alle anderen Filter gelten weiterhin. Bei einem Fehler der srrDB-Abfrage stoppt die Übergabe.
 
-Mit passenden Untertiteln oder einer lokalen bzw. von srrDB nachgeladenen NFO entsteht ein Release-Ordner. Fehlt eine passende NFO, bleiben vorhandene NFOs im Filmordner erhalten und gelangen nicht in den Transit. Bei einem Blackhole-Import ohne Release-Titel verwendet ArrPorter für eine lose Datei den ursprünglichen Videonamen ohne Endung als Release-Namen.
+Mit passenden Untertiteln oder einer lokalen bzw. von srrDB nachgeladenen NFO entsteht ein Release-Ordner. Fehlt eine passende NFO, bleiben vorhandene NFOs im Filmordner erhalten und gelangen nicht in den Transit.
 
-Unterordner durchsucht ArrPorter nur bei einem eigenen Release-Ordner. Dafür muss der Ordnername zum Originalvideo oder einem von Radarr gemeldeten Release-Titel passen. Für Blackhole-Downloads mit kurzen Videonamen kannst du in `arrporter.conf` zusätzlich `RADARR_BLACKHOLE_BASE` auf den gemeinsamen Film-Downloadordner aus Sicht von Radarr setzen. Dann gilt jeder direkte Unterordner dieses Pfads als eigener Release-Ordner. Nutze das nur, wenn dort jeder Unterordner genau einen Download enthält.
+Für Blackhole-Downloads kannst du in `arrporter.conf` zusätzlich `RADARR_BLACKHOLE_BASE` auf den gemeinsamen Film-Downloadordner aus Sicht von Radarr setzen. Dann gilt jeder direkte Unterordner dieses Pfads als eigener Release-Ordner. Nutze das nur, wenn dort jeder Unterordner genau einen Download enthält.
+
+### Manueller Import aus dem Blackhole
+
+Ordne einen unbekannten Film beim manuellen Import in Radarr dem richtigen Bibliothekseintrag zu. Lass den ursprünglichen Ordnernamen und die Begleitdateien möglichst unverändert. ArrPorter ermittelt den Namen vor der Prüfung der Release-Gruppe in dieser Reihenfolge.
+
+1. Vollständiger Release-Name aus der Radarr-Meldung.
+2. Name des ursprünglichen Release-Ordners oder vollständiger Name der Videodatei. Ein gemeinsamer Downloadordner wie `movies` scheidet aus.
+3. Mit konfigurierter Radarr-Verbindung prüft ArrPorter die Filmhistorie, danach bei Bedarf die Warteschlange. Die Download-ID muss übereinstimmen. Einträge anderer Filme oder anderer erkennbarer Clients scheiden aus.
+4. Bei `SRRDB_CHECK=true` kann ArrPorter nach einem Titelwort und der Gruppe suchen. Die Suche übermittelt weder einen lokalen Pfad noch die CRC32. ArrPorter prüft Jahr und Gruppe, höchstens acht passende Einträge und die lokale MKV. Genau ein Treffer muss in Bytezahl und CRC32 übereinstimmen. Anschließend folgt die vollständige Prüfung einschließlich NFO und Untertiteln.
+
+Ein nicht auflösbarer Kurzname wie `gruppe-kurz_1080p.mkv` oder mehrere mögliche Zuordnungen stoppen die Übergabe. Bei gewöhnlichen losen Filmen ohne Treffer bleiben die lokalen Prüfungen aktiv. Der Filmtitel der Bibliothek und die Namen im Downloadordner bleiben erhalten.
+
+ArrPorter berücksichtigt auch `gruppe-kurz_1080p_ger.idx`, `_ger.sub` und das zugehörige `_ger_forced`-Paar. In gemeinsamen Ordnern prüft es nur passende Dateien direkt neben dem Video. Bei einem vollständigen, bisher unbestätigten Release-Ordner darf zusätzlich genau ein direkter `Subs/`-Ordner passende Untertitel enthalten. Andere Downloads bleiben außen vor.
+
+**Alter Auftrag noch offen?** Prüfe zuerst das upPollo-Protokoll, den Tracker und die Pfade in qBittorrent. Ein HTTP 200 bestätigt nur die Antwort auf die Übergabe. Lösche den Transit oder die Statusdatei nicht auf Verdacht. Die neue Version sendet alte Aufträge nicht erneut. [Cleanup prüfen](ANLEITUNG.md#5-cleanup-integriert-aktivieren)
 
 ## srrDB im Probelauf prüfen
 

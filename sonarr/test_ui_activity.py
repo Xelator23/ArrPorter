@@ -15,6 +15,13 @@ NOW = '2026-03-10T11:40:00Z'
 
 
 class ActivityTests(unittest.TestCase):
+    def test_pending_blackhole_handoff_explained(self):
+        error = 'ERROR: Blackhole: Offene Übergabe für dieselbe Videodatei.'
+        label, detail = activity._job_reason('radarr', 'error', error, {})
+        self.assertIn('offen', label)
+        self.assertIn('Keine neue Übergabe', detail)
+        self.assertNotIn('private', str(activity._job_reason('radarr', 'error', error + ' /private', {})))
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)

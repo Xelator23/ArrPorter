@@ -2,7 +2,7 @@
 
 Deine bisherigen Radarr- und Sonarr-Verbindungen behalten ihre Einstellungen und Skriptpfade. Eine zweite Verbindung brauchst du nur, wenn du tatsächlich einen weiteren Dienst betreibst, etwa **Radarr 4K** oder **Sonarr Anime**.
 
-![Vier Beispielinstanzen mit simulierten Verbindungstests](https://raw.githubusercontent.com/Xelator23/ArrPorter/v1.3.3/assets/instances.png)
+![Vier Beispielinstanzen mit simulierten Verbindungstests](https://raw.githubusercontent.com/Xelator23/ArrPorter/v1.3.4/assets/instances.png)
 
 ## Im Browser hinzufügen
 

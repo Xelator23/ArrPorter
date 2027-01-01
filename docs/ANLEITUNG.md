@@ -148,7 +148,9 @@ Im Radarr-Livebetrieb teilen sich Filmordner, Auftragsverzeichnis und Transit di
 
 Sonarr speichert die nachgeladene NFO bei den Extras des Auftrags und verlinkt sie im Livebetrieb im Staffelordner und im Transit. Eine einzelne Download-NFO bleibt in Sonarr unverändert. Im Probelauf testen beide Dienste den Abruf und die Prüfsumme, ohne die Download-NFO zu ändern. Bei einer ergänzten Datei steht im Joblog `lokal fehlend` zusammen mit der CRC32 des Originals.
 
-Bei „Kein Eintrag“ laufen die lokalen Prüfungen wie bisher weiter. Bei einem Timeout während des Verbindungsaufbaus oder Lesens wiederholt ArrPorter den betroffenen srrDB-Abruf nach zwei Sekunden einmal. Das Socket-Timeout beträgt beim ersten Versuch 15 Sekunden, beim zweiten 30 Sekunden. Scheitert auch dieser Versuch, nennt die Fehlermeldung die betroffene URL. Netzwerkfehler und unlesbare Metadaten brechen die Übergabe ab. Prüfe das Joblog, behebe die Ursache und stoße den Import-Hook erneut an. Bereits vorhandene Jobstatus werden weiterhin gegen doppelte Übergaben geschützt.
+Bei „Kein Eintrag“ laufen die lokalen Prüfungen wie bisher weiter. Für [manuelle Blackhole-Importe in Radarr](RADARR.md#manueller-import-aus-dem-blackhole) muss zuvor ein erkennbarer MKV-Kurzname eindeutig aufgelöst werden.
+
+Bei einem Timeout während des Verbindungsaufbaus oder Lesens wiederholt ArrPorter den betroffenen srrDB-Abruf nach zwei Sekunden einmal. Das Socket-Timeout beträgt beim ersten Versuch 15 Sekunden, beim zweiten 30 Sekunden. Scheitert auch dieser Versuch, nennt die Fehlermeldung die betroffene URL. Netzwerkfehler und unlesbare Metadaten brechen die Übergabe ab. Prüfe das Joblog, behebe die Ursache und stoße den Import-Hook erneut an. Bereits vorhandene Jobstatus werden weiterhin gegen doppelte Übergaben geschützt.
 
 #### Mehrere lokale NFOs
 

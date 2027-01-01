@@ -142,16 +142,17 @@ SOURCE_FOLDER=${radarr_moviefile_sourcefolder:-}
 [[ "$SOURCE_FOLDER" == /* ]] || die 'Originaler Downloadordner fehlt oder ist nicht absolut.'
 while [[ "$SOURCE_FOLDER" == */ && "$SOURCE_FOLDER" != / ]]; do SOURCE_FOLDER=${SOURCE_FOLDER%/}; done
 TRANSIT_FOLDER=${SOURCE_FOLDER##*/}
-if [[ "$SOURCE_SCOPE" != release ]]; then
-    if [[ "${RELEASE,,}" == "${VIDEO_NAME,,}" || "${RELEASE,,}" == "${TRANSIT_FOLDER,,}" ||
-          ( -z "$RELEASE" && "$SOURCE_KIND" == blackhole ) ]]; then
-        RELEASE=${VIDEO_NAME%.*}
-    fi
-fi
-if [[ -z "$RELEASE" && "$SOURCE_KIND" == blackhole ]]; then
-    SOURCE_ROOT=$(realpath -e -- "${radarr_moviefile_sourcefolder:?Blackhole-Quellordner fehlt}")
-    [[ "$SOURCE_ROOT" != / && "$ORIGINAL_PATH" == "$SOURCE_ROOT/"* && $(realpath -m -- "$ORIGINAL_PATH") == "$ORIGINAL_PATH" ]] || die 'Blackhole: Originalvideo liegt nicht eindeutig im Downloadordner.'
-    RELEASE=${SOURCE_ROOT##*/}
+export RT_RELEASE_ORIGIN=''
+if [[ "$SOURCE_KIND" == blackhole ]]; then
+    # Resolve before group/tag filtering. A short scene file name does not
+    # identify the group reliably, even when Radarr has a movie ID.
+    resolved=$(RADARR_URL="${RADARR_URL:-}" RADARR_API_KEY="${RADARR_API_KEY:-}" \
+        python3 -B -X utf8 "$SCRIPT_DIR/radarr_release.py" "$SOURCE_SCOPE")
+    RELEASE=$(jq -er .name <<<"$resolved")
+    RT_RELEASE_ORIGIN=$(jq -er .origin <<<"$resolved")
+    if [[ "$RT_RELEASE_ORIGIN" != 'Lokaler Name' ]]; then TRANSIT_FOLDER=$RELEASE; fi
+elif [[ "$SOURCE_SCOPE" != release && ( "${RELEASE,,}" == "${VIDEO_NAME,,}" || "${RELEASE,,}" == "${TRANSIT_FOLDER,,}" ) ]]; then
+    RELEASE=${VIDEO_NAME%.*}
 fi
 if [[ -z "$RELEASE" ]]; then
     [[ -n ${RADARR_URL:-} && -n ${RADARR_API_KEY:-} && ${radarr_movie_id:-} =~ ^[0-9]+$ ]] || die 'Scene-Name fehlt; Radarr-Historie nicht konfiguriert.'

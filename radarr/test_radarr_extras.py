@@ -121,18 +121,88 @@ class LooseVideoTests(unittest.TestCase):
         r.commit(self.preview, self.dst, self.manifest, self.video)
         self.assertEqual({p.name for p in self.dst.iterdir()}, wanted | {'Renamed.mkv'})
 
+    def test_loose_scene_file_keeps_underscore_pairs_and_only_its_exact_nfo(self):
+        stem = 'group-short_1080p'
+        self.event['radarr_moviefile_sourcepath'] = str(self.src / (stem + '.mkv'))
+        wanted = {stem + suffix for suffix in ('.nfo', '_ger.idx', '_ger.sub',
+                                                '_ger_forced.idx', '_ger_forced.sub')}
+        for name in wanted | {stem + '_ger.nfo', stem + '_subs.sfv', stem + '_ger_other.sub',
+                              stem + '__forced.sub', stem + '2_ger.idx', 'group-short.1080p_ger.sub',
+                              'Another.Movie/' + stem + '_ger.sub', 'Other.mkv', 'Other_ger.sub'}:
+            (self.src / name).write_bytes(name.encode())
+        manifest = self.capture()
+        self.assertEqual(manifest['sourceScope'], 'shared')
+        self.assertEqual({Path(item['path']).name for item in manifest['files']}, wanted)
+        r.commit(self.preview, self.dst, self.manifest, self.video)
+        self.assertEqual({p.name for p in self.dst.iterdir()}, wanted | {'Renamed.mkv'})
+
+    def test_loose_subtitle_matching_two_movie_stems_is_ambiguous(self):
+        (self.src / (self.original.stem + '_ger.mp4')).write_bytes(b'another movie')
+        (self.src / (self.original.stem + '_ger_forced.sub')).write_bytes(b'unknown owner')
+        with self.assertRaisesRegex(ValueError, 'mehreren Videos'):
+            self.capture()
+        self.assertFalse(any(self.preview.iterdir()))
+
     def test_unconfirmed_folder_and_subtitle_only_preserve_old_nfo(self):
         self.src = self.src / 'Another.Movie'
         self.event['radarr_moviefile_sourcepath'] = str(self.src / 'Film.mp4')
         self.event['radarr_download_client_type'] = 'SABnzbd'
         (self.src / 'Film.en.srt').write_bytes(b'English')
+        (self.src / 'Film_GER_FORCED.sup').write_bytes(b'Deutsch')
         (self.src / 'Foreign.nfo').write_bytes(b'foreign')
         (self.dst / 'old.nfo').write_bytes(b'old')
         self.assertEqual(self.capture()['sourceScope'], 'unknown')
         r.commit(self.preview, self.dst, self.manifest, self.video)
         self.assertEqual((self.dst / 'old.nfo').read_bytes(), b'old')
         self.assertTrue((self.dst / 'Film.en.srt').is_file())
+        self.assertTrue((self.dst / 'Film_GER_FORCED.sup').is_file())
         self.assertFalse((self.dst / 'Foreign.nfo').exists())
+
+    def unconfirmed_release(self):
+        self.src = self.src / 'Example.Film.2014.German.1080p.BluRay.x264-GROUP'
+        self.src.mkdir()
+        self.event.update(radarr_moviefile_sourcepath=str(self.src / 'group-short_1080p.mkv'))
+
+    def test_manual_import_reads_only_matching_subtitles_at_first_subs_level(self):
+        self.unconfirmed_release()
+        (self.src / 'SUBS' / 'nested').mkdir(parents=True)
+        (self.src / 'Other').mkdir()
+        wanted = {'group-short_1080p.nfo', 'SUBS/group-short_1080p_ger_forced.idx',
+                  'SUBS/group-short_1080p_ger_forced.sub'}
+        for name in wanted | {'SUBS/group-short_1080p.nfo', 'SUBS/other.idx', 'SUBS/other.sub',
+                              'SUBS/nested/group-short_1080p.srt', 'Other/group-short_1080p.idx'}:
+            (self.src / name).write_bytes(name.encode())
+        manifest = self.capture()
+        self.assertEqual(manifest['sourceScope'], 'unknown')
+        self.assertEqual({Path(item['path']).relative_to(self.preview).as_posix()
+                          for item in manifest['files']}, wanted)
+
+    def test_shared_root_and_unrecognized_directory_never_scan_subs(self):
+        for scope in ('shared', 'unknown'):
+            with self.subTest(scope=scope):
+                if scope == 'unknown':
+                    self.src = self.src / 'Another.Movie'
+                self.event.update(radarr_moviefile_sourcepath=str(self.src / 'short.mkv'))
+                (self.src / 'Subs').mkdir()
+                (self.src / 'Subs' / 'short_ger.srt').write_bytes(b'unrelated')
+                manifest = self.capture()
+                self.assertEqual(manifest['sourceScope'], scope)
+                self.assertFalse(manifest['files'])
+
+    @unittest.skipIf(os.name == 'nt', 'Case-sensitive filesystem required')
+    def test_manual_import_rejects_multiple_subs_directories(self):
+        self.unconfirmed_release()
+        (self.src / 'Subs').mkdir()
+        (self.src / 'subs').mkdir()
+        with self.assertRaisesRegex(ValueError, 'Mehrdeutige Schreibweise'):
+            self.capture()
+
+    @unittest.skipIf(os.name == 'nt', 'Symlink test requires Linux')
+    def test_manual_import_rejects_redirected_subs(self):
+        self.unconfirmed_release()
+        (self.src / 'Subs').symlink_to(self.dst, target_is_directory=True)
+        with self.assertRaisesRegex(ValueError, 'Symlink'):
+            self.capture()
 
     def test_confirmed_release_preserves_short_names_and_subdirectories(self):
         self.src = self.src / 'Another.Movie'

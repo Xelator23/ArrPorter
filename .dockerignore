@@ -16,6 +16,7 @@ scripts/*
 !scripts/select-service.sh
 !scripts/xrel_check.py
 !scripts/srrdb_check.py
+!scripts/srrdb_lookup.py
 !scripts/subtitle_check.py
 !scripts/nfo_repair.py
 !radarr/
@@ -24,6 +25,7 @@ radarr/*
 !radarr/radarr-uppollo.sh
 !radarr/radarr_move_extras.sh
 !radarr/radarr_extras.py
+!radarr/radarr_release.py
 !radarr/radarr_transit.py
 !radarr/uppollo_connection_test.py
 !radarr/filters.conf.example

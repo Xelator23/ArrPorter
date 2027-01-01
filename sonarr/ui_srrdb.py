@@ -25,6 +25,16 @@ _REFERENCE_ERRORS = {
     'Dateiliste files fehlt.', 'Dateiliste archived-files fehlt.',
     'Keine prüfbare Videodatei im Release-Eintrag.', 'Metadaten überschreiten das Größenlimit.',
     'Doppelte Dateipfade im Transitplan.', 'Direkte Übergabe erfordert genau eine Datei.',
+    'Ungültige Antwort auf die Release-Suche.', 'Unvollständige Trefferliste bei der Release-Suche.',
+    'Release-Name im Suchergebnis fehlt.', 'Unsicherer Release-Name im Suchergebnis.',
+    'Zu viele mögliche Releases für eine eindeutige MKV-Zuordnung.',
+    'Unvollständige Dateiliste bei der Release-Suche.', 'Keine reguläre MKV für die Release-Suche.',
+    'MKV-Größe oder CRC32 bei der Release-Suche nicht prüfbar.',
+    'Keine eindeutige Haupt-MKV bei der Release-Suche.', 'Release-Details eines Suchtreffers fehlen.',
+    'Keine MKV mit passender Größe in den Suchtreffern.', 'MKV während der Release-Suche verändert.',
+    'CRC32 der MKV stimmt mit keinem Suchtreffer überein.', 'Mehrere Releases mit gleicher MKV-Größe und CRC32.',
+    'Release-Suche oder Lesen der MKV fehlgeschlagen.',
+    'Bestätigter Suchtreffer bei der Abschlussprüfung nicht mehr verfügbar.',
 }
 _NFO_ERRORS = {
     'NFO-Dateien in unterschiedlichen Ordnern.', 'Unsichere lokale NFO-Datei.',

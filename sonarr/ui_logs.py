@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 import stat
 
-from ui_activity import JOB, STAMP, client_text
+from ui_activity import BLACKHOLE_ERRORS, JOB, STAMP, client_text
 from ui_srrdb import srrdb_reason
 
 
@@ -89,6 +89,7 @@ _PUBLIC = re.compile(
     r'Quelle: (?:blackhole|torrent|usenet); Client-Typ: (?:usenet ?blackhole|qbittorrent|sabnzbd|nzbget)'
     r'|(?:Sonarr-Hintergrundprozess|Automatischer Cleanup) (?:läuft bereits|deaktiviert oder Probelauf aktiv)\.'
     r'|Extras: \d+ aktuelle Dateien übernommen\.'
+    r'|Blackhole: Release ermittelt über (?:Radarr|Downloadordner|Dateiname|Radarr-API|srrDB-CRC32|Lokaler Name)\.'
     r'|Extras: Quellpfad gesichert\. Warte auf On Import Complete\.'
     r'|Extras: Übernehme die gesicherten Extras aus den Einzelmeldungen\.'
     r'|Extras: Verifizierte Sicherung aus der Einzelmeldung verwendet; Originalordner inzwischen entfernt\.'
@@ -157,6 +158,8 @@ _KIND = re.compile(r'(?:ERROR|WARNING|SKIP|CHECK OK|PLAN OK|QUEUED|DRY RUN OK|Tr
 
 
 def _public(body, job):
+    if body.startswith('ERROR: Blackhole: ') and body.removeprefix('ERROR: Blackhole: ') in BLACKHOLE_ERRORS:
+        return body
     if _PUBLIC.fullmatch(body):
         return body
     match = _LABEL.match(body)

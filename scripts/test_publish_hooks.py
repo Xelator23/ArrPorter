@@ -9,15 +9,21 @@ from unittest.mock import patch
 
 import publish_hooks as hooks
 
+LOOKUP_FILES = {'scripts/srrdb_lookup.py', 'radarr/radarr_release.py'}
+
 
 class ManifestTests(unittest.TestCase):
     def test_installed_manifests_are_pinned_to_known_predecessors(self):
-        pre_nfo = set(hooks.FILES) - {'scripts/nfo_repair.py'}
+        pre_lookup = set(hooks.FILES) - LOOKUP_FILES
+        pre_nfo = pre_lookup - {'scripts/nfo_repair.py'}
         for patch_number in range(6):
             old = hooks.installed_files(f'1.2.{patch_number}-0123456789abcdef')
             self.assertEqual(set(old), pre_nfo if patch_number >= 4 else pre_nfo - {'scripts/subtitle_check.py'})
         self.assertEqual(set(hooks.installed_files('1.3.0-c2e5350a4cf666a8')), pre_nfo)
-        for snapshot in ('1.3.0-0123456789abcdef', '1.3.1-c2e5350a4cf666a8', '2.0.0-0123456789abcdef'):
+        for snapshot in ('1.3.1-1d02f80f4a5f460f', '1.3.2-68ac5aa06b49299c', '1.3.3-5d078636262e306a'):
+            self.assertEqual(set(hooks.installed_files(snapshot)), pre_lookup)
+        for snapshot in ('1.3.0-0123456789abcdef', '1.3.1-c2e5350a4cf666a8',
+                         '1.3.3-5d078636262e306b', '2.0.0-0123456789abcdef'):
             self.assertEqual(hooks.installed_files(snapshot), hooks.FILES)
 
     def test_runtime_allowlist_and_deterministic_names(self):
@@ -28,6 +34,7 @@ class ManifestTests(unittest.TestCase):
         self.assertIn('scripts/auto_cleanup.py', data)
         self.assertIn('scripts/subtitle_check.py', data)
         self.assertIn('scripts/nfo_repair.py', data)
+        self.assertTrue(LOOKUP_FILES <= data.keys())
         for name in data:
             self.assertTrue(name == 'VERSION' or name.endswith(('.py', '.awk', '.sh')))
             self.assertNotIn(Path(name).name, {'publish_hooks.py', 'recovery_ui.py', 'setup.sh', 'cleanup.sh'})
@@ -72,12 +79,15 @@ class PublishTests(unittest.TestCase):
         self.assertIn('WARNUNG', output.getvalue())
         self.assertNotIn('private-sentinel', output.getvalue())
 
-    def install_snapshot(self, version, *, with_subtitles=False):
+    def install_snapshot(self, version, *, with_subtitles=False, with_nfo=False):
         # Generate the directory name from the actual fixture files. A matching
         # digest alone must not make an invalid version/file combination valid.
         data = hooks.contents(self.root)
         data['VERSION'] = (version + '\n').encode()
-        del data['scripts/nfo_repair.py']
+        for name in LOOKUP_FILES:
+            del data[name]
+        if not with_nfo:
+            del data['scripts/nfo_repair.py']
         if not with_subtitles:
             del data['scripts/subtitle_check.py']
         folder = self.config / 'versions' / hooks.release_name(data)
@@ -104,6 +114,9 @@ class PublishTests(unittest.TestCase):
                 self.assertEqual((self.live / 'VERSION').read_bytes(), b'1.3.0\n')
                 self.assertTrue((self.live / 'scripts/subtitle_check.py').is_file())
                 self.assertTrue((self.live / 'scripts/nfo_repair.py').is_file())
+                for name in LOOKUP_FILES:
+                    self.assertTrue((self.live / name).is_file())
+                    self.assertFalse((old / name).exists())
                 self.assertFalse((old / 'scripts/nfo_repair.py').exists())
                 self.assertEqual((old / 'VERSION').read_text().strip(), version)
                 self.assertEqual((old / 'scripts/subtitle_check.py').exists(), patch_number >= 4)
@@ -117,6 +130,11 @@ class PublishTests(unittest.TestCase):
                 self.skipped()
                 self.assertEqual(self.live.resolve(), old)
                 self.live.unlink()
+
+    def test_unknown_133_build_cannot_claim_the_old_file_list(self):
+        old = self.install_snapshot('1.3.3', with_subtitles=True, with_nfo=True)
+        self.skipped()
+        self.assertEqual(self.live.resolve(), old)
 
     def test_legacy_snapshot_still_requires_matching_digest_and_version(self):
         old = self.install_snapshot('1.2.3')

@@ -24,6 +24,14 @@ def transcript(data):
 
 
 class TranscriptTests(unittest.TestCase):
+    def test_release_lookup_and_previous_submission_diagnostics(self):
+        for line in ('Blackhole: Release ermittelt über srrDB-CRC32.',
+                     'Blackhole: Release ermittelt über Downloadordner.',
+                     'ERROR: Blackhole: Offene Übergabe für dieselbe Videodatei.',
+                     'ERROR: srrDB: Mehrere Releases mit gleicher MKV-Größe und CRC32.'):
+            self.assertEqual(logs._public(line, JOB), line)
+            self.assertNotIn('private', logs._public(line + ' /private/movie', JOB))
+
     def test_radarr_import(self):
         lines = [
             START, NOW + 'Quelle: blackhole; Client-Typ: usenet blackhole',

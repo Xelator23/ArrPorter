@@ -22,6 +22,21 @@ import zlib
 class Fixture:
     def open(self, url, timeout):
         url = url.full_url if isinstance(url, urllib.request.Request) else url
+        if os.getenv('MOCK_MANUAL'):
+            release = os.environ['MOCK_MANUAL']
+            stem = 'scene-short_1080p'
+            if url == 'https://api.srrdb.com/v1/search/example/scene':
+                assert os.environ.get('MOCK_DISCOVER') == 'true'
+                return io.BytesIO(json.dumps({'resultsCount': 1, 'results': [{'release': release}]}).encode())
+            if url == f'https://www.srrdb.com/download/file/{release}/{stem}.nfo':
+                return io.BytesIO(b'original\n')
+            assert url == f'https://api.srrdb.com/v1/details/{release}', url
+            def file(name, data):
+                return dict(name=name, crc=f'{zlib.crc32(data):08X}', size=len(data))
+            subs = [file(f'Subs/{stem}_ger{tag}.{ext}', (tag + ext).encode())
+                    for tag in ('', '_forced') for ext in ('idx', 'sub')]
+            return io.BytesIO(json.dumps({'name': release, 'files': [file(stem+'.nfo', b'original\n'), *subs],
+                                          'archived-files': [file(stem+'.mkv', b'video fixture\n')]}).encode())
         if url.startswith(('https://api.xrel.to/v2/', 'https://api-alternate.xrel.top/v2/')):
             assert os.getenv('MOCK_XREL_CANONICAL'), url
             if os.getenv('MOCK_XREL_REQUESTS'):
@@ -532,5 +547,54 @@ echo 'PASS: required NFO restored into directory layout for direct-MKV group'
   [[ ! -e "$ROOT/media/Other.Movie" && ! -e "$ROOT/media/another.nfo" ]]
   [[ $(cat "$radarr_moviefile_sourcefolder/Other.Movie/foreign.nfo") == 'wrong film' ]]
   echo 'PASS: verified srrDB replacement reaches library and transit for a loose file'
+)
+(
+  export radarr_download_client_type='Usenet Blackhole' radarr_movie_title='Example Saga 3: Ending'
+  export radarr_movie_year=2014 radarr_moviefile_releasegroup=SCENE
+  export MOCK_MANUAL='Example.Saga.Ends.2014.German.1080p.BluRay.x264-SCENE'
+  export radarr_movie_path="$ROOT/manual-media" radarr_moviefile_path="$ROOT/manual-media/Renamed.mkv"
+  mkdir "$radarr_movie_path"
+  printf 'video fixture\n' > "$radarr_moviefile_path"
+  unset radarr_moviefile_scenename radarr_release_title radarr_download_client_release_title
+  for mode in folder search; do
+    setup_case manual_"$mode"
+    if [[ $mode == folder ]]; then
+      export radarr_moviefile_sourcefolder="$ROOT/manual/$MOCK_MANUAL"
+      unset MOCK_DISCOVER
+    else
+      export radarr_moviefile_sourcefolder="$ROOT/manual/movies"
+      export MOCK_DISCOVER=true
+    fi
+    mkdir -p "$radarr_moviefile_sourcefolder"
+    stem=scene-short_1080p
+    export radarr_moviefile_sourcepath="$radarr_moviefile_sourcefolder/$stem.mkv"
+    printf 'changed\n' > "$radarr_moviefile_sourcefolder/$stem.nfo"
+    for tag in '' _forced; do
+      for ext in idx sub; do
+        printf '%s%s' "$tag" "$ext" > "$radarr_moviefile_sourcefolder/${stem}_ger$tag.$ext"
+      done
+    done
+    dest="$ROOT/transit-$CASE/$MOCK_MANUAL"
+    before=$(wc -l < "$MOCK_CALLS")
+    bash "$HERE/radarr-import-chain.sh"
+    [[ $(wc -l < "$MOCK_CALLS") == "$((before+1))" ]]
+    jq -e --arg dest "$dest" '.Path == $dest' "$MOCK_CAPTURE" >/dev/null
+    [[ "$dest/$stem.mkv" -ef "$radarr_moviefile_path" && "$dest/$stem.nfo" -ef "$radarr_movie_path/$stem.nfo" ]]
+    cmp <(printf 'original\n') "$dest/$stem.nfo"
+    [[ $(find "$dest/Subs" -type f | wc -l) == 4 ]]
+    grep -Fq '6 Dateinamen' "$ROOT/transit-$CASE/_logs/"*.log
+    echo "PASS: manual import via $mode uses the confirmed folder, verified NFO and both subtitle pairs"
+  done
+  # A previous partial handoff with another download ID remains protected.
+  prior=("$ROOT/transit-$CASE/_state/"*.json)
+  setup_case manual_previous
+  mkdir -p "$ROOT/transit-$CASE/_state"
+  jq --arg old "$stem" --arg path "$ROOT/transit-$CASE/$stem" \
+    '.release=$old | .transitFolder=$old | .path=$path' "$prior" > "$ROOT/transit-$CASE/_state/${prior##*/}"
+  export radarr_download_id='different-id'
+  if bash "$HERE/radarr-import-chain.sh"; then exit 1; fi
+  [[ $(wc -l < "$MOCK_CALLS") == "$((before+1))" ]]
+  grep -Fq 'Offene Übergabe für dieselbe Videodatei' "$ROOT/transit-$CASE/_logs/"*.log
+  echo 'PASS: new download ID cannot bypass an unresolved handoff'
 )
 echo 'All offline tests passed.'

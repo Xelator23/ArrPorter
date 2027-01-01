@@ -49,25 +49,45 @@ def matches_video(path, video):
     stem, name = video.stem.casefold(), path.stem.casefold()
     if name == stem:
         return True
-    if path.suffix.lower() == '.nfo' or not name.startswith(stem + '.'):
+    if path.suffix.lower() == '.nfo' or not name.startswith((stem + '.', stem + '_')):
         return False
-    # Allow subtitle tags such as .de.forced, never an arbitrary title prefix.
-    tags = name[len(stem) + 1:].split('.')
+    # Split only the tags (.de.forced or _ger_forced), never the movie stem.
+    tags = name[len(stem) + 1:].replace('_', '.').split('.')
     return all(tag in {'de', 'deu', 'ger', 'german', 'en', 'eng', 'english',
                        'forced', 'default', 'sdh', 'cc', 'hi', 'full'} for tag in tags)
 
-def scan(root, single_video=None):
+def scan(root, single_video=None, *, scope='release'):
     result = []
+    others = []
+    allow_subs = False
+    if single_video and scope == 'unknown':
+        from radarr_release import full_release
+        allow_subs = full_release(single_video.parent.name)
     def fail(error):
         raise error
     for directory, dirs, names in os.walk(root, followlinks=False, onerror=fail):
         if single_video:
-            dirs.clear()
-            names = [name for name in names if matches_video(Path(name), single_video)]
+            # An unconfirmed release may contain Subs right beside the MKV.
+            # Never descend from a shared download root or below Subs itself.
+            if allow_subs and Path(directory) == root:
+                dirs[:] = [name for name in dirs if name.casefold() == 'subs']
+                require(len(dirs) <= 1, 'Mehrdeutige Schreibweise des Untertitelordners Subs.')
+            else:
+                dirs.clear()
+            # Film_ger.sub could also belong to a neighbouring Film_ger.mkv.
+            others.extend(p for p in map(Path, names) if p.suffix.lower() in {'.mkv', '.mp4'}
+                          and Path(directory)/p != single_video)
         require(not any((Path(directory)/d).is_symlink() for d in dirs), 'Symlink im Extras-Verzeichnis')
         for name in names:
             p = Path(directory)/name
             if p.suffix.lower() in EXTS:
+                if single_video:
+                    if p.parent != root and p.suffix.lower() == '.nfo':
+                        continue
+                    if not matches_video(p, single_video):
+                        continue
+                    require(not any(matches_video(p, other) for other in others),
+                            'Begleitdatei passt zu mehreren Videos: ' + name)
                 require(p.is_file() and not p.is_symlink(), 'Extra ist keine reguläre Datei')
                 result.append(p)
     if single_video:
@@ -94,7 +114,7 @@ def undo_subtitle(target, identity, value):
 def sync(source, dest, manifest, video=None, *, scope='release', single_video=None, subtitle_rollback=None):
     source, dest = Path(source), Path(dest)
     validate_roots(source, dest)
-    current = scan(source, single_video)
+    current = scan(source, single_video, scope=scope)
     if subtitle_rollback is not None:
         # A separate, rollback-capable operation owns the duplicate NFOs.
         current = [p for p in current if p.suffix.lower() != '.nfo']
