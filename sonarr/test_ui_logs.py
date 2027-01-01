@@ -90,6 +90,12 @@ class TranscriptTests(unittest.TestCase):
         self.assertIn('Sicherung', public[2])
         self.assertNotIn('private', str(public))
 
+    def test_srrdb_transit_case_confirmation_hides_the_raw_name(self):
+        body = 'srrDB: Schreibweise für den Transitordner bestätigt: "private-name".'
+        public = transcript((NOW + body).encode())['lines']
+        self.assertIn('Schreibweise für den Transitordner bestätigt', public[0])
+        self.assertNotIn('private', public[0])
+
     def test_srrdb_job_log_explains_the_conflict_without_paths(self):
         prefix = 'ERROR: srrDB: Mehrdeutige NFO-Zuordnung unter '
         rows = [prefix + '..', NOW + prefix + '/private.',

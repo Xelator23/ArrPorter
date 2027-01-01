@@ -9,8 +9,8 @@ import struct
 import sys
 import tempfile
 import time
-from urllib.error import URLError
-from urllib.parse import quote
+from urllib.error import HTTPError, URLError
+from urllib.parse import quote, unquote
 from urllib.request import HTTPRedirectHandler, build_opener
 import zlib
 
@@ -21,6 +21,8 @@ from subtitle_check import (SUB_FILES, WARNING as SUBTITLE_WARNING, archive_memb
 VIDEOS = {'.mkv', '.mp4'}
 MEDIA = VIDEOS | SUB_FILES | {'.nfo'}
 LIMIT = 4 * 1024 * 1024
+API = 'https://api.srrdb.com'
+DETAILS = '/v1/details/'
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -38,6 +40,9 @@ def fetch(url):
                 raise ValueError('srrDB: Metadaten überschreiten das Größenlimit.')
             return data
         except (OSError, http.client.HTTPException) as error:
+            if isinstance(error, HTTPError) and error.code == 302 and url.startswith(API + DETAILS):
+                # Only the release lookup can validate the spelling against the original request.
+                raise
             cause = error.reason if isinstance(error, URLError) else error
             if isinstance(cause, TimeoutError) and attempt < len(timeouts):
                 print(f'srrDB: Zeitüberschreitung beim Abruf von {url}. Neuer Versuch in 2 Sekunden.',
@@ -169,18 +174,41 @@ def subs_members(data):
     return members
 
 
-def reference(release, read, *, ignored_samples=None):
+def _details(release, read):
+    """Allow one spelling correction. Never open an arbitrary Location URL."""
     part = quote(release, safe='')
-    try:
-        details = json.loads(read('https://api.srrdb.com/v1/details/' + part))
-    except (json.JSONDecodeError, UnicodeDecodeError) as error:
-        raise ValueError('srrDB: Ungültige API-Antwort. Keine Übergabe an upPollo.') from error
-    if details == []:
+    for redirected in (False, True):
+        try:
+            details = json.loads(read(API + DETAILS + part))
+        except HTTPError as error:
+            with error:
+                location = (error.headers or {}).get('Location', '').removeprefix(API)
+                target = location.removeprefix(DETAILS)
+                if (error.code != 302 or redirected or not location.startswith(DETAILS)
+                        or not target.isascii() or target.lower() != part.lower()
+                        or unquote(target) == release):
+                    raise ValueError(f'srrDB: Abruf fehlgeschlagen (HTTP {error.code}).') from None
+                part = target
+                continue
+        except (json.JSONDecodeError, UnicodeDecodeError) as error:
+            raise ValueError('srrDB: Ungültige API-Antwort. Keine Übergabe an upPollo.') from error
+        if details == [] and not redirected:
+            return None
+        if not isinstance(details, dict) or not isinstance(details.get('name'), str):
+            raise ValueError('srrDB: Unerwartete Antwort auf die Release-Abfrage.')
+        # A redirect must lead to the exact record promised. A direct 200
+        # can itself supply the canonical spelling of the requested name.
+        if (details['name'] != unquote(part)
+                and (redirected or quote(details['name'], safe='').lower() != part.lower())):
+            raise ValueError(f'srrDB: Release-Name erwartet {details["name"]!r}, geplant {unquote(part)!r}.')
+        return details
+
+
+def reference(release, read, *, ignored_samples=None):
+    details = _details(release, read)
+    if details is None:
         return None
-    if not isinstance(details, dict) or not isinstance(details.get('name'), str):
-        raise ValueError('srrDB: Unerwartete Antwort auf die Release-Abfrage.')
-    if details['name'] != release:
-        raise ValueError(f'srrDB: Release-Name erwartet {details["name"]!r}, geplant {release!r}.')
+    part = quote(details['name'], safe='')
     expected = {}
     archives = set()
     for key in ('files', 'archived-files'):
@@ -223,14 +251,15 @@ def reference(release, read, *, ignored_samples=None):
     # used for matching the extracted subtitles and their archive markers.
     names = subtitle_path_map(archives | {p for p in expected if p.suffix.lower() in SUB_FILES})
     return ({names.get(p, p): crc for p, crc in expected.items()},
-            {names.get(p, p) for p in archives})
+            {names.get(p, p) for p in archives}, details['name'])
 
 
 def check(release, folder, files, read=None, *, direct_candidate=False, mkv_plan=None, enabled='true',
-          nfo_duplicates=None):
+          nfo_duplicates=None, transit_plan=None):
     """Same validation as check_release for callers that don't need the lookup status."""
     report, replacements, _ = check_release(release, folder, files, read, direct_candidate=direct_candidate,
-                                            mkv_plan=mkv_plan, enabled=enabled, nfo_duplicates=nfo_duplicates)
+                                            mkv_plan=mkv_plan, enabled=enabled, nfo_duplicates=nfo_duplicates,
+                                            transit_plan=transit_plan)
     return report, replacements
 
 
@@ -308,7 +337,7 @@ def _duplicate_nfos(actual, expected):
 
 
 def check_release(release, folder, files, read=None, *, direct_candidate=False, mkv_plan=None, enabled='true',
-                  nfo_duplicates=None):
+                  nfo_duplicates=None, transit_plan=None):
     """Publish names and duplicate plans only after every check succeeds."""
     if enabled == 'false':
         return 'srrDB: Abgleich deaktiviert. Weiter mit lokalen Prüfungen.', {}, False
@@ -319,7 +348,7 @@ def check_release(release, folder, files, read=None, *, direct_candidate=False, 
     reference_data = reference(release, read, ignored_samples=ignored_samples)
     if reference_data is None:
         return f'srrDB: Kein Eintrag für {release}. Übergabe mit lokalen Prüfungen.', {}, False
-    expected, archives = reference_data
+    expected, archives, reference_name = reference_data
     actual = {relative(name): Path(source) for name, source in files.items()}
     if len(actual) != len(files):
         raise ValueError('srrDB: Doppelte Dateipfade im Transitplan.')
@@ -359,8 +388,11 @@ def check_release(release, folder, files, read=None, *, direct_candidate=False, 
     checksums = {renames.get(path, path): crc for path, crc in local.items()}
     problems = []
     requested_nfos = {}
-    if folder is not None and folder != release:
-        problems.append(f'Release-Ordner erwartet {release!r}, geplant {folder!r}')
+    # Keep the original root for the download and library. Only a caller that
+    # can persist the verified transit name may accept an alternate spelling.
+    rename_folder = folder is not None and (folder != reference_name or release != reference_name)
+    if rename_folder and (transit_plan is None or quote(folder, safe='').lower() != quote(reference_name, safe='').lower()):
+        problems.append(f'Release-Ordner erwartet {reference_name!r}, geplant {folder!r}')
     for path in sorted(expected.keys() - checksums.keys()):
         if expected[path] is None and path.suffix.lower() not in SUB_FILES:
             problems.append(f'CRC32-Referenz fehlt: {path}')
@@ -387,7 +419,12 @@ def check_release(release, folder, files, read=None, *, direct_candidate=False, 
         raise ValueError('srrDB: ' + '; '.join(problems) + '. Keine Übergabe an upPollo.')
     validate_subtitles({renames.get(p, p): actual[name] for p, name in projected.items()}, local_only)
     replacements = {}
-    messages = [f'srrDB: Sample übersprungen: {path}' for path in sorted(ignored_samples)]
+    messages = []
+    if rename_folder:
+        messages.append(f'srrDB: Schreibweise für den Transitordner bestätigt: "{reference_name}".')
+    elif reference_name != release:
+        messages.append(f'srrDB: Schreibweise der Referenz bestätigt: "{release}" -> "{reference_name}".')
+    messages.extend(f'srrDB: Sample übersprungen: {path}' for path in sorted(ignored_samples))
     overrides = {str(name): str(path) for name, path in subtitles.items()}
     for path, target in renames.items():
         name = projected[path]
@@ -406,7 +443,7 @@ def check_release(release, folder, files, read=None, *, direct_candidate=False, 
         if reuse:
             name, data = candidate
         else:
-            url = f'https://www.srrdb.com/download/file/{quote(release, safe="")}/{quote(path.as_posix())}'
+            url = f'https://www.srrdb.com/download/file/{quote(reference_name, safe="")}/{quote(path.as_posix())}'
             try:
                 data = read(url)
             except (OSError, ValueError) as error:
@@ -426,6 +463,8 @@ def check_release(release, folder, files, read=None, *, direct_candidate=False, 
             messages.append(f'srrDB: Original-NFO geladen und geprüft: {path} ({previous}, Original {crc:08X}).')
         if group:
             messages.append(f'srrDB: {len(group)} lokale NFO-Dateien geprüft, ein Original geplant.')
+    if rename_folder:
+        transit_plan.update(release=reference_name, transitFolder=reference_name)
     if overrides:
         mkv_plan.update(overrides)
     if duplicates:
@@ -435,5 +474,5 @@ def check_release(release, folder, files, read=None, *, direct_candidate=False, 
         messages.append(f'srrDB: Dateien mit bestätigter CRC32: {verified}. Nur lokal geprüfte Untertiteldateien: {len(local_only)}.')
         messages.append(SUBTITLE_WARNING)
     else:
-        messages.append(f'srrDB OK: {release}, {len(expected)} Dateinamen, Pfade und CRC32-Prüfsummen stimmen überein.')
+        messages.append(f'srrDB OK: {reference_name}, {len(expected)} Dateinamen, Pfade und CRC32-Prüfsummen stimmen überein.')
     return '\n'.join(messages), replacements, True

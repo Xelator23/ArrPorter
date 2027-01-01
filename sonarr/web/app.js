@@ -253,6 +253,9 @@ function mergedJobs() {
     const row = {...existing, ...report, service: 'sonarr', recovery: !resolved};
     if (existing?.title) row.title = existing.title;
     if (resolved) Object.assign(row, existing, {message: existing.message});
+    row.season ??= existing?.season ?? report.season;
+    // Only verified recovery reports have an expected episode count.
+    if (Number.isInteger(report.expected) && report.expected > 0) row.releaseType = 'SeasonPack';
     all.set(key, row);
   }
   return Array.from(all.values()).sort((a, b) => (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0));
@@ -303,7 +306,20 @@ function title(job) {
 }
 
 function season(job) {
-  return Number.isInteger(job.season) ? 'Staffel ' + job.season : '';
+  if (job.service !== 'sonarr') return '';
+  const label = Number.isInteger(job.season) ? 'Staffel ' + job.season : '';
+  const prefix = label ? label + ' ' : '';
+  if (job.releaseType === 'SeasonPack') return label ? prefix + 'Pack' : 'Staffelpack';
+  const numbers = job.episodeNumbers;
+  if (!numbers?.length) {
+    if (job.releaseType === 'SingleEpisode') return prefix + 'Einzelfolge';
+    if (job.releaseType === 'MultiEpisode') return prefix + 'Mehrere Folgen';
+    return label;
+  }
+  if (numbers.length === 1) return prefix + 'Folge ' + numbers[0];
+  const last = numbers[numbers.length - 1];
+  const range = last - numbers[0] === numbers.length - 1;
+  return prefix + 'Folgen ' + (range ? numbers[0] + '–' + last : numbers.join(', '));
 }
 
 function poster(job) {
@@ -325,7 +341,7 @@ function jobRow(job) {
   const clientHint = job.source === 'Blackhole' && job.client && sourceRule(job)?.kind !== 'client'
     && origin(job).toLowerCase() !== job.client.toLowerCase() ? job.client : '';
   const art = poster(job);
-  const details = [job.issue, season(job), job.videos ? count(job.videos, 'Video', 'Videos') : '',
+  const details = [season(job), job.issue, job.videos ? count(job.videos, 'Video', 'Videos') : '',
     Number.isFinite(job.sizeBytes) ? bytes(job.sizeBytes).join(' ') : '', job.recovery ? 'Staffelprüfung' : ''].filter(Boolean);
   if (!details.length) details.push(job.service === 'radarr' ? 'Film' : 'Serie');
   const name = span('ap-grow', span('jt', title(job)), span('js', details.join(' · '),

@@ -41,6 +41,39 @@ class FetchTests(unittest.TestCase):
         opener.return_value.open.assert_called_once()
         sleep.assert_not_called()
 
+    @patch('srrdb_check.build_opener')
+    def test_only_one_same_api_case_redirect(self, opener):
+        request = opener.return_value.open
+        path = '/v1/details/MOVIE-G'
+        for location in ('', '/v1/details/Movie-G', '/v1/details/Other-G', '/v1/details/MOVIE-G/',
+                         'https://other.invalid' + path, 'http://api.srrdb.com' + path,
+                         '//api.srrdb.com' + path, 'https://api.srrdb.com@other.invalid' + path,
+                         path + '?token=private', path + '#fragment', '/v1/details/%4DOVIE-G'):
+            with self.subTest(location=location):
+                request.reset_mock()
+                request.side_effect = HTTPError(self.url, 302, 'Found', {'Location': location}, None)
+                with self.assertRaisesRegex(ValueError, 'HTTP 302') as error:
+                    check('Movie-G', 'Movie-G', {})
+                self.assertNotIn('private', str(error.exception))
+                request.assert_called_once()
+        for response, message in ((HTTPError(self.url, 302, 'Found', {'Location': self.url}, None), 'HTTP 302'),
+                                  (io.BytesIO(b'[]'), 'Unerwartete Antwort'),
+                                  (io.BytesIO(b'{"name":"Movie-G"}'), 'Release-Name erwartet')):
+            with self.subTest(message=message):
+                request.reset_mock()
+                request.side_effect = [HTTPError(self.url, 302, 'Found', {'Location': path}, None), response]
+                with self.assertRaisesRegex(ValueError, message):
+                    check('Movie-G', 'Movie-G', {})
+                self.assertEqual(request.call_count, 2)
+
+    @patch('srrdb_check.build_opener')
+    def test_file_downloads_still_reject_redirects(self, opener):
+        url = 'https://www.srrdb.com/download/file/Movie-G/movie.nfo'
+        opener.return_value.open.side_effect = HTTPError(url, 302, 'Found', {'Location': self.url}, None)
+        with self.assertRaisesRegex(ValueError, 'HTTP Error 302'):
+            fetch(url)
+        opener.return_value.open.assert_called_once()
+
 
 def block(kind, payload=b'', flags=0):
     return struct.pack('<HBHH', kind * 257, kind, flags, 7 + len(payload)) + payload
@@ -92,6 +125,45 @@ class CheckTests(unittest.TestCase):
 
     def test_all_present(self):
         self.assertIn('4 Dateinamen', self.run_check())
+
+    def test_canonical_case_for_srr_and_nfo_only_committed_after_verification(self):
+        original = 'MOVIE-G'
+        files = {k: v for k, v in self.files.items() if not k.endswith('.nfo')}
+        plan = dict(release=original, transitFolder=original, root='/download/MOVIE-G')
+        def read(url):
+            if url.endswith('/details/' + original):
+                target = 'https://api.srrdb.com/v1/details/Movie-G'
+                raise HTTPError(url, 302, 'Found', {'Location': target}, None)
+            return self.read(url)  # Asserts exact spelling in both /download/file URLs.
+        self.details['files'][0]['crc'] = '00000000'
+        with self.assertRaisesRegex(ValueError, 'CRC32 der geladenen NFO'):
+            check(original, original, files, read, transit_plan=plan)
+        self.assertEqual((plan['release'], plan['transitFolder']), (original, original))
+        self.details['files'][0]['crc'] = '352441C2'
+        report, replacements = check(original, original, files, read, transit_plan=plan)
+        self.assertIn('Schreibweise für den Transitordner', report)
+        self.assertEqual(replacements, {'movie.nfo': b'abc'})
+        self.assertEqual(plan, dict(release='Movie-G', transitFolder='Movie-G', root='/download/MOVIE-G'))
+
+    def test_folder_case_only_and_direct_file_without_folder(self):
+        plan = {}
+        check('Movie-G', 'movie-g', self.files, self.read, transit_plan=plan)
+        self.assertEqual(plan, dict(release='Movie-G', transitFolder='Movie-G'))
+        plan.clear()
+        with self.assertRaisesRegex(ValueError, 'Release-Ordner erwartet'):
+            check('Movie-G', 'Another-G', self.files, self.read, transit_plan=plan)
+        self.assertFalse(plan)
+        self.details['files'] = []
+        video = {'movie.mkv': self.files['movie.mkv']}
+        def read(url):
+            return json.dumps(self.details).encode()
+        check('movie-g', 'movie-g', video, read, transit_plan=plan, direct_candidate=True)
+        self.assertFalse(plan)
+        check('movie-g', 'movie-g', video, read, transit_plan=plan)
+        self.assertEqual(plan, dict(release='Movie-G', transitFolder='Movie-G'))
+        self.details['name'] = 'Different-G'
+        with self.assertRaisesRegex(ValueError, 'Release-Name erwartet'):
+            check('movie-g', 'movie-g', video, read, transit_plan={})
 
     def test_srr_uses_exact_download_url_and_canonical_transit_folder(self):
         self.details['files'][2]['name'] = 'SUBS/movie.srr'

@@ -230,6 +230,78 @@ class ActivityTests(unittest.TestCase):
         self.assertEqual((service['latestAt'], service['cleanupAt'], service['cleanupStatus']),
                          (row['updatedAt'], NOW, 'ok'))
 
+    def test_skipped_sonarr_episode_has_number_without_plan(self):
+        self.save(self.folder / 'latest-event.json', sonarr_eventtype='Download',
+                  sonarr_episodefile_seasonnumber='03', sonarr_episodefile_episodenumbers='011',
+                  sonarr_episodefile_episodeids='8924', sonarr_release_releasetype='SingleEpisode',
+                  sonarr_release_title='Serie.S03E59.German', sonarr_series_title='Serie')
+        (self.sonarr / '_logs' / (JOB + '.log')).write_text('SKIP: Test\n', encoding='utf-8')
+        row, = activity.snapshot(self.bases)['jobs']
+        self.assertEqual((row['status'], row['season'], row['episodeNumbers']), ('skipped', 3, [11]))
+        self.assertEqual(row['releaseType'], 'SingleEpisode')
+        self.assertNotIn('8924', json.dumps(row))
+
+    def test_sonarr_release_kind_survives_without_episode_number(self):
+        for kind in ('SingleEpisode', 'SeasonPack', 'MultiEpisode', 'secret'):
+            with self.subTest(kind=kind):
+                self.save(self.folder / 'latest-event.json', sonarr_release_releasetype=kind,
+                          sonarr_release_seasonnumber='03', sonarr_episodefile_episodeids='157')
+                row, = activity.snapshot(self.bases)['jobs']
+                self.assertEqual(row['season'], 3)
+                self.assertEqual(row['releaseType'], None if kind == 'secret' else kind)
+                self.assertNotIn('episodeNumbers', row)
+
+    def test_sonarr_pack_overrides_one_file_even_in_recovery(self):
+        self.save(self.folder / 'latest-event.json', sonarr_episodefile_seasonnumber='3',
+                  sonarr_episodefile_episodenumbers='11')
+        for filename in ('recovery-plan.json', 'plan.json'):
+            with self.subTest(filename=filename):
+                self.save(self.folder / filename, releaseType='SeasonPack', videos=[dict(relative='a.mkv')])
+                row, = activity.snapshot(self.bases)['jobs']
+                self.assertEqual((row['season'], row['releaseType']), (3, 'SeasonPack'))
+                self.assertNotIn('episodeNumbers', row)
+
+    def test_sonarr_pack_grab_must_belong_to_download_even_with_known_client(self):
+        fields = dict(sonarr_series_id='19', sonarr_download_id='abc',
+                      sonarr_download_client_type='sabnzbd', sonarr_download_client='SABnzbd')
+        self.save(self.folder / 'latest-event.json', sonarr_eventtype='Download',
+                  sonarr_episodefile_seasonnumber='3', sonarr_episodefile_episodenumbers='11', **fields)
+        for change in ({}, {'sonarr_series_id': '20'}, {'sonarr_download_id': 'other'},
+                       {'sonarr_download_client': 'other'}, {'sonarr_release_seasonnumber': '4'}):
+            with self.subTest(change=change):
+                self.save(self.folder / 'grab.json', sonarr_eventtype='Grab',
+                          sonarr_release_releasetype='SeasonPack', **{**fields, **change})
+                row, = activity.snapshot(self.bases)['jobs']
+                self.assertEqual(row['releaseType'], None if change else 'SeasonPack')
+                self.assertEqual(row.get('episodeNumbers'), [11] if change else None)
+
+    def test_sonarr_specials_multi_and_uncertain_records(self):
+        self.save(self.folder / 'grab.json', sonarr_eventtype='Grab', sonarr_release_seasonnumber='0',
+                  sonarr_release_releasetype='MultiEpisode', sonarr_release_episodenumbers='12,11|12')
+        row, = activity.snapshot(self.bases)['jobs']
+        self.assertEqual((row['season'], row['episodeNumbers']), (0, [11, 12]))
+        self.assertEqual(row['releaseType'], 'MultiEpisode')
+        for raw in ('', '1,/private/secret', '1,', '0', '8' * 300, ['secret']):
+            with self.subTest(raw=raw):
+                self.save(self.folder / 'latest-event.json', sonarr_episodefile_seasonnumber='2',
+                          sonarr_episodefile_episodenumbers=raw, sonarr_episodefile_episodeids='83,84')
+                row, = activity.snapshot(self.bases)['jobs']
+                self.assertEqual(row['season'], 2)
+                self.assertIsNone(row['releaseType'])
+                self.assertNotIn('episodeNumbers', row)
+                self.assertNotIn('secret', json.dumps(row))
+
+    def test_sonarr_legacy_release_never_shows_partial_or_conflicting_episode(self):
+        for name, season, expected in (('Show.S03E11.German', None, [11]), ('Show.S03.German', 3, None),
+                                       ('Show.S04E11', 3, None), ('Show.S03E11-E12', 3, None),
+                                       ('Show.S03E11-12', 3, None), ('Show.S03E11E12', 3, None)):
+            with self.subTest(name=name):
+                self.save(self.folder / 'latest-event.json', sonarr_episodefile_seasonnumber=season,
+                          sonarr_release_title=name)
+                row, = activity.snapshot(self.bases)['jobs']
+                self.assertEqual((row['season'], row.get('episodeNumbers')), (3, expected))
+                self.assertIsNone(row['releaseType'])
+
     def test_sonarr_uses_real_client_and_only_transit_files(self):
         self.save(self.folder / 'latest-event.json', sonarr_series_title='Beispiel',
                   sonarr_episodefile_seasonnumber='1', sonarr_download_client_type='Usenet Blackhole',
@@ -344,6 +416,8 @@ class ActivityTests(unittest.TestCase):
              'fehlgeschlagen (Versuch 1/2): HTTP Error 403: private.. Keine Übergabe an upPollo.', ['Original-NFO', 'HTTP 403']),
             ('Abruf von https://private.invalid/film.srr fehlgeschlagen (Versuch 2/2): <urlopen error timed out>.',
              ['Untertitel', 'zu lange']),
+            ('Abruf von https://private.invalid/token fehlgeschlagen (Versuch 1/2): HTTP Error 302: Found.',
+             ['Weiterleitung', 'HTTP 302']),
         )
         for service, base in self.bases.items():
             path = base / '_logs' / (JOB + '.log')

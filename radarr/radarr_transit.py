@@ -85,6 +85,11 @@ def guard(s):
     # Check entire possible destination directories, including old nested content.
     roots = {base / p.relative_to(base).parts[0] for p in paths}
     roots.add(base / s['transitFolder'])
+    for alias in s.get('transitAliases', ()):
+        old = safe_rel(alias)
+        require(len(old.parts) == 1 and old.name.lower() == s['transitFolder'].lower(),
+                'Ursprünglicher Ordner passt nicht zum Transit')
+        roots.add(base / old.name)
     for path in roots:
         require(not path.exists() and not path.is_symlink(), f'Upload-Ziel existiert bereits: {path}')
 
@@ -607,6 +612,10 @@ def dupe_matches(s, events, starts, before):
     return len(matched) == 1 and len(relevant) == 1
 
 def main():
+    with contextlib.ExitStack() as locks:
+        run(locks)
+
+def run(locks):
     mode = sys.argv[1]
     base = exact(os.environ['TRANSIT_BASE'])
     if mode == 'prepare':
@@ -632,7 +641,18 @@ def main():
         report, replacements, found = check_release(s['release'], s['transitFolder'], files,
                                                     enabled=e.get('SRRDB_CHECK', 'true'),
                                                     direct_candidate=s['transitKind'] == 'file', mkv_plan=corrections,
+                                                    transit_plan=s,
                                                     **({'nfo_duplicates': duplicates} if len(nfos) > 1 else {}))
+        if s['transitFolder'] != e['RT_FOLDER'] or s['release'] != e['RT_RELEASE']:
+            # Bash holds the original folder lock. Serialize all spellings
+            # converging on the same srrDB folder before creating any links.
+            names = {s['transitFolder'], e['RT_FOLDER'], e['RT_RELEASE']}
+            for name in sorted(names - {e['RT_FOLDER']}):
+                lock = hashlib.sha256(name.encode()).hexdigest() + '.release.lock'
+                locks.enter_context(locked(base / '_state' / lock))
+            s['transitAliases'] = sorted(names - {s['transitFolder']})
+            for alias in s['transitAliases']:
+                require(not os.path.lexists(base / alias), f'Transit existiert bereits: {base / alias}')
         if duplicates:
             canonical, = duplicates
             require(found and set(replacements) == {canonical} and usable_nfo(replacements[canonical])
@@ -644,7 +664,7 @@ def main():
             source = Path(nfos[0]['source']).with_name(safe_rel(canonical).name)
             s['files'].append(dict(relative=canonical, source=str(source), kind='extra'))
         else:
-            check_nfo_candidates(manifest, s['transitFolder'], {item['relative'] for item in nfos})
+            check_nfo_candidates(manifest, e['RT_FOLDER'], {item['relative'] for item in nfos})
         print(report, file=sys.stderr)
         for item in s['files']:
             item['relative'] = corrections.get(item['relative'], item['relative'])

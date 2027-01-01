@@ -142,6 +142,7 @@ _PREFIX = re.compile(
     r'|(?:ERROR: )?xREL: (?:Kein Eintrag|Release-Eintrag|Release-Name weicht ab|Abruf fehlgeschlagen)'
     r'|(?:ERROR: )?srrDB: (?:Kein Eintrag|Original-NFO geladen und geprüft|Download-NFO durch geprüftes Original ersetzt'
     r'|Lokale NFO bestätigt, kein Download erforderlich'
+    r'|Schreibweise (?:für den Transitordner|der Referenz) bestätigt: '
     r'|Sample übersprungen|CRC32 weicht ab|CRC32-Referenz fehlt|fehlt:|unerwarteter Name/Pfad|Abruf von'
     r'|Zeitüberschreitung|Metadaten nicht abrufbar|Untertitel unter|Lokale Untertitelprüfung fehlgeschlagen: '
     r'|Unbekannter Block in der Subs-SRR)'

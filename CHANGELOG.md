@@ -2,6 +2,12 @@
 
 [Zur Projektübersicht](README.md) · [Bestehende Installation aktualisieren](docs/ANLEITUNG.md#7-updates-und-bestehende-installationen) · [Alle Commits](https://github.com/Xelator23/ArrPorter/commits/main/)
 
+## v1.3.3
+
+- Radarr und Sonarr erkennen bei der [srrDB-Abfrage](docs/ANLEITUNG.md#srrdb-abgleich-vor-der-übergabe) eine einmalige HTTP-302-Weiterleitung, wenn nur die Groß- und Kleinschreibung des Release-Namens abweicht. Die Zielantwort muss den Namen bestätigen. Die Prüfung der Dateien und CRC32-Werte bleibt aktiv.
+- Der Transitordner erhält die bestätigte Schreibweise. Übergabe, Status und Cleanup verwenden denselben Pfad. Belegte Ziele unter der bisherigen oder neuen Schreibweise stoppen die Übergabe. Die Download- und Bibliotheksordner behalten ihre Namen.
+- Die [Weboberfläche](docs/WEBUI.md#bibliothekstitel-und-cover) zeigt bei Sonarr Staffelpack, Einzel- und Mehrfachfolgen in Listen, Suche und Auftragsdetails. Die Anzeige nutzt auch gespeicherte Sonarr-Meldungen für übersprungene Aufträge.
+
 ## v1.3.2
 
 - Die [srrDB-Prüfung](docs/ANLEITUNG.md#lokale-untertitelprüfung) erkennt Untertitel auch dann, wenn srrDB den Ordner als `SUBS/` oder `subs/` führt. Das gilt für einzelne Dateieinträge und Archivhinweise. Beim Abruf von SRR-Dateien bleibt der Originalpfad erhalten.

@@ -102,6 +102,8 @@ def _download(text):
         action = 'ArrPorter konnte die Release-Daten nicht laden.'
     code = re.search(r'\bHTTP(?: Error)?[ :]+([1-5][0-9]{2})\b', text)
     if code:
+        if code[1] == '302':
+            return 'HTTP 302', action + ' ArrPorter hat die Weiterleitung von srrDB (HTTP 302) abgelehnt.'
         return 'HTTP ' + code[1], f'{action} srrDB meldet HTTP {code[1]}.'
     if re.search(r'timed out|timeout|zeitüberschreitung', text, re.I):
         return 'Zeitüberschreitung', action + ' Die Verbindung zu srrDB hat zu lange gedauert.'

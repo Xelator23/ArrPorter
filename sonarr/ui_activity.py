@@ -59,6 +59,54 @@ def _title(release):
     return re.sub(r'[. ]+', ' ', name).strip(' -')
 
 
+def _season_number(value):
+    if isinstance(value, (str, int)) and re.fullmatch(r'[0-9]{1,3}', str(value)):
+        return int(value)
+    return None
+
+
+def _episode_numbers(raw):
+    # Sonarr supplies episode numbers separately from its internal episode IDs.
+    if not isinstance(raw, (str, int)) or len(str(raw)) > 255:
+        return []
+    parts = re.split(r'[,|]', str(raw))
+    if not all(re.fullmatch(r' *[0-9]{1,5} *', part) and int(part) > 0 for part in parts):
+        return []
+    return sorted({int(part) for part in parts})
+
+
+def _series_info(event, plan, grab, release):
+    """Describe the entire release, even if the latest callback was for just one file."""
+    season = _season_number(event.get('sonarr_episodefile_seasonnumber'))
+    if season is None:
+        season = _season_number(event.get('sonarr_release_seasonnumber'))
+    grabbed_season = _season_number(grab.get('sonarr_release_seasonnumber'))
+    if season is None:
+        season = grabbed_season
+    elif grabbed_season is not None and grabbed_season != season:
+        grab = {}
+    types = (plan.get('releaseType'), event.get('sonarr_release_releasetype'), grab.get('sonarr_release_releasetype'))
+    kind = next((t for t in types if t in ('SeasonPack', 'SingleEpisode', 'MultiEpisode')), None)
+    # Older records may only have a release name. A season number alone proves no pack.
+    release = release or _text(grab.get('sonarr_release_title'))
+    tokens = re.findall(r'(?<![a-z0-9])S([0-9]{1,3})(?:[. _-]?E([0-9]{1,5}))?(?![a-z0-9])',
+                        release, re.I)
+    episode = ''
+    if len(tokens) == 1 and season in (None, int(tokens[0][0])):
+        season, episode = int(tokens[0][0]), tokens[0][1]
+    info = {'season': season, 'releaseType': kind}
+    if kind == 'SeasonPack':
+        return info
+    numbers = (_episode_numbers(event.get('sonarr_episodefile_episodenumbers'))
+               or _episode_numbers(event.get('sonarr_release_episodenumbers'))
+               or _episode_numbers(grab.get('sonarr_release_episodenumbers')))
+    if not numbers and episode and not re.search(r'E[0-9]+(?:[. _+-]+E[0-9]|[-+][0-9])', release, re.I):
+        numbers = _episode_numbers(episode)
+    if numbers and not (kind == 'MultiEpisode' and len(numbers) == 1):
+        info['episodeNumbers'] = numbers
+    return info
+
+
 def _directory(path):
     try:
         return (path.is_absolute() and path.parent != path and path.is_dir()
@@ -399,7 +447,7 @@ def _job(reader, service, base, job, mtime):
     folder = base / '_events' / job
     state = reader.record(base / '_state' / (job + '.json'))
     log = reader.read(base / '_logs' / (job + '.log'), tail=16384, head=4096 if service == 'radarr' else 0)
-    event = plan = {}
+    event = plan = grab = {}
     if service == 'sonarr' and _directory(folder):
         if reader.watch:
             reader.watch(folder)
@@ -413,16 +461,22 @@ def _job(reader, service, base, job, mtime):
     if service == 'sonarr':
         client = client_text(event.get('sonarr_download_client'))
         client_type = client_text(event.get('sonarr_download_client_type'))
-        if (not client or not client_type) and event.get('sonarr_eventtype') == 'Download':
-            grab = reader.record(folder / 'grab.json')
-            grab_client = client_text(grab.get('sonarr_download_client'))
-            grab_type = client_text(grab.get('sonarr_download_client_type'))
-            if (all(event.get(field) and event[field] == grab.get(field)
-                    for field in ('sonarr_series_id', 'sonarr_download_id'))
+        kind = plan.get('releaseType') or event.get('sonarr_release_releasetype')
+        need_grab = (not client or not client_type or not kind or kind == 'Unknown'
+                     or not event.get('sonarr_episodefile_seasonnumber')
+                     or (kind != 'SeasonPack' and not event.get('sonarr_episodefile_episodenumbers')))
+        if need_grab and event.get('sonarr_eventtype') == 'Download':
+            candidate = reader.record(folder / 'grab.json')
+            grab_client = client_text(candidate.get('sonarr_download_client'))
+            grab_type = client_text(candidate.get('sonarr_download_client_type'))
+            if (candidate.get('sonarr_eventtype') == 'Grab'
+                    and all(event.get(field) and event[field] == candidate.get(field)
+                            for field in ('sonarr_series_id', 'sonarr_download_id'))
                     and (not client_type or client_type.casefold() == grab_type.casefold())
                     and (not client or client.casefold() == grab_client.casefold())):
                 client = client or grab_client
                 client_type = client_type or grab_type
+                grab = candidate
         source = CLIENTS.get(client_type.lower(), 'Unbekannt')
     if state:
         status = STATUS.get(_text(state.get('status')), 'error')
@@ -431,13 +485,12 @@ def _job(reader, service, base, job, mtime):
     title = movie.get('title') or _text(event.get('sonarr_series_title')) or _title(release)
     if not title:
         title = 'Titel unbekannt · ' + job[:12] if service == 'radarr' else 'Serie'
-    season = str(event.get('sonarr_episodefile_seasonnumber') or event.get('sonarr_release_seasonnumber') or '')
     updated = next((stamp for key in ('archivedAt', 'cleanupUpdatedAt', 'updatedAt')
                     if (stamp := _utc(state.get(key)))), None)
     row = dict(job=job, service=service, title=title, release=release, source=source,
                client=client, clientType=client_type,
                status=status, updatedAt=updated or _utc(mtime), submittedAt=_utc(state.get('submittedAt')),
-               files=None, sizeBytes=None, season=int(season) if re.fullmatch('[0-9]{1,3}', season) else None)
+               files=None, sizeBytes=None, season=None)
     if service == 'radarr':
         # Older successful imports can have a TMDB ID in Radarr's movie folder name.
         # Keep the actual library path private. No matching by title or release group.
@@ -452,8 +505,10 @@ def _job(reader, service, base, job, mtime):
             row['year'] = movie['year']
         if not movie and not state and status in ('skipped', 'blocked', 'error'):
             row['legacyMovie'] = True
-    elif library_id(event.get('sonarr_series_id')) or library_id(event.get('sonarr_series_tvdbid')):
-        row['_library'] = (library_id(event.get('sonarr_series_id')), library_id(event.get('sonarr_series_tvdbid')))
+    else:
+        row.update(_series_info(event, plan, grab, release))
+        if library_id(event.get('sonarr_series_id')) or library_id(event.get('sonarr_series_tvdbid')):
+            row['_library'] = (library_id(event.get('sonarr_series_id')), library_id(event.get('sonarr_series_tvdbid')))
     reason = _job_reason(service, status, cause, state)
     if reason:
         row['issue'], row['message'] = reason

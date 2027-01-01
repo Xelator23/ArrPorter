@@ -8,6 +8,7 @@ import tempfile
 import unittest
 import zlib
 from unittest.mock import patch
+from urllib.error import HTTPError
 import radarr_extras
 import radarr_transit as r
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
@@ -126,6 +127,74 @@ class TransitTests(unittest.TestCase):
 
     def test_srrdb_crc_names_only_in_transit_and_cleanup_inventory(self):
         self._check_srrdb_crc_names(replace_nfo=False)
+
+    def prepare_redirect(self, release, target, dry_run=True):
+        api = 'https://api.srrdb.com/v1/details/'
+        original = b'Original NFO'
+        details = {'name': target, 'files': [
+            {'name': target.lower() + '.nfo', 'crc': f'{zlib.crc32(original):08X}'}],
+            'archived-files': [{'name': target.lower() + '.mkv',
+                                'crc': f'{zlib.crc32(self.video.read_bytes()):08X}'}]}
+        def read(url, timeout):
+            if url == api + release:
+                raise HTTPError(url, 302, 'Found', {'Location': '/v1/details/' + target}, None)
+            self.assertEqual(release.lower(), target.lower(), 'Different releases must not be fetched')
+            if url == api + target:
+                return io.BytesIO(json.dumps(details).encode())
+            self.assertEqual(url, f'https://www.srrdb.com/download/file/{target}/{target.lower()}.nfo')
+            return io.BytesIO(original)
+        with patch.dict(os.environ, SRRDB_CHECK='true'), patch.object(srrdb_check, 'build_opener') as opener:
+            opener.return_value.open.side_effect = read
+            return self.prepare_xrel(dry_run=dry_run, canonical=release, release=release, folder=release)
+
+    def test_srrdb_redirect_corrects_transit_directory_and_cleanup(self):
+        release = 'Film.2021.German.DL.1080P.WEB.X264-TEAM'
+        target = release.replace('German', 'GERMAN')
+        dest = self.base / target
+        video, nfo = target.lower() + '.mkv', target.lower() + '.nfo'
+        state = self.base / '_state' / (self.job + '.json')
+        dry = self.prepare_redirect(release, target)
+        self.assertFalse(state.exists())
+        self.assertFalse(dest.exists())
+        self.assertEqual(list(self.movie.iterdir()), [self.video])
+        live = self.prepare_redirect(release, target, dry_run=False)
+        self.assertEqual(live, r.read(state))
+        r.guard(live)  # The hook repeats the upload guard after it has staged the directory.
+        for plan in (dry, live):
+            self.assertEqual((plan['release'], plan['transitFolder'], plan['path']), (target, target, str(dest)))
+            self.assertEqual(plan['transitVideoName'], video)
+            self.assertEqual(plan['source'], str(self.video))
+        self.assertEqual([p.name for p in self.base.iterdir() if not p.name.startswith('_')], [target])
+        self.assertEqual({p.name for p in dest.iterdir()}, {video, nfo})
+        self.assertTrue((dest / video).samefile(self.video))
+        self.assertTrue((dest / nfo).samefile(self.movie / nfo))
+        live['status'] = 'accepted_unverified'
+        r.write(state, live)
+        qbit, _, _ = self.fake(live)
+        r.cleanup(self.base, self.job, apply=True, qbit=qbit)
+        self.assertFalse(dest.exists())
+        self.assertTrue((self.upload / target / video).samefile(self.video))
+        self.assertEqual(self.video.read_bytes(), b'original video bytes')
+        self.assertEqual((self.movie / nfo).read_bytes(), b'Original NFO')
+
+    def test_srrdb_redirect_checks_both_spellings_before_staging(self):
+        release, target = 'Film.German.1080p-GROUP', 'Film.GERMAN.1080p-GROUP'
+        for root in (self.base, self.upload):
+            for name in (release, target):
+                with self.subTest(root=root.name, name=name):
+                    occupied = root / name
+                    occupied.mkdir()
+                    with self.assertRaisesRegex(ValueError, 'Transit' if root == self.base else 'Upload-Ziel'):
+                        self.prepare_redirect(release, target, dry_run=False)
+                    self.assertFalse(list((self.base / '_state').glob('*.json')))
+                    self.assertEqual(list(self.movie.iterdir()), [self.video])
+                    occupied.rmdir()
+
+    def test_srrdb_redirect_to_other_release_never_stages(self):
+        with self.assertRaisesRegex(ValueError, 'HTTP 302'):
+            self.prepare_redirect('Film.German.1080p-GROUP', 'Other.German.1080p-GROUP', dry_run=False)
+        self.assertFalse(list((self.base / '_state').glob('*.json')))
+        self.assertEqual(list(self.movie.iterdir()), [self.video])
 
     def test_sfv_only_vobsub_still_verifies_video_and_replaces_wrong_nfo(self):
         self._check_sfv_pair('Subs')

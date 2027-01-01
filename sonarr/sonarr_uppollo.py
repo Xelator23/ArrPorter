@@ -129,22 +129,22 @@ def transit_spec(record):
 
 
 @contextlib.contextmanager
-def transit_locks(base, record):
+def transit_locks(base, record, aliases=()):
     _, name = transit_spec(record)
-    names = sorted({record['transitFolder'], name})
+    names = sorted({record['transitFolder'], name, *aliases})
     with contextlib.ExitStack() as stack:
         for value in names:
             stack.enter_context(lock(base / '_state' / (hashlib.sha256(value.encode()).hexdigest() + '.release.lock')))
         yield
 
 
-def require_empty_upload_target(config, plan):
+def require_empty_upload_target(config, plan, aliases=()):
     special_group = (config.get('SPECIAL_GROUP') and plan['release'].upper().endswith('-' + config['SPECIAL_GROUP'].upper()))
     key = 'CLIENT_SPECIAL_BASE' if special_group else 'CLIENT_UPLOAD_BASE'
     base = Path(config.get(key) or ('/data/torrents/special' if special_group else '/data/torrents/upload'))
     require(base.is_absolute() and base.is_dir(), 'Upload-Zielbasis fehlt oder ist nicht eingebunden: ' + str(base))
     kind, name = transit_spec(plan)
-    names = {plan['transitFolder']}
+    names = {plan['transitFolder'], *aliases}
     if kind == 'file':
         names.update({name, safe_part(PurePosixPath(name).stem)})
     for value in names:
@@ -753,7 +753,8 @@ def process_pack(config, event, args, base, spool, job, *, recovered=False):
              for item in plan['videos'] + extras}
     nfos = {item['relative']: item for item in extras if item['relative'].lower().endswith('.nfo')}
     duplicates = {}
-    report, replacements = check_srrdb(plan['release'], plan['transitFolder'], files,
+    source_release, source_folder = plan['release'], plan['transitFolder']
+    report, replacements = check_srrdb(source_release, source_folder, files, transit_plan=plan,
                                        enabled=config.get('SRRDB_CHECK', 'true'),
                                        direct_candidate=direct_mkv(plan, extras), mkv_plan=corrections,
                                        **({'nfo_duplicates': duplicates} if len(nfos) > 1 else {}))
@@ -781,7 +782,11 @@ def process_pack(config, event, args, base, spool, job, *, recovered=False):
     select_transit_layout(plan, extras)
     kind, transit_name = transit_spec(plan)
     dest = base / transit_name
-    require_empty_upload_target(config, plan)
+    # A previous import may still occupy the spelling used before srrDB verification.
+    aliases = {safe_part(source_folder)} - {plan['transitFolder']}
+    if source_release != plan['release']:
+        aliases.add(safe_part(source_release))
+    require_empty_upload_target(config, plan, aliases)
     payload = payload_for(plan, event, dest, config)
     dry_run = config.get('DRY_RUN', 'true') == 'true' or args.dry_run
     for rel, data in replacements.items():
@@ -793,8 +798,10 @@ def process_pack(config, event, args, base, spool, job, *, recovered=False):
             store_nfo(snapshot, data)
     plan['extras'] = extras
     write_json(spool / ('recovery-plan.json' if recovered and args.dry_run else 'plan.json'), plan)
-    with transit_locks(base, plan), contextlib.ExitStack() as repairs:
+    with transit_locks(base, plan, aliases), contextlib.ExitStack() as repairs:
         require(not dest.exists() and not dest.is_symlink(), 'Transitpfad existiert bereits; wird nicht verändert')
+        for alias in aliases:
+            require(not os.path.lexists(base / alias), 'Transit existiert bereits in ursprünglicher Schreibweise')
         if kind == 'file':
             legacy = base / plan['transitFolder']
             require(not legacy.exists() and not legacy.is_symlink(), 'Alter Release-Transit existiert noch; keine parallele Dateiübergabe')
@@ -812,7 +819,7 @@ def process_pack(config, event, args, base, spool, job, *, recovered=False):
             for canonical, names in duplicates.items():
                 # Never patch a torrent, loose-file parent or reused historical path.
                 update_source = (captured and not single and not getattr(args, 'replay', None)
-                                 and source == str(root) and root.name == plan['release']
+                                 and source == str(root) and root.name == source_release
                                  and event.get('sonarr_download_client_type', '').lower()
                                  in {'sabnzbd', 'nzbget', 'usenet blackhole'})
                 repair_duplicate_nfos(repairs, root, library, [nfos[name] for name in names],
@@ -848,7 +855,7 @@ def process_pack(config, event, args, base, spool, job, *, recovered=False):
             else:
                 os.link(original, target)
                 require(os.path.samefile(original, target), 'Hardlink-Verifizierung fehlgeschlagen')
-        require_empty_upload_target(config, plan)
+        require_empty_upload_target(config, plan, aliases)
         # A failed or ambiguous POST must retain the verified library/transit pair.
         repairs.close()
         state['submittedAt'] = now()

@@ -1,6 +1,7 @@
 """Exercise xREL planning through the hook without any external HTTP requests."""
 import contextlib
 import copy
+import hashlib
 import io
 import json
 from argparse import Namespace
@@ -259,6 +260,69 @@ class XrelPipelineTests(unittest.TestCase):
         nfo, = json.loads(next((self.base / '_events').glob('*/plan.json')).read_text())['extras']
         self.assertEqual(nfo['relative'], self.nfo.name)
         self.assertTrue(self.target.samefile(nfo['snapshot']))
+
+    def case_redirect_fixture(self):
+        self.duplicate_fixture()
+        original = self.plan['release']
+        canonical = original.replace('Series', 'SERIES')
+        self.details['name'] = canonical
+        self.target = self.base / canonical / self.nfo.name
+
+        def fetch(url):
+            if url == 'https://api.srrdb.com/v1/details/' + original:
+                raise HTTPError(url, 302, 'Found', {'Location': '/v1/details/' + canonical}, io.BytesIO())
+            if url == 'https://api.srrdb.com/v1/details/' + canonical:
+                return json.dumps(self.details).encode()
+            self.assertEqual(url, f'https://www.srrdb.com/download/file/{canonical}/{self.nfo.name}')
+            return self.original
+
+        self.fetch.side_effect = fetch
+        return original, canonical
+
+    def test_srrdb_folder_case_used_in_plan_locks_state_and_post(self):
+        original, canonical = self.case_redirect_fixture()
+        with patch.object(s, 'lock', side_effect=lambda path: contextlib.nullcontext()) as locks:
+            s.run(self.config, self.event, self.args)
+        locked = {call.args[0].name for call in locks.call_args_list}
+        for name in (original, canonical):
+            self.assertIn(hashlib.sha256(name.encode()).hexdigest() + '.release.lock', locked)
+        planned = json.loads(next((self.base / '_events').glob('*/plan.json')).read_text())
+        state = json.loads(next((self.base / '_state').glob('*.json')).read_text())
+        for record in (planned, state):
+            for field in ('release', 'transitFolder', 'transitName'):
+                self.assertEqual(record[field], canonical)
+        self.assertEqual(state['path'], str(self.base / canonical))
+        self.assertEqual(self.post.call_args.args[1]['Path'], state['path'])
+        self.assertTrue((self.base / canonical / self.original_name).samefile(self.video))
+        self.assertEqual(planned['root'], str(self.download))
+        self.assertEqual(state['source'], str(self.download))
+        self.assert_repaired(self.library)
+        self.assertEqual(self.nfo.read_bytes(), self.original)
+        self.assertFalse(self.second.exists())
+
+    def test_srrdb_folder_case_rejects_both_transit_and_upload_collisions(self):
+        original, canonical = self.case_redirect_fixture()
+        for base in (self.upload, self.base):
+            for name in (original, canonical):
+                with self.subTest(base=base, name=name):
+                    conflict = base / name
+                    conflict.mkdir(parents=True)
+                    with self.assertRaisesRegex(ValueError, 'Upload-Ziel existiert|Transit.*existiert'):
+                        s.run(self.config, self.event, self.args)
+                    self.post.assert_not_called()
+                    self.assertEqual(self.nfo.read_bytes(), self.old)
+                    self.assertTrue(self.second.exists())
+                    self.assertFalse(list((self.base / '_state').glob('*.json')))
+                    conflict.rmdir()
+
+    def test_srrdb_folder_case_cannot_authorize_download_repair(self):
+        self.duplicate_fixture()
+        # The verified spelling equals the source folder, but the original release did not.
+        self.plan['release'] = self.plan['release'].lower()
+        s.run(self.config, self.event, self.args)
+        self.assert_repaired(self.library)
+        for path in (self.nfo, self.second):
+            self.assertEqual(path.read_bytes(), self.old)
 
     def test_equal_nfos_dry_then_live_blackhole_keeps_old_hardlinks_intact(self):
         self.duplicate_fixture('Usenet Blackhole')

@@ -252,6 +252,7 @@ python3 -B "$SCRIPT_DIR/radarr_transit.py" prepare > "$TMP/plan.json"
 if jq -e '.skip' "$TMP/plan.json" >/dev/null; then filter_skip "$(jq -r .skip "$TMP/plan.json")"; fi
 VALID_NFO=$(jq -r 'any(.files[]; .relative | ascii_downcase | endswith(".nfo"))' "$TMP/plan.json")
 DEST=$(jq -er .path "$TMP/plan.json")
+RELEASE=$(jq -er .release "$TMP/plan.json")
 log "Prüfung OK: Release=$RELEASE; Video=$VIDEO; Kategorie=$CATEGORY; NFO=$VALID_NFO"
 log "Transit: $(jq -r .transitKind "$TMP/plan.json"); Pfad=$DEST"
 if [[ "$DRY_RUN" == true ]]; then
