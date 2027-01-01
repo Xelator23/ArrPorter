@@ -74,7 +74,7 @@ echo 'PASS: Gemeinsame Altdatei einschließlich Sonderziel und dienstbezogener T
 
 # Run the real extras-only hook with no filters, service URLs or API keys.
 cp "$root/sonarr/"{sonarr-uppollo.sh,sonarr_uppollo.py,sonarr_library.py} sonarr/
-cp "$root/scripts/"{srrdb_check,xrel_check}.py scripts/
+cp "$root/scripts/"{srrdb_check,subtitle_check,xrel_check}.py scripts/
 printf 'SONARR_TRANSIT_BASE=%q\nSONARR_EXTRAS_ONLY=true\nSONARR_DRY_RUN=false\n' "$PWD/work" > arrporter.conf
 sonarr_eventtype=Test bash sonarr/sonarr-uppollo.sh | grep -q 'nur lokale Extras'
 mkdir -p download 'series/Season 01'
