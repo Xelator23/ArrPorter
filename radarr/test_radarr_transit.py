@@ -128,6 +128,12 @@ class TransitTests(unittest.TestCase):
         self._check_srrdb_crc_names(replace_nfo=False)
 
     def test_sfv_only_vobsub_still_verifies_video_and_replaces_wrong_nfo(self):
+        self._check_sfv_pair('Subs')
+
+    def test_uppercase_sfv_folder_keeps_subs_in_transit_and_flat_library(self):
+        self._check_sfv_pair('SUBS')
+
+    def _check_sfv_pair(self, folder):
         release = 'Demo.2025.German.1080p-GROUP'
         nfo = Path(self.extra('demo.nfo', b'notes\r\n'))
         original = b'notes\n'
@@ -136,7 +142,7 @@ class TransitTests(unittest.TestCase):
         self.extra('demo.sub', (b'\x00\x00\x01\xba' + bytes(10) + b'\x00\x00\x01\xbd').ljust(2048, b'\0'))
         details = {'name': release, 'files': [
             {'name': 'demo.nfo', 'crc': f'{zlib.crc32(original):08X}'},
-            {'name': 'Subs/demo-subs.sfv', 'crc': '12345678'}],
+            {'name': f'{folder}/demo-subs.sfv', 'crc': '12345678'}],
             'archived-files': [{'name': 'demo.mkv', 'crc': f'{zlib.crc32(self.video.read_bytes()):08X}'}]}
         def read(url):
             if url.endswith('/demo.nfo'):
@@ -150,6 +156,8 @@ class TransitTests(unittest.TestCase):
         dest = self.base / release
         self.assertEqual({p.relative_to(dest).as_posix() for p in r.inventory(self.base, result)},
                          {'demo.mkv', 'demo.nfo', 'Subs/demo.idx', 'Subs/demo.sub'})
+        self.assertEqual([p.name for p in dest.iterdir() if p.is_dir()], ['Subs'])
+        self.assertFalse((self.movie / 'Subs').exists())
         self.assertTrue((dest / 'demo.mkv').samefile(self.video))
         self.assertTrue((dest / 'demo.nfo').samefile(nfo))
         self.assertEqual(nfo.read_bytes(), original)
@@ -521,6 +529,12 @@ class TransitTests(unittest.TestCase):
         s = self.plan('snk')
         self.assertEqual(s['transitKind'], 'directory')
         self.assertEqual([x['relative'] for x in s['files']], ['original.mkv', 'Subs/a.idx', 'Subs/a.sub'])
+
+    def test_distinct_subtitle_directories_do_not_create_a_pair(self):
+        self.extra('Subs/a.idx')
+        self.extra('SUBS/a.sub')
+        with self.assertRaisesRegex(ValueError, 'Mehrdeutige Schreibweise'):
+            self.plan()
 
     def test_ifo_and_sup_in_subs_once(self):
         self.extra('original.IFO')

@@ -14,7 +14,8 @@ from urllib.parse import quote
 from urllib.request import HTTPRedirectHandler, build_opener
 import zlib
 
-from subtitle_check import SUB_FILES, WARNING as SUBTITLE_WARNING, archive_members, validate_subtitles
+from subtitle_check import (SUB_FILES, WARNING as SUBTITLE_WARNING, archive_members,
+                            subtitle_path_map, validate_subtitles)
 
 
 VIDEOS = {'.mkv', '.mp4'}
@@ -218,7 +219,11 @@ def reference(release, read, *, ignored_samples=None):
                 record_crc(expected, path, crc)
     if not any(p.suffix.lower() in VIDEOS for p in expected):
         raise ValueError('srrDB: Keine prüfbare Videodatei im Release-Eintrag.')
-    return expected, archives
+    # Fetch SRR files at their exact remote URLs. Only normalize the paths
+    # used for matching the extracted subtitles and their archive markers.
+    names = subtitle_path_map(archives | {p for p in expected if p.suffix.lower() in SUB_FILES})
+    return ({names.get(p, p): crc for p, crc in expected.items()},
+            {names.get(p, p) for p in archives})
 
 
 def check(release, folder, files, read=None, *, direct_candidate=False, mkv_plan=None, enabled='true',
@@ -339,7 +344,9 @@ def check_release(release, folder, files, read=None, *, direct_candidate=False, 
     # Handle the group once under the original name, outside the CRC rename index.
     duplicates, candidate = _duplicate_nfos(actual, expected) if nfo_duplicates is not None else ({}, None)
     excluded = {name for paths in duplicates.values() for name in paths}
-    projected = {PurePosixPath(p.name) if direct else p: p for p in actual if p.as_posix() not in excluded}
+    subtitles = subtitle_path_map(p for p in actual if p.suffix.lower() in SUB_FILES) if mkv_plan is not None else {}
+    projected = {(PurePosixPath(p.name) if direct else subtitles.get(p, p)): p
+                 for p in actual if p.as_posix() not in excluded}
     # Keep local-only files separate: they are never CRC references or rename targets.
     local_only = archive_members(archives, expected, projected)
     for path, source_name in projected.items():
@@ -381,11 +388,11 @@ def check_release(release, folder, files, read=None, *, direct_candidate=False, 
     validate_subtitles({renames.get(p, p): actual[name] for p, name in projected.items()}, local_only)
     replacements = {}
     messages = [f'srrDB: Sample übersprungen: {path}' for path in sorted(ignored_samples)]
-    overrides = {}
+    overrides = {str(name): str(path) for name, path in subtitles.items()}
     for path, target in renames.items():
         name = projected[path]
         original = original_names.get(name, str(name))
-        overrides[original] = str(name.with_name(target.name))
+        overrides[original] = str(name.with_name(target.name) if direct else target)
         if target in requested_nfos:
             reason = 'Original-NFO für den Transit'
         elif name in original_names and path.name.lower() == target.name.lower():

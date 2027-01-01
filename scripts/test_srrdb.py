@@ -93,6 +93,18 @@ class CheckTests(unittest.TestCase):
     def test_all_present(self):
         self.assertIn('4 Dateinamen', self.run_check())
 
+    def test_srr_uses_exact_download_url_and_canonical_transit_folder(self):
+        self.details['files'][2]['name'] = 'SUBS/movie.srr'
+        def read(url):
+            if url.endswith('.srr'):
+                self.assertEqual(url, 'https://www.srrdb.com/download/file/Movie-G/SUBS/movie.srr')
+                return self.srr
+            return self.read(url)
+        plan = {}
+        report, _ = check('Movie-G', 'Movie-G', self.files, read, mkv_plan=plan)
+        self.assertIn('4 Dateinamen', report)
+        self.assertEqual(plan, {})
+
     def test_duplicates_matching_reference_reuse_local_bytes_even_without_exact_name(self):
         for names in (('movie.nfo', 'movie(1).nfo'), ('old.NFO', 'copy.nfo', 'third.nfo')):
             with self.subTest(names=names):
@@ -577,6 +589,54 @@ class LocalSubtitleTests(unittest.TestCase):
         for marker in ('Subs/subs.sfv', 'movie-subs.rar'):
             self.entries = [{'name': marker}]
             self.assertIn('srrDB WARNUNG', self.verify())
+
+    def test_sfv_folder_case_for_local_vobsub_pair(self):
+        self.pair('Subs/group-movie_1080p_ger')
+        for folder in ('SUBS', 'subs', 'SuBs', 'Subs'):
+            self.entries = [{'name': f'{folder}/group-movie_1080p_subs.sfv'}]
+            with self.subTest(folder=folder):
+                self.assertIn('srrDB WARNUNG', self.verify())
+                self.assertEqual(self.plan, {})
+        del self.files['Subs/group-movie_1080p_ger.sub']
+        with self.assertRaisesRegex(ValueError, 'fehlender Partner'):
+            self.verify()
+        self.assertFalse(self.plan)
+
+    def test_subs_case_respects_explicit_crc_and_filename(self):
+        self.entries = [{'name': 'SUBS/movie.srt', 'crc': '00000000'}]
+        self.store('subs/old.srt', self.text)
+        with self.assertRaisesRegex(ValueError, 'fehlt: Subs/movie.srt'):
+            self.verify()
+        self.assertFalse(self.plan)
+        self.entries[0]['crc'] = f'{zlib.crc32(self.text):08X}'
+        self.verify()
+        self.assertEqual(self.plan, {'subs/old.srt': 'Subs/movie.srt'})
+
+    def test_folder_case_does_not_change_language_or_file_case(self):
+        self.store('SUBS/de/movie.srt', self.text)
+        for name in ('subs/DE/movie.srt', 'subs/de/Movie.srt'):
+            self.entries = [{'name': name}]
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, 'fehlt: Subs/'):
+                self.verify()
+            self.assertFalse(self.plan)
+        self.entries = [{'name': 'subs/de/movie.srt'}]
+        self.assertIn('srrDB WARNUNG', self.verify())
+        self.assertEqual(self.plan, {'SUBS/de/movie.srt': 'Subs/de/movie.srt'})
+
+    def test_no_merging_of_case_variants_or_episode_paths(self):
+        self.entries = [{'name': 'SUBS/movie-subs.sfv'}]
+        self.store('Subs/movie.idx', self.index)
+        self.store('SUBS/movie.sub', self.packet * 2)
+        with self.assertRaisesRegex(ValueError, 'Mehrdeutige'):
+            self.verify()
+        self.files['Subs/movie.sub'] = self.files.pop('SUBS/movie.sub')
+        self.entries.append({'name': 'Subs/movie-subs.rar'})
+        with self.assertRaisesRegex(ValueError, 'Mehrdeutige'):
+            self.verify()
+        self.entries = [{'name': 'E01/SUBS/movie-subs.sfv'}]
+        with self.assertRaisesRegex(ValueError, 'Untertitel unter E01/Subs'):
+            self.verify()
+        self.assertFalse(self.plan)
 
     def test_episode_subtitles_cannot_satisfy_another_episode(self):
         self.entries = [{'name': 'E01/Subs/main-subs.sfv'}, {'name': 'E02/Subs/main-subs.sfv'}]

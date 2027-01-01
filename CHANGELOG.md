@@ -2,6 +2,12 @@
 
 [Zur Projektübersicht](README.md) · [Bestehende Installation aktualisieren](docs/ANLEITUNG.md#7-updates-und-bestehende-installationen) · [Alle Commits](https://github.com/Xelator23/ArrPorter/commits/main/)
 
+## v1.3.2
+
+- Die [srrDB-Prüfung](docs/ANLEITUNG.md#lokale-untertitelprüfung) erkennt Untertitel auch dann, wenn srrDB den Ordner als `SUBS/` oder `subs/` führt. Das gilt für einzelne Dateieinträge und Archivhinweise. Beim Abruf von SRR-Dateien bleibt der Originalpfad erhalten.
+- Radarr verwendet im Transit immer `Subs/`. Lose Untertitel bleiben im Filmordner neben der MKV und der NFO. Vorhandene Unterordner bleiben in der Bibliothek erhalten.
+- Bei mehreren Schreibweisen im selben Quellverzeichnis stoppt die Zuordnung. Prüfsummen, Sprachordner und die Vollständigkeit von IDX/SUB-Paaren werden weiterhin geprüft.
+
 ## v1.3.1
 
 - Radarr und Sonarr prüfen [mehrere lokale NFOs](docs/ANLEITUNG.md#mehrere-lokale-nfos) im selben Ordner anhand der CRC32, wenn srrDB genau eine Original-NFO nennt. Nur wenn keine lokale Datei passt, laden sie die NFO nach.

@@ -129,6 +129,7 @@ def plan(base, movie, video, name, folder, release, job, manifest, nfo='', extra
     require(manifest['destination'] == str(extras_root), 'Falsches Extras-Manifest')
     # Include every candidate even if an older hook preselected one by name.
     multiple = sum(Path(x['path']).suffix.lower() == '.nfo' for x in manifest['files']) > 1
+    subtitle_folders = set()
     for item in manifest['files']:
         src = contained(Path(item['path']), extras_root)
         exact(src, True)
@@ -138,7 +139,11 @@ def plan(base, movie, video, name, folder, release, job, manifest, nfo='', extra
         rel = collapse(src.relative_to(extras_root).as_posix(), folder)
         if src.suffix.lower() in SUBS:
             parts = rel.split('/')
-            rel = 'Subs/' + '/'.join(parts[1:] if parts[0].lower() == 'subs' else parts)
+            if parts[0].lower() == 'subs':
+                subtitle_folders.add(parts[0])
+                require(len(subtitle_folders) == 1, 'Mehrdeutige Schreibweise des Untertitelordners Subs.')
+                parts = parts[1:]
+            rel = 'Subs/' + '/'.join(parts)
         files.append(dict(relative=rel, source=str(src), kind='extra', size=src.stat().st_size, sha256=item['sha256']))
     names = [x['relative'] for x in files]
     require(len(set(names)) == len(names), 'Namenskollision nach Ordner-Normalisierung')

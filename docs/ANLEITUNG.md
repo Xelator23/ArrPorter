@@ -126,7 +126,7 @@ xREL bestätigt hier weder vollständige Extras noch Originalbytes. Seine NFO-AP
 
 Beim fertigen Import fragt ArrPorter standardmäßig den exakten Release-Namen über die [srrDB-API](https://api.srrdb.com/v1/docs) ab. Der Abgleich läuft auch im Probelauf. Mit `SRRDB_CHECK=false` entfallen der externe Abgleich der Dateinamen und CRC32-Prüfsummen sowie das Nachladen von NFOs. Beim Skripttest in Radarr oder Sonarr fehlt ein Release-Name. Der Test überspringt deshalb den srrDB-Abgleich. In den Einstellungen der Weboberfläche kannst du die Verbindungen zu den Diensten einzeln prüfen.
 
-Bei einem Treffer vergleicht ArrPorter den geplanten Release-Ordner und die relativen Dateipfade einschließlich Groß-/Kleinschreibung. Maßgeblich ist der Name im Transit. Bei direkter MKV-Übergabe entfällt der Ordnervergleich. Der Abgleich umfasst MKV/MP4, NFO, IFO und die Untertitelformate IDX, SUB, SUP, SRT, VTT, ASS und SSA.
+Bei einem Treffer vergleicht ArrPorter den geplanten Release-Ordner und die relativen Dateipfade einschließlich Groß-/Kleinschreibung. Eine Ausnahme ist die Schreibweise des Untertitelordners `Subs/`. Maßgeblich ist der Name im Transit. Bei direkter MKV-Übergabe entfällt der Ordnervergleich. Der Abgleich umfasst MKV/MP4, NFO, IFO und die Untertitelformate IDX, SUB, SUP, SRT, VTT, ASS und SSA.
 
 **Wenn die Dateinamen abweichen**, reserviert ArrPorter zuerst alle exakten Pfade. Für jede übrige Datei muss die CRC32 im selben relativen Unterordner und mit derselben Endung sowohl lokal als auch in der Referenz eindeutig sein. Bei der Endung spielt die Großschreibung keine Rolle. ArrPorter übernimmt den vollständigen Zielnamen aus der Referenz. Die Korrektur gilt für den Transit und dessen Cleanup. Sie verändert weder die Quelldateinamen noch die Namen in der Bibliothek.
 
@@ -164,6 +164,8 @@ Ab v1.2.4 gilt die Prüfung automatisch für Radarr und Sonarr bei bekannten Rel
 
 - **Nur ein Archiv ist verzeichnet.** Bei `Subs/film-subs.sfv` oder `Subs/film-subs.rar` ohne einzelne Spuren sucht ArrPorter im geplanten Verzeichnis nach passenden Dateien wie `Subs/film.idx` und `Subs/film.sub`. Übliche Sprach- und Spurzusätze wie `.de` und `-forced` sind möglich. Eine IFO allein genügt nicht. SFV und RAR gelangen nicht in den Transit.
 - **Ein Dateiname ist bekannt, die CRC32 fehlt.** Der Pfad muss exakt passen. Die Datei behält ihren Namen. Jede verfügbare Referenz-CRC32 bleibt verbindlich, auch für den anderen Teil eines IDX/SUB-Paars. Fehlerhafte Subs-SRR-Metadaten führen weiterhin zum Abbruch.
+
+ArrPorter behandelt `SUBS/`, `subs/` und `Subs/` beim Abgleich als denselben Untertitelordner. Im Transit heißt er immer `Subs/`. Die Schreibweise von Episodenordnern, Sprachordnern und Dateinamen bleibt relevant. Enthält ein Verzeichnis mehrere Varianten des Untertitelordners, bricht die Prüfung ab. Bei Radarr bleiben lose Untertitel im Filmordner direkt neben der MKV. Vorhandene Unterordner des Downloads bleiben in der Bibliothek erhalten.
 
 Bei VobSub müssen IDX und SUB im selben Ordner denselben Basisnamen haben. ArrPorter prüft alle IDX-Positionen auf passende MPEG-Pakete in der SUB. Für Textuntertitel, PGS-SUP und IFO prüft es die jeweilige Dateistruktur. Fehlende Partner, nicht lesbare Spuren oder unerwartete Dateien stoppen die Übergabe.
 

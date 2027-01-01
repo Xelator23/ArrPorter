@@ -1,5 +1,6 @@
 """Local checks when a known release lacks per-subtitle reference data."""
 from collections import defaultdict
+from pathlib import PurePosixPath
 import re
 
 
@@ -26,6 +27,24 @@ def _related(stem, base):
     return base and stem.startswith(base) and re.fullmatch(
         r'(?:[._ -](?:[a-z]{2,3}|german|english|deutsch|forced|full|sdh|signs|default|[0-9]+))*',
         stem[len(base):], re.I)
+
+
+def subtitle_path_map(paths):
+    """Canonicalize only Subs components, keeping episode, language and file names exact."""
+    spellings = {}
+    changes = {}
+    for path in paths:
+        parts = list(path.parts)
+        for i, part in enumerate(parts[:-1]):
+            if part.lower() != 'subs':
+                continue
+            parent = tuple(parts[:i])
+            if spellings.setdefault(parent, part) != part:
+                raise ValueError('srrDB: Mehrdeutige Schreibweise des Untertitelordners Subs.')
+            parts[i] = 'Subs'
+        if tuple(parts) != path.parts:
+            changes[path] = PurePosixPath(*parts)
+    return changes
 
 
 def archive_members(archives, expected, local):
