@@ -75,7 +75,7 @@ def distinct(value):
 if '-' in active and original:
     distinct(original)
 for folder in root.iterdir():
-    match = re.fullmatch(r'(radarr|sonarr)-[a-z0-9][a-z0-9-]{0,39}', folder.name)
+    match = re.fullmatch(r'(radarr|sonarr)-[a-z0-9][a-z0-9-]{0,39}', folder.name.removeprefix('.archived-'))
     if not match or folder.name == active:
         continue
     conf = folder / 'settings.conf'

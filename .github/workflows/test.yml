@@ -10,6 +10,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
+          fetch-depth: 0 # Include the 1.2.5 hook files for the Docker upgrade test.
       - name: Validate syntax, import, fixtures and cleanup
         run: bash scripts/test.sh
       - name: Verify Linux archives and Docker Compose with isolated test data

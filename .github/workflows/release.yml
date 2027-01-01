@@ -12,6 +12,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+          fetch-depth: 0 # Include the 1.2.5 hook files for the Docker upgrade test.
       - name: Verify stable version and commit on main
         env:
           GH_TOKEN: ${{ github.token }}

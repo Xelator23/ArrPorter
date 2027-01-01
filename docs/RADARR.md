@@ -1,5 +1,7 @@
 # Radarr mit ArrPorter einrichten
 
+Für eine weitere Instanz wie **Radarr 4K** verwende den [eigenen Skriptpfad dieser Instanz](INSTANZEN.md).
+
 **Gemeinsame Docker-Updates** – Wenn du [die Skripte aus dem Container](WEBUI.md#gemeinsame-updates) verwendest, ersetze den Standardpfad in dieser Anleitung durch `/scripts/arrporter/config/live/radarr/radarr-import-chain.sh`. Verwende für Tests den Dienstbenutzer, etwa `docker exec --user 99:100 -e radarr_eventtype=Test Radarr bash /scripts/arrporter/config/live/radarr/radarr-import-chain.sh`. Bearbeite die bestehende Verbindung, damit jeder Import nur einmal läuft.
 
 1. [ArrPorter installieren oder vorhandene Konfigurationen übernehmen](ANLEITUNG.md). In der zentralen `arrporter.conf` stehen `UPPOLLO_URL`, `API_KEY`, `RADARR_URL` und `RADARR_API_KEY`. Den Radarr-Schlüssel findest du unter **Einstellungen → Allgemein → Sicherheit**. Der Dienst muss die eingetragenen Adressen erreichen können.

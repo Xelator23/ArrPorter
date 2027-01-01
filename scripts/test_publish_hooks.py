@@ -88,17 +88,17 @@ class PublishTests(unittest.TestCase):
         return folder
 
     def test_upgrade_all_previous_hook_versions(self):
-        (self.root / 'VERSION').write_bytes(b'1.2.5\n')
-        for patch_number in range(5):
+        (self.root / 'VERSION').write_bytes(b'1.3.0\n')
+        for patch_number in range(6):
             version = f'1.2.{patch_number}'
             with self.subTest(version=version):
-                old = self.install_snapshot(version, with_subtitles=patch_number == 4)
+                old = self.install_snapshot(version, with_subtitles=patch_number >= 4)
                 target = hooks.publish(self.root)
                 self.assertEqual(self.live.resolve(), self.config / target)
-                self.assertEqual((self.live / 'VERSION').read_bytes(), b'1.2.5\n')
+                self.assertEqual((self.live / 'VERSION').read_bytes(), b'1.3.0\n')
                 self.assertTrue((self.live / 'scripts/subtitle_check.py').is_file())
                 self.assertEqual((old / 'VERSION').read_text().strip(), version)
-                self.assertEqual((old / 'scripts/subtitle_check.py').exists(), patch_number == 4)
+                self.assertEqual((old / 'scripts/subtitle_check.py').exists(), patch_number >= 4)
                 self.assertEqual(hooks.publish(self.root), target)
                 self.live.unlink()
 

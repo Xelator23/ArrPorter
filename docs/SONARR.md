@@ -1,5 +1,7 @@
 # Sonarr mit ArrPorter einrichten
 
+Für eine weitere Instanz wie **Sonarr Anime** verwende den [eigenen Skriptpfad dieser Instanz](INSTANZEN.md).
+
 **Gemeinsame Docker-Updates** – Wenn du [die Skripte aus dem Container](WEBUI.md#gemeinsame-updates) verwendest, ersetze den Standardpfad in dieser Anleitung durch `/scripts/arrporter/config/live/sonarr/sonarr-uppollo.sh`. Verwende für Tests den Dienstbenutzer, etwa `docker exec --user 99:100 -e sonarr_eventtype=Test Sonarr bash /scripts/arrporter/config/live/sonarr/sonarr-uppollo.sh`. Bearbeite die bestehende Verbindung und behalte die Auslöser bei.
 
 Sonarr ruft für alle Modi `sonarr/sonarr-uppollo.sh` auf. Die [optionale Weboberfläche](WEBUI.md) zeigt echte Aufträge und erlaubt dir, Testmodus, Extras, Filter und Cleanup im Browser einzustellen. Für die reine Skriptinstallation genügt die Konfiguration in den Dateien.

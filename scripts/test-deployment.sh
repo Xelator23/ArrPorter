@@ -38,6 +38,9 @@ for kind in scripts unraid compose uv; do
         fi
     )
 done
+# Never run code from the old version. Use its tracked files as upgrade input.
+mkdir "$testroot/old"
+git archive --format=tar 9e3ae3bb857765e827f53d004587ef9779d553ac | tar -xf - -C "$testroot/old"
 cd "$testroot/compose/arrporter"
 export COMPOSE_PROJECT_NAME="arrporter-test-$$"
 printf 'services:\n  ui:\n    image: %s:ci\n    build: .\n    pull_policy: build\n' "$COMPOSE_PROJECT_NAME" > compose.override.yaml
@@ -47,17 +50,16 @@ export ARRPORTER_DATA="$testroot/data" ARRPORTER_HOST=127.0.0.1 ARRPORTER_PORT=1
 export ARRPORTER_UID="$(id -u)" ARRPORTER_GID="$(id -g)"
 mkdir -p "$ARRPORTER_DATA"/arrporter-transit/{radarr,sonarr}/{_state,_events,_logs}
 bash scripts/prepare-ui.sh "$ARRPORTER_UID:$ARRPORTER_GID"
-# Simulate an existing 1.2.3 installation on the disposable bind mount.
+# Install the actual 1.2.5 hook contents on the disposable bind mount.
 # Build the old layout independently of the publisher's upgrade logic.
-python3 -B - <<'PY'
-import os
+python3 -B - "$testroot/old" <<'PY'
+import os, sys
 from pathlib import Path
 from scripts import publish_hooks as hooks
 
 os.umask(0o077)
 config = Path('config')
-files = {name: Path(name).read_bytes() for name in hooks.FILES if name != 'scripts/subtitle_check.py'}
-files['VERSION'] = b'1.2.3\n'
+files = {name: (Path(sys.argv[1]) / name).read_bytes() for name in hooks.PREVIOUS_MANIFESTS.get('1.2.5', hooks.FILES)}
 old = config / 'versions' / hooks.release_name(files)
 old.mkdir(parents=True, mode=0o700)
 for directory in hooks.DIRS:
@@ -71,7 +73,7 @@ for name, target in hooks.LINKS.items():
 (config / 'live').symlink_to(old.relative_to(config))
 PY
 previous=$(readlink config/live)
-[[ $previous == versions/1.2.3-* && ! -e config/live/scripts/subtitle_check.py ]]
+[[ $previous == versions/1.2.5-b6c1f4c6043cd51c && -f config/live/scripts/subtitle_check.py ]]
 cp -a -- "config/$previous" "$testroot/previous-hooks"
 docker compose -f compose.yaml config --images | grep -Fx ghcr.io/xelator23/arrporter:latest
 docker compose config -q

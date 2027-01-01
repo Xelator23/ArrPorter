@@ -6,6 +6,7 @@ services:
     user: "${ARRPORTER_UID:-99}:${ARRPORTER_GID:-100}"
     environment:
       ARRPORTER_HOST: "${ARRPORTER_HOST:-127.0.0.1}"
+      ARRPORTER_SCRIPT_BASE: "${ARRPORTER_SCRIPT_BASE:-/scripts/arrporter}"
       ARRPORTER_PUBLISH_HOOKS: "${ARRPORTER_PUBLISH_HOOKS:-true}"
     ports:
       - "${ARRPORTER_HOST:-127.0.0.1}:${ARRPORTER_PORT:-8781}:8781"

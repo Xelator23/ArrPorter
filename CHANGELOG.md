@@ -2,6 +2,13 @@
 
 [Zur Projektübersicht](README.md) · [Bestehende Installation aktualisieren](docs/ANLEITUNG.md#7-updates-und-bestehende-installationen) · [Alle Commits](https://github.com/Xelator23/ArrPorter/commits/main/)
 
+## v1.3.0
+
+- Mehrere [Radarr- und Sonarr-Instanzen](docs/INSTANZEN.md) mit eigenen Skripten, Filtern, Transitordnern, Statusdateien und Cleanup-Prozessen. Standardinstallationen verwenden ihre bisherigen Pfade weiter.
+- Die optionale Weboberfläche bietet eine Einrichtungshilfe, Verbindungstests, getrennte Einstellungen je Instanz und einen gemeinsamen Bereich für upPollo, qBittorrent, xREL und srrDB. Vor dem Überschreiben lokaler Einstellungen wird eine private Sicherung angelegt.
+- Auftragsliste und Details laden Titel und Poster aus der zugehörigen Bibliothek. Für die Titelsprache stehen die Bibliotheksvorgabe, Deutsch, Englisch und Originaltitel zur Wahl.
+- Die Skriptinstallation kann über `scripts/instance_setup.py` weitere Instanzen einrichten. Die UI bleibt optional.
+
 ## v1.2.5
 
 - Das Container-Update erkennt unveränderte Skriptversionen von v1.2.0 bis v1.2.3 wieder. In v1.2.4 konnte die neue Untertitelprüfung den Wechsel von `config/live` verhindern.

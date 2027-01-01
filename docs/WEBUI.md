@@ -6,7 +6,8 @@ Die [Skriptinstallation](ANLEITUNG.md) genügt für Importe, Extras, Cleanup und
 
 ## Vor dem Start
 
-- Richte zuerst die [gemeinsame Konfiguration und Filter](ANLEITUNG.md#3-private-konfiguration) ein. Für die Staffelprüfung müssen Sonarr und upPollo aus der UI-Umgebung erreichbar sein. Bei getrennten Containern verwende erreichbare LAN-Adressen. `127.0.0.1` im UI-Container führt zum UI-Container selbst.
+- Bei einer **Neuinstallation** legt der Unraid-Installer die Vorlagen im Testmodus an. Für Compose oder uv führe vorher einmal `bash scripts/initialize.sh` im Projektordner aus. Alternativ kannst du die [gemeinsame Konfiguration und Filter](ANLEITUNG.md#3-private-konfiguration) selbst anlegen. Eine bestehende Installation braucht diesen Schritt nicht.
+- Trage Adressen ein, die aus den Importdiensten und der Weboberfläche erreichbar sind. `127.0.0.1` im UI-Container führt zum UI-Container selbst.
 - Starte die UI mit dem Benutzer der Arr-Dienste ohne Root-Rechte. Prüfe dessen UID und GID, auf Unraid zum Beispiel `99:100`. Die Docker-Vorbereitung setzt für die privaten Ordner `0700` und für Dateien `0600`. Wenn Radarr und Sonarr unterschiedliche UIDs verwenden, nutze für die Docker-Variante zuerst einen gemeinsamen Dienstbenutzer oder wähle die native Variante mit passenden Gruppenrechten.
 - Führe die Befehle im ArrPorter-Projektordner aus. Verwende für den Browser die eingestellte IPv4-Adresse, etwa `http://192.168.1.20:8781/`. Ersetze die Beispiel-IP durch die Adresse deines Servers.
 
@@ -64,12 +65,20 @@ uv run --no-project --python 3.12 sonarr/recovery_ui.py --bind 127.0.0.1
 
 ## Bedienung und erster Test
 
-1. Prüfe unter **Aufträge** die letzten Radarr- und Sonarr-Importe. Bei einer neuen Installation erscheinen hier erst mit den ersten Importen Daten.
-2. Unter **Filter** bearbeitest du Tags, Auflösungen, Gruppen und gesperrte Quellen je Dienst. **Release prüfen** zeigt eine lokale Vorschau der Namensfilter ohne Upload. Dateien, Quellen und Metadaten prüft erst der Import.
-3. Unter **Einstellungen** findest du Testmodus, Extras, xREL und die Wartezeit für Staffeln. **Cleanup** steuert die Bereinigung pro Dienst und das gemeinsame Intervall. Ein laufender Cleanup liest die Einstellungen vor dem nächsten Durchlauf neu ein. Adressen und Zugangsdaten pflegst du weiterhin direkt in `arrporter.conf`.
-4. Bei einem fehlenden Sonarr-Abschluss wähle zunächst **Manuell**. Suche offene Staffeln und prüfe Folgen, Videos und Extras mit **Testlauf**. Erst die bestätigte Freigabe löst die manuelle Übergabe aus. [Voraussetzungen und Automatik](PACK-RECOVERY.md)
+1. Öffne **Einstellungen → Einrichtung**. Trage unter **Instanzen** die Adressen und API-Keys für Radarr und Sonarr ein. Richte zusätzlich **upPollo** und **qBittorrent** ein. Das Logverzeichnis für upPollo und die Upload-Ziele gelten aus Sicht der Importdienste. **Verbindung testen** prüft vom UI-Server aus und legt keinen Auftrag an.
+2. Unter **Instanzen** findest du den Skriptpfad für jede Verbindung. Kopiere ihn in den passenden Arr-Dienst und verwende dort **Test**. Prüfe den ersten Import im Testmodus. [Alle Schritte für mehrere Instanzen](INSTANZEN.md).
+3. Unter **Filter** bearbeitest du Tags, Auflösungen, Gruppen und gesperrte Quellen je Instanz. **Release prüfen** zeigt eine lokale Vorschau der Namensfilter. Dateien, Quellen und Metadaten prüft erst der Import. Die Schalter unter **Einstellungen → Release-Prüfung** gelten für alle Instanzen.
+4. **Cleanup** steuert die Bereinigung pro Instanz und das gemeinsame Intervall. Ein laufender Cleanup liest die Einstellungen vor dem nächsten Durchlauf neu ein. Bei einem fehlenden Sonarr-Abschluss wähle zunächst **Manuell** und prüfe den Auftrag im **Testlauf**. [Voraussetzungen und Automatik](PACK-RECOVERY.md)
+
+Leere Geheimnisfelder behalten beim Speichern den hinterlegten Wert. Änderst du die Adresse oder den qBittorrent-Benutzernamen, gib den zugehörigen Schlüssel oder das Passwort erneut ein. Die UI sendet gespeicherte Geheimnisse nicht an den Browser. Neu eingegebene Zugangsdaten werden über die HTTP-Verbindung übertragen. Die Sicherungen in `.backups/` neben der jeweiligen Datei enthalten die bisherigen Werte. Schütze diese Ordner wie die aktuelle Konfiguration.
 
 Wenn ein Bereich nur lesbar ist, prüfe Eigentümer, Schreibrechte der Datei und des Elternordners sowie die Schreibweise laut Vorlage. Mehrfache oder dynamische Zuweisungen können die Bearbeitung sperren. Bei gleichzeitig geänderten Einstellungen lade die Ansicht neu.
+
+## Bibliothekstitel und Cover
+
+ArrPorter ordnet Medien über die Kennungen der jeweiligen Instanz zu. Die Liste zeigt bei einem Treffer den Bibliothekstitel und das lokale Poster. Sonarr bevorzugt ein lokal verfügbares Staffelbild und verwendet sonst das Serienposter. Fehlt ein lokales Bild, bleibt das bisherige Symbol sichtbar. Die Auftragsdetails enthalten auch den Release-Namen. Eine Änderung der Anzeige benennt keine Medien um.
+
+Unter **Einstellungen → Allgemein** kannst du die Bibliotheksvorgabe, Deutsch, Englisch oder den Originaltitel wählen. Gibt es keine eindeutige Übersetzung, bleibt der Bibliothekstitel erhalten. Die UI ruft Bilder über die eigene Instanz ab und folgt keinen fremden Bildadressen. Die Zuordnung läuft im Hintergrund. Das erste Laden kann deshalb zunächst die bisherigen Titel und Symbole zeigen.
 
 ## Filmtitel und Fehlergründe
 
@@ -187,7 +196,7 @@ ArrPorter legt vollständige Skriptversionen in `config/versions/` ab und schalt
 
 **Warnung „Hook-Update übersprungen“ nach dem Wechsel auf v1.2.4**
 
-Beim Prüfen älterer Skripte erwartete v1.2.4 bereits die neue Datei `scripts/subtitle_check.py`. So konnte die Oberfläche v1.2.4 anzeigen, während Radarr und Sonarr noch die vorige Version verwendeten. Aktualisiere den Container direkt auf v1.3.0 oder neuer und prüfe die beiden Versionsausgaben wie oben beschrieben. Lass `config/live` und `config/versions/` unverändert. Bleibt die Warnung bestehen, prüfe die genaue Meldung im Containerlog. Fehlende, zusätzliche oder veränderte Dateien können den Wechsel weiterhin verhindern.
+Beim Prüfen älterer Skripte erwartete v1.2.4 bereits die neue Datei `scripts/subtitle_check.py`. So konnte die Oberfläche v1.2.4 anzeigen, während Radarr und Sonarr noch die vorige Version verwendeten. Aktualisiere den Container direkt auf v1.2.5 oder neuer und prüfe die beiden Versionsausgaben wie oben beschrieben. Lass `config/live` und `config/versions/` unverändert. Bleibt die Warnung bestehen, prüfe die genaue Meldung im Containerlog. Fehlende, zusätzliche oder veränderte Dateien können den Wechsel weiterhin verhindern.
 
 **Feste Version** – Wähle ab v1.2.0 beispielsweise `ghcr.io/xelator23/arrporter:1.3.0` als Repository oder als `ARRPORTER_IMAGE` in der Compose-Datei `.env`. Erstelle den Container neu. Die bisherigen Versionen v1.0 und v1.1 kennen den Pfad `config/live` noch nicht.
 

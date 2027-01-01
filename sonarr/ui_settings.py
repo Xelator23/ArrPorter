@@ -222,7 +222,7 @@ def _version(data):
 
 
 @contextmanager
-def _file(section, write=False, *, profile=False):
+def _file(section, write=False, *, profile=False, archived=False):
     extra = isinstance(section, str) and EXTRA.fullmatch(section)
     _check(extra or section in ('general', 'radarr', 'sonarr'), 'Unbekannter Bereich.')
     _check(not os.environ.get('UPPOLLO_CONFIG'), 'Abweichende Konfiguration. Bitte direkt bearbeiten.')
@@ -231,7 +231,7 @@ def _file(section, write=False, *, profile=False):
             _check(not _parse(data.decode(), True)[1].get('custom_filter') and not os.getenv('FILTER_CONFIG'),
                    'Abweichende Radarr-Filterdatei. Bitte direkt bearbeiten.')
     if extra:
-        folder = ROOT / 'instances' / section
+        folder = ROOT / 'instances' / (('.archived-' if archived else '') + section)
         private_directory(folder.parent)
         private_directory(folder)
         path = folder / ('settings.conf' if profile else 'filters.conf')

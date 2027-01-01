@@ -1,5 +1,7 @@
 # ArrPorter unter Linux und in Containern einrichten
 
+Für zusätzliche [Radarr- und Sonarr-Instanzen](INSTANZEN.md) kannst du dieselbe Installation nutzen.
+
 **Skripte oder Skripte mit Weboberfläche?** Diese Anleitung richtet die eigenständig nutzbaren Skripte ein. Ab v1.0.0 kannst du danach die [optionale Oberfläche mit Unraid, Docker Compose oder uv](WEBUI.md) ergänzen. Sie arbeitet per HTTP ohne Anmeldung. Verwende sie nur auf dem lokalen Rechner oder in einem vertrauenswürdigen Heimnetz.
 
 Radarr und Sonarr starten die Importskripte direkt als **Custom Script**. Bei einer nativen Linux-Installation trägst du dafür den absoluten Pfad zum jeweiligen Skript ein. Die Werkzeuge und Dateirechte müssen für den Benutzer verfügbar sein, unter dem Radarr bzw. Sonarr läuft. Zum manuellen Test führst du das Skript als dieser Benutzer aus, zum Beispiel im Projektordner mit `radarr_eventtype=Test bash radarr/radarr-import-chain.sh` oder `sonarr_eventtype=Test bash sonarr/sonarr-uppollo.sh`.
@@ -122,7 +124,7 @@ xREL bestätigt hier weder vollständige Extras noch Originalbytes. Seine NFO-AP
 
 ### srrDB-Abgleich vor der Übergabe
 
-Radarr und Sonarr fragen beim fertigen Import den exakten Release-Namen über die [srrDB-API](https://api.srrdb.com/v1/docs) ab. Der Abgleich läuft auch im Probelauf. Der Verbindungstest in der Oberfläche hat keinen Release-Namen und fragt daher nur upPollo ab.
+Beim fertigen Import fragt ArrPorter standardmäßig den exakten Release-Namen über die [srrDB-API](https://api.srrdb.com/v1/docs) ab. Der Abgleich läuft auch im Probelauf. Mit `SRRDB_CHECK=false` entfallen der externe Abgleich der Dateinamen und CRC32-Prüfsummen sowie das Nachladen von NFOs. Beim Skripttest in Radarr oder Sonarr fehlt ein Release-Name. Der Test überspringt deshalb den srrDB-Abgleich. In den Einstellungen der Weboberfläche kannst du die Verbindungen zu den Diensten einzeln prüfen.
 
 Bei einem Treffer vergleicht ArrPorter den geplanten Release-Ordner und die relativen Dateipfade einschließlich Groß-/Kleinschreibung. Maßgeblich ist der Name im Transit. Bei direkter MKV-Übergabe entfällt der Ordnervergleich. Der Abgleich umfasst MKV/MP4, NFO, IFO und die Untertitelformate IDX, SUB, SUP, SRT, VTT, ASS und SSA.
 

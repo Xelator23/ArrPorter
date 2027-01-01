@@ -1004,6 +1004,8 @@ function profileEditor(service, item, shared = false) {
   dialog.setAttribute('aria-labelledby', caption.id);
   const close = iconButton('Schließen', 'x', () => dialog.close());
   const form = node('form', 'ap-gap');
+  // Required fields depend on the operation, especially Sonarr without uploads.
+  form.noValidate = true;
   const fields = new Map();
   const grid = (...children) => div('profile-grid', ...children);
   const active = {};
@@ -1154,7 +1156,9 @@ function profileEditor(service, item, shared = false) {
     const changedAddress = url.value.trim() !== (values[urlKey] || '') ||
       (qbit && username.value.trim() !== (values.QBIT_USER || ''));
     // A settings-only edit must also work for local Sonarr extras without credentials.
-    const needConnection = testOnly || create || changedAddress || password.value !== '';
+    const regularImport = !active.SONARR_EXTRAS_ONLY && (create || (active.enabled &&
+      (values.SONARR_EXTRAS_ONLY || item?.enabled === false)));
+    const needConnection = testOnly || regularImport || changedAddress || password.value !== '';
     url.required = needConnection;
     if (username) username.required = needConnection;
     password.required = needConnection && (!secretSaved || changedAddress);

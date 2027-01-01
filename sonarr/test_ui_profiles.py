@@ -112,6 +112,12 @@ class ProfileTests(unittest.TestCase):
         self.assertTrue((base.with_name('.archived-radarr-4k')/'settings.conf').is_file())
         with self.assertRaises(ValueError):
             self.send('remove', 'radarr')
+        with self.assertRaisesRegex(ValueError, 'archivierte'):
+            self.send('add', 'sonarr-new', values={'SONARR_EXTRAS_ONLY':True,
+                      'SONARR_TRANSIT_BASE':'/data/arrporter-transit/radarr-4k'})
+        self.send('add', 'sonarr-local', values={'SONARR_EXTRAS_ONLY':True})
+        with self.assertRaisesRegex(ValueError, 'API-Key'):
+            self.send('save', 'sonarr-local', values={'SONARR_EXTRAS_ONLY':False})
         self.assertEqual(self.shared.read_bytes(), old)
 
     @unittest.skipUnless(os.name == 'posix', 'Linux path validation')

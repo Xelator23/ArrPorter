@@ -160,6 +160,19 @@ def _ids():
     return names
 
 
+def _reserved_transit():
+    folder = settings.ROOT / 'instances'
+    if not folder.exists():
+        return
+    for archived in folder.glob('.archived-*'):
+        identifier = archived.name.removeprefix('.archived-')
+        if EXTRA.fullmatch(identifier):
+            with _file(identifier, profile=True, archived=True) as (_, _, data, _):
+                raw = _parse(data)[0].get(service_of(identifier).upper() + '_TRANSIT_BASE')
+                _check(raw and Path(raw).is_absolute(), 'Transitpfad im Instanzarchiv prüfen.')
+                yield Path(raw).resolve()
+
+
 def _public(values):
     return {k: v for k, v in values.items() if k not in SECRETS and not k.endswith(('_ENABLED', '_NAME'))}
 
@@ -167,11 +180,14 @@ def _public(values):
 def _script(identifier):
     service = service_of(identifier)
     folder = settings.ROOT
+    scripts = ROOT
     if ROOT == Path('/app') and folder == ROOT / 'config':
-        folder = Path(os.getenv('ARRPORTER_SCRIPT_BASE', '/scripts/arrporter')) / 'config'
+        scripts = Path(os.getenv('ARRPORTER_SCRIPT_BASE') or '/scripts/arrporter')
+        folder = scripts / 'config'
     if identifier != service:
         return str(folder / 'instances' / identifier / HOOK[service])
-    scripts = folder / 'live' if (settings.ROOT / 'live').is_symlink() else ROOT
+    if (settings.ROOT / 'live').is_symlink():
+        scripts = folder / 'live'
     return str(scripts / service / HOOK[service])
 
 
@@ -233,12 +249,12 @@ class Profiles:
     def validate_paths(self, identifier, updated):
         active = {**self.items, identifier: updated} if identifier != 'shared' else self.items
         shared = updated if identifier == 'shared' else self.shared
-        seen = []
+        seen = list(_reserved_transit())
         for key, item in active.items():
             path = Path(item[service_of(key).upper() + '_TRANSIT_BASE']).resolve()
             for other in seen:
                 _check(not (path.is_relative_to(other) or other.is_relative_to(path)),
-                       'Jede Instanz braucht einen eigenen, getrennten Transitordner.')
+                       'Transitpfad schon belegt. Auch archivierte Instanzen behalten ihren Ordner.')
             for dest in ('CLIENT_UPLOAD_BASE', 'CLIENT_SPECIAL_BASE'):
                 if shared[dest]:
                     client = Path(shared[dest]).resolve()
@@ -289,9 +305,11 @@ class Profiles:
         _check(fields.keys() <= before.keys(), 'Unbekannte Einstellung für diesen Dienst.')
         updated = _merge(before, fields)
         self.validate_paths(identifier, updated)
-        if adding:
+        if identifier != 'shared' and (adding or (updated[prefix + '_ENABLED'] and
+                                                 (before.get('SONARR_EXTRAS_ONLY') or not before[prefix + '_ENABLED']))):
             _check(updated.get('SONARR_EXTRAS_ONLY') or (updated[prefix + '_URL'] and updated[prefix + '_API_KEY']),
                    'Adresse und API-Key angeben.')
+        if adding:
             if source:
                 with _file(source) as (_, _, filters, _):
                     settings._parse(filters.decode(), False)

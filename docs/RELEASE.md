@@ -2,12 +2,12 @@
 
 ![P2 Datenfluss](https://raw.githubusercontent.com/Xelator23/ArrPorter/v1.3.0/assets/arrporter-banner.png)
 
-### Automatisches Skript-Update für bestehende Installationen
+### Mehrere Instanzen, Einrichtung im Browser und Bibliothekscover
 
-- In v1.2.4 konnte die Oberfläche starten, während `config/live` auf der vorherigen Version blieb. Bei der Prüfung der alten Skripte wurde bereits die neue Datei `scripts/subtitle_check.py` erwartet.
-- v1.3.0 prüft jede bisherige Version mit ihrer eigenen Dateiliste. Der Container schaltet beide Dienste erst nach erfolgreicher Prüfung auf die neuen Skripte um.
-- Falls du die Warnung „Hook-Update übersprungen“ gesehen hast, aktualisiere direkt auf v1.3.0. Lass `config/live` und `config/versions/` unverändert. [Prüfe anschließend die Version in beiden Diensten](https://github.com/Xelator23/ArrPorter/blob/v1.3.0/docs/WEBUI.md#gemeinsame-updates).
-- Ein früher abgebrochener Auftrag wird durch das Update nicht automatisch erneut gestartet.
+- Über **Einstellungen → Instanzen** kannst du zum Beispiel Radarr 4K und Sonarr Anime hinzufügen. Jede Instanz erhält eigene Filter, einen Transitordner und einen kopierbaren Skriptpfad. [Einrichtung mit und ohne UI](https://github.com/Xelator23/ArrPorter/blob/v1.3.0/docs/INSTANZEN.md).
+- Du kannst Adressen, Zugangsdaten und Pfade im Browser eintragen. Prüfe jede Verbindung vor dem ersten Import. Beim Wechsel der Serveradresse musst du hinterlegte Zugangsdaten erneut eingeben.
+- Die Übersicht zeigt Bibliothekstitel und lokale Cover. Unter **Einstellungen → Allgemein** wählst du die Titelsprache.
+- xREL und srrDB bleiben standardmäßig aktiv. Nur bei ausgeschaltetem srrDB-Abgleich entfallen die externe CRC32-Prüfung und das Nachladen von NFOs.
 
 ### Aktualisieren
 

@@ -21,7 +21,7 @@ Wähle ein Paket. Alle vier enthalten dieselben Importskripte für Radarr und So
 
 ## Optionale Weboberfläche
 
-Die [Weboberfläche](docs/WEBUI.md) zeigt Aufträge und Quellen, bearbeitet die Filter je Dienst und steuert Probelauf, Cleanup und Staffelprüfung. Die Zugangsdaten bleiben in der privaten Konfiguration.
+In der [Weboberfläche](docs/WEBUI.md) richtest du Radarr, Sonarr, upPollo und qBittorrent ein. Du kannst mehrere [Instanzen](docs/INSTANZEN.md) mit eigenen Filtern, Skriptpfaden und Transitordnern betreiben. Skripte und Oberfläche lesen dieselben Dateien.
 
 > **HTTP ohne Anmeldung auf Port 8781.** Jeder mit Zugriff kann Einstellungen ändern und Übergaben auslösen. Verwende die UI nur lokal oder im vertrauenswürdigen Heimnetz.
 
@@ -29,7 +29,9 @@ Die [Weboberfläche](docs/WEBUI.md) zeigt Aufträge und Quellen, bearbeitet die 
 
 ## Was ist neu?
 
-- **[Skript-Update auf v1.3.0](docs/WEBUI.md#gemeinsame-updates)** – Falls v1.2.4 das Update von `config/live` übersprungen hat, aktualisiere den Container erneut. Deine Skriptpfade und Einstellungen bleiben erhalten.
+- **[Mehrere Instanzen](docs/INSTANZEN.md)** – Zum Beispiel Radarr 4K und Sonarr Anime. Bestehende Verbindungen und Pfade bleiben erhalten. Neue Instanzen lassen sich auch ohne UI einrichten.
+- **[Einstellungen](docs/WEBUI.md#bedienung-und-erster-test)** – Verbindungen testen, Pfade eintragen, Filter übernehmen und Betriebsarten wählen. Gespeicherte Schlüssel bleiben im Backend.
+- **[Bibliothekstitel und Cover](docs/WEBUI.md#bibliothekstitel-und-cover)** – Die Aufträge zeigen nach Möglichkeit das passende Film- oder Staffelposter. Du kannst die Titelsprache wählen und den Release-Namen in den Details nachsehen.
 - **[Lokale Untertitelprüfung](docs/ANLEITUNG.md#lokale-untertitelprüfung)** – Führt srrDB nur das Untertitelarchiv auf oder fehlt einer Untertiteldatei die CRC32, prüfen Radarr und Sonarr die passenden Dateien lokal. Das Protokoll weist auf die eingeschränkte Prüfung hin.
 - **[Filmtitel und Fehlergründe](docs/WEBUI.md#filmtitel-und-fehlergründe)** – Die Liste zeigt Titel, Jahr und einen kurzen Grund auch bei frühen Radarr-Abbrüchen. Die Auftragsdetails erklären die Ursache. Ausgeschlossene Quelltracker erscheinen als **Übersprungen**.
 - **[Letzte Aufträge](docs/WEBUI.md#automatische-aktualisierung)** – Die offene Übersicht erkennt neue Importe, Statuswechsel und Cleanup-Läufe automatisch. Die Transitsumme aktualisiert sich mit der Liste. Deine Quellenauswahl bleibt erhalten.
