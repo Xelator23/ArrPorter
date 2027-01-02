@@ -19,6 +19,20 @@ PROBES = {'radarr': ('RADARR_URL', 'RADARR_API_KEY'),
           'qbit': ('QBIT_URL', 'QBIT_PASS', 'QBIT_USER'), 'uppollo': ('UPPOLLO_URL', 'API_KEY')}
 
 
+def configured_probes(profiles):
+    """Share one definition of a configured service between the sidebar and the monitor."""
+    if not profiles.version:
+        return
+    for identifier in (*profiles.items, 'uppollo', 'qbit'):
+        instance = identifier in profiles.items
+        service = service_of(identifier) if instance else identifier
+        values = profiles.items[identifier] if instance else profiles.shared
+        fields = {key: values[key] for key in PROBES[service]}
+        if all(fields.values()):
+            enabled = not instance or values[service.upper() + '_ENABLED']
+            yield identifier, service, fields, enabled
+
+
 def defaults(identifier):
     service = service_of(identifier)
     prefix = service.upper()
@@ -235,6 +249,7 @@ class Profiles:
                               dryRun=fields[prefix + '_DRY_RUN'], extrasOnly=fields.get('SONARR_EXTRAS_ONLY', False),
                               mode=fields.get('SONARR_PACK_RECOVERY', 'off'), canSetMode=False))
         return dict(version=self.version, editable=self.editable, message=self.message, items=items,
+                    configuredServices=[identifier for identifier, *_ in configured_probes(self)],
                     shared=dict(values=_public(self.shared), hasKey=bool(self.shared['API_KEY']),
                                 hasPassword=bool(self.shared['QBIT_PASS'])))
 
@@ -324,8 +339,8 @@ class Profiles:
             settings.replace_config(path, meta, blob, _render(blob, changes))
         return 'Einstellungen gespeichert. Neue Importe verwenden die Änderung.'
 
-    def test(self, identifier, values):
-        from ui_media import test_connection
+    def test(self, identifier, values, observe=None):
+        from ui_media import AccessDenied, test_connection
         if identifier in ('uppollo', 'qbit'):
             service, previous = identifier, self.shared
         else:
@@ -333,13 +348,21 @@ class Profiles:
             previous = self.items.get(identifier, defaults(identifier))
         keys = PROBES[service]
         changed = {key: values[key] for key in keys if key in values}
-        fields = _merge({key: previous[key] for key in keys}, changed)
+        saved = {key: previous[key] for key in keys}
+        fields = _merge(saved, changed)
         _check(all(fields.values()), 'Verbindungsdaten fehlen.')
+        # A successful test of unsaved form values says nothing about the live connection.
+        notify = observe if fields == saved else None
         try:
-            return test_connection(service, fields)
+            message = test_connection(service, fields)
         except ValueError as exc:
+            if notify:
+                notify(self.version, identifier, 'auth' if isinstance(exc, AccessDenied) else 'failed')
             # The probe only raises fixed, user-facing messages.
             raise _Invalid(str(exc)) from None
+        if notify:
+            notify(self.version, identifier, 'online')
+        return message
 
 
 def _merge(before, fields):
@@ -352,7 +375,7 @@ def _merge(before, fields):
     return {**before, **changes}
 
 
-def action(payload):
+def action(payload, *, observe=None):
     _check(payload.keys() <= {'action', 'op', 'id', 'version', 'values', 'name', 'enabled', 'copyFrom'}
            and isinstance(payload.get('id'), str) and isinstance(payload.get('version'), str)
            and payload.get('op') in ('save', 'remove', 'test', 'add')
@@ -362,7 +385,7 @@ def action(payload):
         if payload['op'] == 'test':
             profiles = Profiles()
             _check(payload['version'] == profiles.version, _STALE)
-            return profiles.test(payload['id'], payload['values'])
+            return profiles.test(payload['id'], payload['values'], observe)
         _check(os.name == 'posix', _READONLY)
         import fcntl
         fd = os.open(settings.ROOT, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)

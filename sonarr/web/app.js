@@ -4,6 +4,16 @@ const $ = id => document.getElementById(id);
 const menu = {home: 'Übersicht', jobs: 'Aufträge', filters: 'Filter', origins: 'Quellen', clean: 'Cleanup', settings: 'Einstellungen'};
 const pages = {...menu, detail: 'Auftragsdetails', test: 'Release prüfen'};
 const services = {sonarr: 'Sonarr', radarr: 'Radarr'};
+const sharedServices = {uppollo: 'upPollo', qbit: 'qBittorrent'};
+const serviceIcons = {
+  Radarr: '/service-radarr.png', Sonarr: '/service-sonarr.png',
+  upPollo: '/service-uppollo.svg', qBittorrent: '/service-qbit.png'
+};
+const serviceStates = {
+  online: 'Verbunden', failed: 'Verbindung fehlgeschlagen', auth: 'Zugriff verweigert',
+  checking: 'Prüfung läuft', disabled: 'Deaktiviert',
+  stale: 'Prüfung veraltet', unknown: 'Status unbekannt'
+};
 const sourceGroups = {torrent: 'Torrent', usenet: 'Usenet', blackhole: 'Blackhole', unknown: 'Unbekannt'};
 const sourceKinds = {client: 'Client-Name', type: 'Client-Typ', group: 'Quellgruppe'};
 const unassigned = 'Ohne Zuordnung';
@@ -37,6 +47,9 @@ let lastRead;
 let expanded = false;
 let refreshTimer;
 let refreshRequest;
+let serviceReport;
+let serviceTimer;
+let serviceRequest;
 const pollInterval = 3000;
 const fullInterval = 60000;
 
@@ -73,12 +86,18 @@ const note = text => node('p', 'ap-small', text);
 const heading = (title, extra) => div('sectionbar', node('h2', '', title), extra);
 
 function icon(key, service = false) {
+  if (service && Object.hasOwn(serviceIcons, key)) {
+    const image = node('img', 'service-icon');
+    image.alt = '';
+    image.src = serviceIcons[key];
+    return image;
+  }
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   svg.setAttribute('aria-hidden', 'true');
-  svg.setAttribute('class', service ? 'service-icon' : 'ico');
+  svg.setAttribute('class', 'ico');
   svg.setAttribute('viewBox', '0 0 24 24');
   const use = document.createElementNS(svg.namespaceURI, 'use');
-  use.setAttribute('href', '#i-' + key);
+  use.setAttribute('href', '#i-' + (service ? 'origins' : key));
   svg.append(use);
   return svg;
 }
@@ -166,6 +185,60 @@ function go(next, options = {}) {
   if (returning) refreshHome(true);
 }
 
+function serviceList() {
+  const configured = new Set(data?.profiles?.configuredServices || []);
+  if (!configured.size) return document.createDocumentFragment();
+  const interval = span('srv-interval', 'Alle 5 Min.');
+  const list = div('services', div('srv-caption', span('ap-tiny', 'Dienste'), interval));
+  function add(id, label, symbol) {
+    if (!configured.has(id)) return;
+    const dot = span('orb');
+    dot.setAttribute('aria-hidden', 'true');
+    const item = button(span('srv-name', label), () => {
+      if (busy) return;
+      const current = profile(id);
+      settingTab = current ? 'instances' : id;
+      go('settings');
+      if (current?.values) profileEditor(current.service, current);
+    }, 'srv');
+    item.dataset.service = id;
+    item.prepend(icon(symbol, true));
+    item.append(span('srv-state'), dot);
+    list.append(item);
+  }
+  for (const {id, name, service} of profiles()) add(id, name, services[service]);
+  for (const [id, name] of Object.entries(sharedServices)) add(id, name, name);
+  return list;
+}
+
+function paintServices() {
+  const report = serviceReport?.version === data?.profiles?.version ? serviceReport?.services : null;
+  for (const item of document.querySelectorAll('.services .srv')) {
+    const id = item.dataset.service;
+    const result = report?.[id];
+    let status = Object.hasOwn(serviceStates, result?.status) ? result.status : 'unknown';
+    const checked = timestamp(result?.checkedAt);
+    if (status === 'online' && checked === '—') status = 'unknown';
+    if (profile(id)?.enabled === false) status = 'disabled';
+    const label = item.querySelector('.srv-name').textContent;
+    const paused = id === 'qbit' && status === 'auth';
+    const detail = paused
+      ? 'Anmeldung abgelehnt. Automatische Anmeldeversuche pausieren. Zugangsdaten prüfen und Verbindung manuell testen.'
+      : serviceStates[status];
+    const description = [label, detail];
+    if (checked !== '—') description.push('Zuletzt geprüft ' + checked);
+    if (!['disabled', 'unknown'].includes(status) && !paused) {
+      description.push('Prüfung alle 5 Min.');
+    }
+    const title = description.join(' · ');
+    if (item.title === title) continue;
+    item.title = title;
+    item.setAttribute('aria-label', title + ' · Einstellungen öffnen');
+    item.querySelector('.orb').dataset.status = status;
+    item.querySelector('.srv-state').textContent = serviceStates[status];
+  }
+}
+
 function navigation() {
   const current = page === 'detail' ? 'jobs' : page === 'test' ? 'filters' : page;
   function link(key) {
@@ -189,19 +262,6 @@ function navigation() {
   }
   const mainLinks = node('nav', 'railnav', ...Object.keys(menu).slice(0, -1).map(link));
   mainLinks.setAttribute('aria-label', 'Hauptmenü');
-  const serviceList = div('services', span('ap-tiny', 'Dienste'));
-  for (const {id, name: label, service: kind, enabled} of profiles()) {
-    const service = data?.activity?.services?.[id];
-    const item = button(span('srv-name', label), () => go('jobs', {service: id}), 'srv');
-    item.prepend(icon(services[kind], true));
-    const status = !enabled ? 'Deaktiviert' : service?.available ? 'Auftragsdaten verfügbar' : 'Keine Auftragsdaten verfügbar';
-    item.title = label + ' · ' + status;
-    const dot = span('orb' + (enabled && service?.available ? ' available' : ''));
-    dot.setAttribute('role', 'img');
-    dot.setAttribute('aria-label', status);
-    item.append(dot);
-    serviceList.append(item);
-  }
   const version = data?.version ? 'v' + data.version : '';
   function repository() {
     const link = node('a', 'version repo', icon('github'), span('', version || 'GitHub'));
@@ -212,7 +272,7 @@ function navigation() {
     link.setAttribute('aria-label', 'ArrPorter ' + version + ' auf GitHub öffnen (neuer Tab)');
     return link;
   }
-  $('sidebar').replaceChildren(brand(), mainLinks, serviceList, div('side-end', div('railnav', link('settings')),
+  $('sidebar').replaceChildren(brand(), mainLinks, serviceList(), div('side-end', div('railnav', link('settings')),
     repository()));
   const hamburger = iconButton('Menü', expanded ? 'x' : 'menu', () => {
     expanded = !expanded;
@@ -221,7 +281,8 @@ function navigation() {
   hamburger.setAttribute('aria-controls', 'menu');
   hamburger.setAttribute('aria-expanded', String(expanded));
   $('menu').hidden = !expanded;
-  $('menu').replaceChildren(...Object.keys(menu).map(link), repository());
+  $('menu').replaceChildren(...Object.keys(menu).map(link), serviceList(), repository());
+  paintServices();
   $('compact').replaceChildren(div('ap-flex', brand(), span('version', version)), div('ap-flex', reload(), themeToggle(), hamburger));
 
   const title = div('ap-flex', !Object.hasOwn(menu, page)
@@ -977,7 +1038,7 @@ function cleanup() {
 const profileAction = (op, id, values = {}) =>
   ({action: 'profile', op, id, values, version: data.profiles?.version});
 const connections = new Map();
-const profileTabs = {instances: 'Instanzen', general: 'Allgemein', uppollo: 'upPollo', qbit: 'qBittorrent',
+const profileTabs = {instances: 'Instanzen', general: 'Allgemein', ...sharedServices,
   checks: 'Release-Prüfung', start: 'Einrichtung'};
 
 function showTab(next) {
@@ -1001,9 +1062,10 @@ function inputField(label, placeholder = '', type = 'text', value = '') {
 const field = (label, input, hint) => node('label', 'origin-field', label, input, hint ? note(hint) : null);
 
 function connectionBadge(status) {
-  const badge = span('status', icon(!status ? 'pending' : status.ok ? 'ok' : 'fail'),
-    !status ? 'Ungeprüft' : status.ok ? 'Verbunden' : 'Fehlgeschlagen');
-  if (status) badge.dataset.tone = status.ok ? 'ok' : 'danger';
+  if (!status) return document.createDocumentFragment();
+  const badge = span('status', icon(status.ok ? 'ok' : 'fail'), status.ok ? 'Test OK' : 'Test fehlgeschlagen');
+  badge.title = 'Letzter manueller Verbindungstest';
+  badge.dataset.tone = status.ok ? 'ok' : 'danger';
   return badge;
 }
 
@@ -1220,6 +1282,7 @@ function profileEditor(service, item, shared = false) {
       busy = false;
       form.inert = false;
       close.disabled = false;
+      if (testOnly && !create) refreshServices();
     }
     if (testOnly) {
       tested = {ok: true};
@@ -1263,6 +1326,7 @@ function testButton(id) {
     } catch (reason) {
       error = reason;
     }
+    refreshServices();
     if (!result.isConnected) return;
     test.disabled = false;
     const state = {ok: !error};
@@ -1611,12 +1675,13 @@ function redrawHome(previousData) {
   if (!previousData) {
     feedback('');
     render();
+    refreshServices();
     return;
   }
-  const availability = snapshot => JSON.stringify(profiles(snapshot).map(p =>
-    [p.id, p.name, p.enabled, snapshot.activity?.services?.[p.id]?.available]));
-  if (previousData.version !== data.version || availability(previousData) !== availability(data)) navigation();
-  else document.querySelector('.last-read').textContent = 'Stand ' + shortTime.format(lastRead);
+  if (previousData.version !== data.version || previousData.profiles?.version !== data.profiles?.version) {
+    navigation();
+    refreshServices();
+  } else document.querySelector('.last-read').textContent = 'Stand ' + shortTime.format(lastRead);
   renderWarnings();
 
   // Keep the energy animation, focus and scroll position when only a job changes.
@@ -1634,6 +1699,35 @@ function redrawHome(previousData) {
     const row = Array.from(current.querySelectorAll('button.jobline')).find(item => item.dataset.job === focused);
     row?.focus({preventScroll: true});
   }
+}
+
+function stopServices() {
+  clearTimeout(serviceTimer);
+  serviceRequest?.abort();
+  serviceRequest = null;
+}
+
+// Read the server's shared cache on every page. Only the server runs the five-minute API checks.
+async function refreshServices() {
+  stopServices();
+  if (document.hidden || !data?.profiles?.version || !data.profiles.configuredServices?.length) return;
+  const controller = new AbortController();
+  serviceRequest = controller;
+  const timeout = setTimeout(() => controller.abort(), 10000);
+  let report;
+  try {
+    report = await request('/api/services', {signal: controller.signal});
+  } catch {
+    // A cached green dot is misleading when ArrPorter cannot be reached.
+  } finally {
+    clearTimeout(timeout);
+  }
+  if (serviceRequest !== controller) return;
+  serviceRequest = null;
+  serviceReport = report?.version === data?.profiles?.version ? report : null;
+  paintServices();
+  const checking = Object.values(serviceReport?.services || {}).some(item => item?.status === 'checking');
+  serviceTimer = setTimeout(refreshServices, checking ? 2000 : 30000);
 }
 
 function stopRefresh() {
@@ -1719,6 +1813,7 @@ async function update(payload) {
     $('content').inert = false;
   }
   render();
+  refreshServices();
   if (error) {
     feedback(error instanceof TypeError ? 'Verbindung zu ArrPorter unterbrochen. Bitte aktualisiere die Anzeige.' : error.message, true);
   } else feedback(success, nfoFailed(success));
@@ -1726,8 +1821,15 @@ async function update(payload) {
 }
 
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) stopRefresh();
-  else refreshHome(true);
+  if (document.hidden) {
+    stopRefresh();
+    stopServices();
+    serviceReport = null;
+    paintServices();
+  } else {
+    refreshHome(true);
+    refreshServices();
+  }
 });
 systemDark.addEventListener('change', navigation);
 update();

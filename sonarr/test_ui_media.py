@@ -233,7 +233,7 @@ class ConnectionsTests(unittest.TestCase):
         fields = dict(UPPOLLO_URL='http://uppollo.invalid/api/upload', API_KEY='secret')
         with patch.object(media.uppollo_connection_test, 'check_connection', return_value='OK') as probe:
             self.assertIn('Kein Upload', media.test_connection('uppollo', fields))
-            probe.assert_called_once_with(fields)
+            probe.assert_called_once_with(fields, send=media._uppollo_request)
         with patch.object(media.uppollo_connection_test, 'check_connection', side_effect=ValueError('secret')):
             with self.assertRaises(ValueError) as error:
                 media.test_connection('uppollo', fields)

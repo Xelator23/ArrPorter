@@ -23,6 +23,10 @@ CACHE_BYTES = 32 * 1024 * 1024
 SERVICES = {'sonarr': 'Sonarr', 'radarr': 'Radarr', 'qbit': 'qBittorrent', 'uppollo': 'upPollo'}
 
 
+class AccessDenied(ValueError):
+    """Distinguish rejected credentials from transient network failures."""
+
+
 def _endpoint(url):
     if not isinstance(url, str) or not re.fullmatch(r'[!-~]{1,2048}', url) or any(c in url for c in r'\?#@'):
         raise ValueError
@@ -44,6 +48,8 @@ def _request(url, path, headers, data=None, limit=2 * 1024 * 1024):
         conn.request('GET' if data is None else 'POST', endpoint.path.rstrip('/') + path,
                      body=data, headers=headers)
         response = conn.getresponse()
+        if response.status in (401, 403):
+            raise AccessDenied
         if response.status not in (200, 204):
             raise ValueError
         body = response.read(limit + 1)
@@ -71,6 +77,8 @@ def _qbit(fields):
     headers = {'Referer': f'{endpoint.scheme}://{endpoint.netloc}/',
                'Content-Type': 'application/x-www-form-urlencoded'}
     reply, info = _request(url, '/api/v2/auth/login', headers, form, 4096)
+    if reply.strip() == b'Fails.':
+        raise AccessDenied
     cookies = SimpleCookie()
     for header in info.get_all('Set-Cookie', []):
         cookies.load(header)
@@ -89,6 +97,35 @@ def _qbit(fields):
             pass
 
 
+def _uppollo_request(endpoint, payload):
+    status, body = uppollo_connection_test.request(endpoint, payload)
+    # A manual test also sends a control request without a key, where 401 is expected.
+    if payload.get('APIKey') and status in (401, 403):
+        raise AccessDenied
+    return status, body
+
+
+def probe_connection(service, fields):
+    """Check a saved service without submitting media or deliberately failing authentication."""
+    if service == 'uppollo':
+        url = fields.get('UPPOLLO_URL')
+        _endpoint(url)
+        endpoint = uppollo_connection_test.endpoint(url)
+        status, body = _uppollo_request(endpoint, {'APIKey': fields['API_KEY']})
+        if not uppollo_connection_test.accepted(status, body):
+            raise ValueError
+    elif service == 'qbit':
+        _qbit(fields)
+    elif service in ('radarr', 'sonarr'):
+        status = _json(fields.get(service.upper() + '_URL'), fields.get(service.upper() + '_API_KEY'),
+                       'system/status')
+        if (not isinstance(status, dict) or status.get('appName') != SERVICES[service]
+                or not isinstance(status.get('version'), str) or not status['version'].strip()):
+            raise ValueError
+    else:
+        raise ValueError
+
+
 def test_connection(service, fields):
     """Probe only this connection. Never reflect a service response or secret in an error."""
     if service not in SERVICES:
@@ -97,17 +134,13 @@ def test_connection(service, fields):
     try:
         if service == 'uppollo':
             _endpoint(fields.get('UPPOLLO_URL'))
-            message = uppollo_connection_test.check_connection(fields)
+            message = uppollo_connection_test.check_connection(fields, send=_uppollo_request)
             if 'HINWEIS' in message:
                 return 'upPollo erreichbar. Der Server akzeptiert auch Aufrufe ohne Schlüssel. Kein Upload.'
             return 'upPollo erreichbar. API-Schlüssel bestätigt. Kein Upload.'
-        if service == 'qbit':
-            _qbit(fields)
-        else:
-            status = _json(fields.get(service.upper() + '_URL'), fields.get(service.upper() + '_API_KEY'),
-                           'system/status')
-            if not isinstance(status, dict) or status.get('appName') != name or not status.get('version'):
-                raise ValueError
+        probe_connection(service, fields)
+    except AccessDenied:
+        raise AccessDenied(f'{name} hat den Zugriff verweigert. Zugangsdaten prüfen.') from None
     except ERRORS:
         raise ValueError(f'{name} konnte die Verbindung nicht bestätigen. Adresse und Zugangsdaten prüfen.') from None
     return f'{name} ist erreichbar. Verbindung bestätigt.'

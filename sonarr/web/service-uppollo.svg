@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 768 768" role="img" aria-labelledby="title desc">
+  <title id="title">upPollo logo</title>
+  <desc id="desc">A Go gopher in a chicken costume looks out of the window of a red rocket flying up and to the right.</desc>
+  <defs>
+    <path id="pane" d="M495.3 164C550.9 189.6 571.3 262.4 537.8 330.2C507.8 395 444.3 420.6 386.7 395C319.1 367.4 300.2 294.6 333.2 236.3C366.2 166 434.7 133.4 490.8 162z"/>
+    <clipPath id="window"><use href="#pane"/></clipPath>
+  </defs>
+  <g stroke="#1f1a14" stroke-width="15" stroke-linejoin="round" stroke-linecap="round">
+    <!-- flame -->
+    <path fill="#ff9508" d="M248 466L240.5 477C199.5 492.5 168 526 161 568L191 555C176 598.5 174 645 191 696C249 694 296 655 312.5 627L314.5 648C348 632 369.5 590 366.5 544L362 526z"/>
+    <path fill="#ffc20a" stroke="none" d="M262 478C238 503 218 533.5 216 563L243 548C227 580 226 600 226 620C228 636 232 642 245.5 636C274 623.5 296 601.5 309 575C314 594 325 595 331 584C337.5 570 338 555 350 524z"/>
+
+    <path fill="#1f1a14" stroke="none" d="M304 627C310 620 313.5 613 315 606.5Q316.5 603.5 318.5 607C321 616 321.5 628 321.5 638z"/>
+
+    <!-- fins -->
+    <g fill="#74cfe0">
+      <path d="M274.5 284C195.5 294 133.5 347.5 116 439L224.5 409z"/>
+      <path d="M525 414.5C554 471 548.5 521.5 531 556.5C520.5 580 508.5 599.5 486 615L449.5 527.5z"/>
+    </g>
+
+    <!-- nozzle -->
+    <path fill="#4a5f5e" d="M242 427C224 446 222 465 240 474.5L374 545C391 554 401 545 408.5 519.5z"/>
+
+    <!-- hull -->
+    <path fill="#ff5442" d="M530 66.5C547 65 557 82 564 102C582 152 591 222 585 266C579 314 559 348 540 383L470 504.5C457 526 438 533 416 522L231.5 427C217 419.5 213 401 221 384L294 234C322 177 367.5 138 414.5 112C454.5 90 494 70 530 66.5z"/>
+
+    <!-- window -->
+    <use href="#pane" fill="#4a5f5e"/>
+    <g clip-path="url(#window)" stroke-width="11">
+      <!-- comb -->
+      <path fill="#d93f38" d="M424.5 211C407 200 409 180 423.5 177C432.5 177 440 186 445 195C449 179 458 171 473 172C487.5 175 490 200 477 215z"/>
+      <!-- chicken hood -->
+      <path fill="#fffdf5" d="M316.5 341L356 260L347 260C363.5 230 397.5 210 436 210C486.5 211 512.5 234.5 525 254C539.5 284.5 537 307 512 332L500 372L500 420L300 420z"/>
+      <path fill="#1f1a14" stroke="none" d="M349 254.5L367 256.5Q361 261.5 358 264.5L350 264z"/>
+      <g fill="#1f1a14" stroke="none">
+        <ellipse cx="430" cy="231" rx="11.5" ry="8"/>
+        <ellipse cx="516" cy="250" rx="11" ry="8" transform="rotate(25 516 248)"/>
+      </g>
+      <!-- gopher face -->
+      <path fill="#74cfe0" d="M375 328C377 298 392 253.5 436 252C484.5 247.5 522 266 522.5 303C517.5 327 506.5 355.5 498 375.5C465 389 445 384 417.5 375C390.5 364 373.5 350 375 328z"/>
+      <!-- beak on the hood -->
+      <path fill="#ffcf0a" d="M442 251C454.5 232.5 486 234 496 246C504 253.5 502 268.5 488 269C467.5 270 449.5 262 445 251z"/>
+      <!-- eyes -->
+      <g fill="#fff" stroke-width="6">
+        <circle cx="430.5" cy="294" r="29"/>
+        <circle cx="491" cy="305.5" r="27"/>
+      </g>
+      <g stroke="none">
+        <circle cx="441" cy="296" r="9" fill="#1f1a14"/>
+        <circle cx="501" cy="306.5" r="9" fill="#1f1a14"/>
+        <circle cx="443.5" cy="295" r="2.5" fill="#fff"/>
+        <circle cx="504" cy="305" r="2.5" fill="#fff"/>
+      </g>
+      <!-- teeth, muzzle, nose -->
+      <path fill="#fff" stroke-width="6" d="M448 340V350C448 359.5 462.5 359.5 463 351C463 361 476 362 476.5 352V342z"/>
+      <path fill="none" stroke-width="5" d="M463 343V353"/>
+      <path fill="#fbb485" stroke-width="6" d="M460 318C445 316 436 326 435 332C436 341.5 446 342 457.5 340C473 340 474.5 348 485 346C490.5 342.5 490.5 335 482 327z"/>
+      <ellipse cx="472.5" cy="323.5" rx="13.5" ry="9.5" transform="rotate(15 473 324)" fill="#1f1a14" stroke="none"/>
+    </g>
+    <use href="#pane" fill="none"/>
+  </g>
+</svg>

@@ -61,6 +61,7 @@ sonarr/*
 !sonarr/recovery_ui.py
 !sonarr/ui_settings.py
 !sonarr/ui_profiles.py
+!sonarr/ui_services.py
 !sonarr/ui_media.py
 !sonarr/filters.conf.example
 !sonarr/ui_sources.py
@@ -75,6 +76,9 @@ sonarr/web/*
 !sonarr/web/*.css
 !sonarr/web/*.svg
 !sonarr/web/*.png
+!sonarr/web/service-icons/
+!sonarr/web/service-icons/*.md
+!sonarr/web/service-icons/*.txt
 **/*.conf
 **/.env*
 **/*.key

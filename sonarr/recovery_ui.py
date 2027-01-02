@@ -24,6 +24,7 @@ import ui_activity
 import ui_logs
 import ui_media
 import ui_profiles
+import ui_services
 import ui_settings
 import ui_sources
 from instance_setup import EXTRA, service_of
@@ -241,12 +242,17 @@ class Server(ThreadingHTTPServer):
         self.writer = threading.Lock()
         self.watched = ()
         self.media = ui_media.Media()
+        self.services = ui_services.Monitor()
         self.readers = threading.BoundedSemaphore(4)
         self.clients = threading.BoundedSemaphore(32)
         super().__init__(address, Handler)
 
     def verify_request(self, request, client_address):
         return local_ip(client_address[0])
+
+    def server_close(self):
+        self.services.close()
+        super().server_close()
 
     def process_request(self, request, client_address):
         if not self.clients.acquire(blocking=False):
@@ -294,6 +300,8 @@ class Handler(BaseHTTPRequestHandler):
                 or self.headers.get('Sec-Fetch-Site', '') == 'cross-site'):
             return self.reply(403, {'error': 'Bitte die eingerichtete lokale Adresse öffnen.'})
         if not post:
+            if self.path == '/api/services':
+                return self.reply(200, self.server.services.snapshot())
             name = self.path[1:] or 'index.html'
             if name in FILES:
                 file = FILES[name]
@@ -321,6 +329,7 @@ class Handler(BaseHTTPRequestHandler):
                         return self.reply(200, log)
                     changes = ActivityWatch()
                     result = overview(changes.watch, self.server.media)
+                    self.server.services.config_changed(result['profiles']['version'])
                     self.server.watched = tuple(changes.stamps)
                     return self.reply(200, dict(result, revision=changes.revision() + ':' + str(media_revision),
                                                 csrf=self.server.csrf))
@@ -342,7 +351,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(409, {'error': 'Eine Aktion läuft bereits.'})
         try:
             if action == 'profile':
-                return self.reply(200, {'message': ui_profiles.action(target)})
+                message = ui_profiles.action(target, observe=self.server.services.manual_result)
+                if target['op'] != 'test':
+                    self.server.services.config_changed()
+                return self.reply(200, {'message': message})
             if action == 'instance-action':
                 instance, action, target = target
                 if instance not in ui_profiles.Profiles().connections():
@@ -389,6 +401,7 @@ def main():
     os.umask(0o077)
     ui_settings.ROOT = config_root(ROOT)
     with Server((args.bind, args.port), args.public_host) as server:
+        server.services.start()
         print(f'ArrPorter v{VERSION} · http://{args.public_host or args.bind}:{args.port} · '
               'ohne Anmeldung, nur im vertrauenswürdigen Netz betreiben.', flush=True)
         server.serve_forever()

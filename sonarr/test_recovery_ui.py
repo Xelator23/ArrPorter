@@ -66,6 +66,20 @@ class RecoveryHTTPTests(unittest.TestCase):
         self.assertTrue(self.server.verify_request(None, ('192.168.3.2', 80)))
         self.invoke.assert_not_called()
 
+    def test_services_only_serves_cached_results(self):
+        self.assertEqual(self.request('/api/services', Host='another.invalid')[0], 403)
+        self.assertEqual(self.request('/api/services', **{'Sec-Fetch-Site': 'cross-site'})[0], 403)
+        self.assertEqual(self.request('/api/services?url=other')[0], 404)
+        with patch.object(ui.ui_media, 'probe_connection') as probe, patch.object(ui, 'overview') as overview:
+            for _ in range(2):
+                code, headers, body = self.request('/api/services')
+                self.assertEqual(code, 200)
+                self.assertEqual(headers['Cache-Control'], 'no-store')
+                self.assertEqual(json.loads(body), {'version': None, 'services': {}})
+            probe.assert_not_called()
+            overview.assert_not_called()
+        self.invoke.assert_not_called()
+
     def changes(self):
         code, headers, body = self.request('/api/changes')
         self.assertEqual(code, 200)

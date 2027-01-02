@@ -2,6 +2,12 @@
 
 [Zur Projektübersicht](README.md) · [Bestehende Installation aktualisieren](docs/ANLEITUNG.md#7-updates-und-bestehende-installationen) · [Alle Commits](https://github.com/Xelator23/ArrPorter/commits/main/)
 
+## v1.3.6
+
+- Die [Seitenleiste](docs/WEBUI.md#dienste-in-der-seitenleiste) zeigt eingerichtete Dienste mit Originalsymbolen. Fehlen Adresse oder Zugangsdaten, bleibt der Eintrag ausgeblendet. Ein Klick öffnet die Verbindungseinstellungen.
+- Der UI-Server prüft alle fünf Minuten die API jeder aktiven Radarr- und Sonarr-Instanz sowie die eingerichteten Verbindungen zu upPollo und qBittorrent. Alle Browserfenster teilen sich die Ergebnisse. Bei abgewiesenen qBittorrent-Zugangsdaten pausieren automatische Anmeldeversuche.
+- Die Prüfung legt keine Aufträge an. Die reine Skriptinstallation läuft weiterhin unabhängig von der Weboberfläche.
+
 ## v1.3.5
 
 - Bei Sonarr-Staffelpacks verlinkt ArrPorter die NFOs aus den Folgenordnern direkt neben den Videos. Das gilt auch im Modus „Nur Extras“. Die Ordnerstruktur der Untertitel und des Transits bleibt erhalten.

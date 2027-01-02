@@ -22,14 +22,15 @@ for kind in scripts unraid compose uv; do
         if [[ $kind == scripts ]]; then
             [[ ! -e sonarr/web && ! -e sonarr/recovery_ui.py && ! -e sonarr/ui_sources.py && ! -e Dockerfile ]]
             [[ ! -e sonarr/ui_logs.py && ! -e sonarr/ui_radarr.py && ! -e scripts/publish_hooks.py ]]
-            [[ ! -e sonarr/ui_profiles.py && ! -e sonarr/ui_media.py && ! -e sonarr/ui_srrdb.py ]]
+            [[ ! -e sonarr/ui_profiles.py && ! -e sonarr/ui_media.py && ! -e sonarr/ui_srrdb.py && ! -e sonarr/ui_services.py ]]
             bash scripts/initialize.sh
             if bash scripts/initialize.sh; then exit 1; fi
             python3 -IB scripts/instance_setup.py sonarr-anime
             [[ $(instances/sonarr-anime/sonarr-uppollo.sh --version) == "ArrPorter v$version" ]]
             sonarr_eventtype=Test instances/sonarr-anime/sonarr-uppollo.sh | grep -q 'deaktiviert'
         else
-            [[ -f sonarr/ui_srrdb.py && $(python3 -IB sonarr/recovery_ui.py --version) == "ArrPorter v$version" ]]
+            [[ -f sonarr/ui_srrdb.py && -f sonarr/ui_services.py && $(python3 -IB sonarr/recovery_ui.py --version) == "ArrPorter v$version" ]]
+            [[ -f sonarr/web/service-icons/README.md && -f sonarr/web/service-icons/LICENSE-upPollo.txt ]]
         fi
         if [[ $kind == unraid ]]; then
             bash -n deploy/unraid/install.sh
@@ -41,7 +42,7 @@ for kind in scripts unraid compose uv; do
 done
 # Never run code from the old version. Use its tracked files as upgrade input.
 mkdir "$testroot/old"
-git archive --format=tar fc03db9c14c04184a401a6d313ae2f1108f1069d | tar -xf - -C "$testroot/old"
+git archive --format=tar 8d6163835782cb229bd32cc42c056029d7ee596a | tar -xf - -C "$testroot/old"
 cd "$testroot/compose/arrporter"
 export COMPOSE_PROJECT_NAME="arrporter-test-$$"
 printf 'services:\n  ui:\n    image: %s:ci\n    build: .\n    pull_policy: build\n' "$COMPOSE_PROJECT_NAME" > compose.override.yaml
@@ -51,7 +52,7 @@ export ARRPORTER_DATA="$testroot/data" ARRPORTER_HOST=127.0.0.1 ARRPORTER_PORT=1
 export ARRPORTER_UID="$(id -u)" ARRPORTER_GID="$(id -g)"
 mkdir -p "$ARRPORTER_DATA"/arrporter-transit/{radarr,sonarr}/{_state,_events,_logs}
 bash scripts/prepare-ui.sh "$ARRPORTER_UID:$ARRPORTER_GID"
-# Install the actual 1.3.4 hook contents on the disposable bind mount.
+# Install the actual 1.3.5 hook contents on the disposable bind mount.
 # Build the old layout independently of the publisher's upgrade logic.
 python3 -B - "$testroot/old" <<'PY'
 import os, sys
@@ -74,7 +75,7 @@ for name, target in hooks.LINKS.items():
 (config / 'live').symlink_to(old.relative_to(config))
 PY
 previous=$(readlink config/live)
-[[ $previous == versions/1.3.4-83927998aa9c65f0 && -f config/live/scripts/nfo_repair.py ]]
+[[ $previous == versions/1.3.5-910004d3621234c0 && -f config/live/scripts/nfo_repair.py ]]
 [[ -f config/live/scripts/srrdb_lookup.py && -f config/live/radarr/radarr_release.py ]]
 cp -a -- "config/$previous" "$testroot/previous-hooks"
 docker compose -f compose.yaml config --images | grep -Fx ghcr.io/xelator23/arrporter:latest
@@ -103,7 +104,8 @@ for attempt in range(60):
         time.sleep(0.5)
 else:
     raise SystemExit('Health check failed')
-for path in ('/', '/icon.png', '/arrporter-logo.png', '/app.js', '/style.css'):
+for path in ('/', '/icon.png', '/arrporter-logo.png', '/app.js', '/style.css',
+             '/service-radarr.png', '/service-sonarr.png', '/service-uppollo.svg', '/service-qbit.png'):
     assert urlopen(origin+path).status == 200
 raw = urlopen(origin+'/api/jobs').read()
 assert b'do-not-export-this' not in raw
@@ -117,6 +119,14 @@ assert not data['warnings'], data['warnings']
 assert data['canSetMode'] and data['mode'] == 'manual' and data['dryRun']
 assert all(data['settings'][s]['editable'] for s in ('radarr','sonarr','general'))
 assert all(data['activity']['services'][s]['available'] for s in ('radarr','sonarr'))
+for attempt in range(20):
+    status = json.loads(urlopen(origin + '/api/services', timeout=2).read())
+    if status['version'] == data['profiles']['version']:
+        break
+    time.sleep(0.1)
+assert status['version'] == data['profiles']['version']
+assert data['profiles']['configuredServices'] == [] and status['services'] == {}
+assert 'do-not-export-this' not in str(status) and 'example.invalid' not in str(status)
 def post(**payload):
     request = Request(origin+'/api/action', data=json.dumps(payload).encode(),
                       headers={'Origin': origin, 'X-CSRF-Token': data['csrf'], 'Content-Type': 'application/json'})

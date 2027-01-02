@@ -38,6 +38,7 @@ class ProfileTests(unittest.TestCase):
         self.assertEqual([p['id'] for p in public['items']], ['radarr', 'sonarr'])
         self.assertTrue(all(p['hasKey'] for p in public['items']))
         self.assertTrue(public['shared']['hasKey'])
+        self.assertEqual(public['configuredServices'], ['radarr', 'sonarr', 'uppollo'])
         self.assertNotIn('private-demo-key', json.dumps(public))
         self.assertNotIn('CUSTOM_VARIABLE', json.dumps(public))
         self.assertFalse((self.root / 'instances').exists())
@@ -62,6 +63,22 @@ class ProfileTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'Sonarr konnte'):
                 self.send('test', 'sonarr')
         self.assertEqual(self.shared.read_bytes(), old)
+
+    def test_only_saved_connection_test_updates_service_status(self):
+        from ui_media import AccessDenied
+        config = profiles.Profiles()
+        observed = []
+        def observe(*args):
+            observed.append(args)
+        with patch('ui_media.test_connection', return_value='OK') as probe:
+            config.test('radarr', {'RADARR_API_KEY': 'different'}, observe)
+            self.assertEqual(observed, [])
+            config.test('radarr', {}, observe)
+            for failure in (AccessDenied(), ValueError()):
+                probe.side_effect = failure
+                with self.assertRaises(ValueError):
+                    config.test('radarr', {}, observe)
+        self.assertEqual(observed, [(config.version, 'radarr', s) for s in ('online', 'auth', 'failed')])
 
     def test_strict_ids_and_literal_values(self):
         for identifier in ('other', 'sonarr-', 'radarr-../bad', 'sonarr-x/y', None, [], 'radarr-a\n'):

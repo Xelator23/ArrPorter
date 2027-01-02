@@ -1,4 +1,4 @@
-# ArrPorter v1.3.5 · Optionale Weboberfläche
+# ArrPorter v1.3.6 · Optionale Weboberfläche
 
 Die [Skriptinstallation](ANLEITUNG.md) genügt für Importe, Extras, Cleanup und die [Wiederherstellung von Staffeln](PACK-RECOVERY.md). Radarr startet weiter `radarr/radarr-import-chain.sh`, Sonarr `sonarr/sonarr-uppollo.sh`. Ergänze bei Bedarf **eine** der drei Varianten unten. Die Oberfläche arbeitet mit deinen echten Aufträgen und Einstellungen.
 
@@ -74,6 +74,23 @@ Leere Geheimnisfelder behalten beim Speichern den hinterlegten Wert. Änderst du
 
 Wenn ein Bereich nur lesbar ist, prüfe Eigentümer, Schreibrechte der Datei und des Elternordners sowie die Schreibweise laut Vorlage. Mehrfache oder dynamische Zuweisungen können die Bearbeitung sperren. Bei gleichzeitig geänderten Einstellungen lade die Ansicht neu.
 
+## Dienste in der Seitenleiste
+
+Jede Radarr- und Sonarr-Instanz, upPollo und qBittorrent erscheinen erst, wenn die Adresse und alle erforderlichen Zugangsdaten gespeichert sind. Ist keine Verbindung eingerichtet, entfällt der gesamte Bereich. Unter **Einstellungen** kannst du die Dienste jederzeit einrichten. Ein Klick auf einen sichtbaren Dienst öffnet seine Verbindungseinstellungen. Die [Originalsymbole der Dienste](https://github.com/Xelator23/ArrPorter/blob/v1.3.6/sonarr/web/service-icons/README.md) lädt der Browser direkt von ArrPorter.
+
+Der UI-Server prüft die gespeicherten Verbindungen beim Start, nach Änderungen der Zugangsdaten und alle fünf Minuten. Die Prüfung läuft auch bei geschlossenem Browser. Alle geöffneten Ansichten lesen dasselbe Ergebnis. Die reine Skriptinstallation führt diese Hintergrundprüfung nicht aus.
+
+| Punkt | Bedeutung |
+| --- | --- |
+| Grün | Die API hat die letzte Prüfung erfolgreich beantwortet. |
+| Rot | Der Dienst war nicht erreichbar oder hat unerwartet geantwortet. |
+| Orange | Die Prüfung läuft oder der Dienst hat den Zugriff verweigert. |
+| Grau | Der Dienst ist deaktiviert oder es liegt kein aktuelles Ergebnis vor. |
+
+Halte den Mauszeiger über einen Eintrag, um den Grund und den letzten Prüfzeitpunkt zu sehen. Im mobilen Menü steht der Status neben dem Namen. **Verbindung testen** aktualisiert den Punkt sofort, wenn du die gespeicherten Verbindungsdaten testest.
+
+Radarr und Sonarr liefern ihren Systemstatus. upPollo erhält eine Prüfanfrage ohne Dateipfad und ohne InfoHash. Dabei entsteht kein Upload. Für qBittorrent meldet sich ArrPorter an, liest die Version und meldet sich wieder ab. Lehnt qBittorrent die Anmeldung ab, pausieren weitere automatische Anmeldeversuche. Prüfe die Zugangsdaten und speichere die Korrektur oder bestätige die bestehende Verbindung mit **Verbindung testen**.
+
 ## Bibliothekstitel und Cover
 
 ArrPorter ordnet Medien über die Kennungen der jeweiligen Instanz zu. Die Liste zeigt bei einem Treffer den Bibliothekstitel und das lokale Poster. Sonarr bevorzugt ein lokal verfügbares Staffelbild und verwendet sonst das Serienposter. Fehlt ein lokales Bild, bleibt das bisherige Symbol sichtbar. Die Auftragsdetails enthalten auch den Release-Namen. Eine Änderung der Anzeige benennt keine Medien um.
@@ -128,13 +145,13 @@ Diese Prüfung liest nur Metadaten. Sie entfernt weder Dateien noch Aufträge un
 
 Die UI liest beim Öffnen ausschließlich `_logs/<Auftrags-ID>.log` aus dem Transit des gewählten Dienstes. Du siehst bekannte Meldungen, etwa Filterentscheidungen, Extras und den HTTP-Status. Private Pfade, vertrauliche Felder und unbekannte Diagnoseausgaben werden ausgeblendet. Lange Logs zeigen bis zu 200 Zeilen aus dem Anfang und dem neuesten Abschnitt. Das vollständige Original bleibt auf dem Server. Fehlt das Protokoll, prüfe den Transitpfad und die Leserechte der UI. Das allgemeine Cleanup-Log und die Logs von upPollo gehören nicht zur Auftragsansicht.
 
-![Auftragsprotokoll mit Beispieldaten](https://raw.githubusercontent.com/Xelator23/ArrPorter/v1.3.5/assets/job-log.png)
+![Auftragsprotokoll mit Beispieldaten](https://raw.githubusercontent.com/Xelator23/ArrPorter/v1.3.6/assets/job-log.png)
 
 ## Quellen verwalten
 
 Unter **Quellen** siehst du die zuletzt erkannten Clients. Klicke einen davon an oder wähle **Quelle hinzufügen**. Das Stiftsymbol ändert Anzeigename und Zuordnung. Der Papierkorb entfernt den Eintrag nach Bestätigung. Dabei bleiben Aufträge, Dateien, Importfilter und die Download-Clients selbst unverändert. **Standard wiederherstellen** setzt die Liste auf Torrent, Usenet, Blackhole und Sonstige zurück.
 
-![Quellenverwaltung mit Beispielaufträgen](https://raw.githubusercontent.com/Xelator23/ArrPorter/v1.3.5/assets/sources.png)
+![Quellenverwaltung mit Beispielaufträgen](https://raw.githubusercontent.com/Xelator23/ArrPorter/v1.3.6/assets/sources.png)
 
 ### Mehrere Blackholes unterscheiden
 
@@ -203,7 +220,7 @@ ArrPorter legt vollständige Skriptversionen in `config/versions/` ab und schalt
 
 Beim Prüfen älterer Skripte erwartete v1.2.4 bereits die neue Datei `scripts/subtitle_check.py`. So konnte die Oberfläche v1.2.4 anzeigen, während Radarr und Sonarr noch die vorige Version verwendeten. Aktualisiere den Container direkt auf v1.2.5 oder neuer und prüfe die beiden Versionsausgaben wie oben beschrieben. Lass `config/live` und `config/versions/` unverändert. Bleibt die Warnung bestehen, prüfe die genaue Meldung im Containerlog. Fehlende, zusätzliche oder veränderte Dateien können den Wechsel weiterhin verhindern.
 
-**Feste Version** – Wähle ab v1.2.0 beispielsweise `ghcr.io/xelator23/arrporter:1.3.5` als Repository oder als `ARRPORTER_IMAGE` in der Compose-Datei `.env`. Erstelle den Container neu. Die bisherigen Versionen v1.0 und v1.1 kennen den Pfad `config/live` noch nicht.
+**Feste Version** – Wähle ab v1.2.0 beispielsweise `ghcr.io/xelator23/arrporter:1.3.6` als Repository oder als `ARRPORTER_IMAGE` in der Compose-Datei `.env`. Erstelle den Container neu. Die bisherigen Versionen v1.0 und v1.1 kennen den Pfad `config/live` noch nicht.
 
 ### Lokal bauen
 
