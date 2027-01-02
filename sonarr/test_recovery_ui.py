@@ -265,7 +265,7 @@ class RecoveryHTTPTests(unittest.TestCase):
         self.invoke.return_value = {'message': 'OK', 'private': 'server-only'}
         cases = [({'action': 'refresh'}, None)]
         cases.extend(({'action': action, 'job': JOB}, JOB)
-                     for action in ('dry-run', 'apply', 'restore'))
+                     for action in ('dry-run', 'apply', 'restore', 'test-episodes', 'apply-episodes'))
         cases.extend(({'action': 'mode', 'mode': mode}, mode) for mode in ('manual', 'auto', 'off'))
         for fields, target in cases:
             with self.subTest(fields=fields):
@@ -273,6 +273,40 @@ class RecoveryHTTPTests(unittest.TestCase):
                 self.assertEqual(code, 200)
                 self.assertEqual(json.loads(body), {'message': 'OK'})
                 self.invoke.assert_called_once_with(fields['action'], target)
+                self.invoke.reset_mock()
+
+    def test_episode_recovery_exposes_only_the_flag_and_public_fields(self):
+        self.invoke.return_value = {'jobs': [
+            dict(job=JOB, status='blocked', episodeRecovery=True, release='', digest='private'),
+            dict(job='b' * 64, status='tested', episodeRecovery=True, videos=6, extras=1),
+            dict(job='c' * 64, status='blocked', episodeRecovery='private')]}
+        with patch.object(ui, 'transit_bases', return_value={'sonarr': Path('/example')}), \
+                patch.object(ui.ui_activity, 'snapshot', return_value={'jobs': []}), \
+                patch.object(ui.ui_settings, 'read_settings', return_value={}):
+            code, _, body = self.request('/api/jobs')
+        self.assertEqual(code, 200)
+        self.assertNotIn(b'private', body)
+        blocked, tested, invalid = json.loads(body)['jobs']
+        self.assertIs(blocked['episodeRecovery'], True)
+        self.assertFalse(blocked.get('release'))
+        self.assertIs(tested['episodeRecovery'], True)
+        self.assertEqual((tested['videos'], tested['extras']), (6, 1))
+        self.assertNotIn('episodeRecovery', invalid)
+
+    def test_episode_recovery_forwards_only_action_job_and_enabled_instance(self):
+        self.invoke.return_value = {'message': 'OK'}
+        with patch.object(ui.ui_profiles.Profiles, 'connections', return_value={'sonarr-anime': {}}):
+            for action in ('test-episodes', 'apply-episodes'):
+                payload = dict(action=action, job=JOB, instance='sonarr-anime')
+                for bad in (dict(payload, instance='radarr'), dict(payload, instance='sonarr-unknown'),
+                            dict(payload, job='short'), dict(payload, root='/custom'),
+                            dict(payload, episodeRecovery=True), dict(payload, dryRun=False)):
+                    self.assertEqual(self.request('/api/action', bad)[0], 409)
+                self.assertEqual(self.request('/api/action', payload, Origin=None)[0], 403)
+                self.assertEqual(self.request('/api/action', payload, **{'X-CSRF-Token': None})[0], 403)
+                self.invoke.assert_not_called()
+                self.assertEqual(self.request('/api/action', payload)[0], 200)
+                self.invoke.assert_called_once_with(action, JOB, instance='sonarr-anime')
                 self.invoke.reset_mock()
 
     def test_ignore_and_nfos_forward_only_the_job_and_public_result(self):

@@ -142,24 +142,46 @@ def _aggregate(rows, root, grab):
     return event
 
 
-def _extras(api, root, directory):
-    _require(directory.is_dir() and not directory.is_symlink(), 'Extras-Sicherung fehlt.')
-    marker = api.capture_marker(root, directory)
-    _require(marker.is_file() and not marker.is_symlink(), 'Vollständige Sicherung des Pack-Hauptordners fehlt.')
+MISSING_ROOT = 'Vollständige Sicherung des Pack-Hauptordners fehlt.'
+
+
+def _capture(api, scope, directory, *, episode=False):
+    marker = api.capture_marker(scope, directory)
+    _require(marker.is_file() and not marker.is_symlink(),
+             'Die Sicherung eines Folgenordners fehlt.' if episode else MISSING_ROOT)
     try:
         manifest = json.loads(marker.read_text(encoding='utf-8'))
         _require(isinstance(manifest.get('files'), list), 'Ungültige Dateiliste der Extras-Sicherung.')
-        records = api.capture_records(root, directory)
+        records = api.capture_records(scope, directory)
     except (OSError, ValueError, TypeError, KeyError, AttributeError):
         raise _Rejected('Dateiliste oder Prüfsummen der Extras-Sicherung ungültig.') from None
-    _require(records is not None, 'Keine vollständige Sicherung des Pack-Hauptordners.')
-    # extras_for() reads every JSON in this job. Reject stale records not covered
-    # by the verified root scan, including those from an earlier import.
-    _require(len(records) == len({p for p, _, _ in records}) == len(list(directory.glob('*.json')))
-             and all(root in p.parents and '..' not in p.parts and p.suffix.lower() in api.EXTRA_EXTS
-                     for p, _, _ in records), 'Extras passen nicht zur vollständigen Pack-Sicherung.')
-    return sum(p.suffix.lower() != '.nfo' or api.usable_nfo(snapshot.read_bytes())
-               for p, snapshot, _ in records)
+    _require(records is not None, 'Unvollständige Sicherung eines Folgenordners.' if episode
+             else 'Keine vollständige Sicherung des Pack-Hauptordners.')
+    _require(all(scope in p.parents and '..' not in p.parts and p.suffix.lower() in api.EXTRA_EXTS
+                 for p, _, _ in records), 'Extra liegt außerhalb des geprüften Ordners.')
+    return records
+
+
+def _extras(api, root, directory, *, episode_groups=None):
+    _require(directory.is_dir() and directory.resolve() == directory, 'Extras-Sicherung fehlt.')
+    if episode_groups is None:
+        records = _capture(api, root, directory)
+    else:
+        # A corrupt or redirected root manifest is never a missing one. Do not
+        # scan a potentially reused download path or manufacture a root marker.
+        _require(not os.path.lexists(api.capture_marker(root, directory)),
+                 'Sicherung des Hauptordners vorhanden. Bitte den normalen Testlauf verwenden.')
+        folders = {Path(row[F + 'sourcepath']).parent for group in episode_groups.values() for row in group}
+        _require(len(folders) == len(episode_groups) and all(f.parent == root for f in folders),
+                 'Pro Folge wird ein eigener Ordner direkt unter dem Staffelordner benötigt.')
+        records = [item for folder in sorted(folders)
+                   for item in _capture(api, folder, directory, episode=True)]
+        _require(set(directory.glob('*.capture')) == {api.capture_marker(f, directory) for f in folders},
+                 'Die Sicherung enthält weitere, nicht zugeordnete Ordner.')
+    # extras_for() reads every JSON in this job, including any from an earlier import.
+    _require(len(records) == len({p for p, _, _ in records}) == len(list(directory.glob('*.json'))),
+             'Extras passen nicht zur vollständigen Pack-Sicherung.')
+    return records
 
 
 def _saved_imports(config, spool):
@@ -236,7 +258,7 @@ def ignored_nfo_plan(config, spool, api):
     return dest, list(files.values())
 
 
-def reconstruct(config, spool, api):
+def reconstruct(config, spool, api, *, episode_captures=False):
     """Validate a saved pack using only local snapshots and Sonarr GETs. Never submit."""
     try:
         first, events, grab, series = _saved_imports(config, spool)
@@ -244,13 +266,16 @@ def reconstruct(config, spool, api):
         season = int(first[F + 'seasonnumber'])
         client = first['sonarr_download_client_type'].lower()
         blackhole = client == 'usenet blackhole'
+        _require(not episode_captures or blackhole, 'Folgenordner sind nur für Usenet Blackhole zulässig.')
         _require(blackhole or client in ('sabnzbd', 'nzbget', 'qbittorrent'), 'Unbekannter Download-Client.')
         root = _pack_root(config, first, grab, season, blackhole)
         _require(not any(a == b or a in b.parents or b in a.parents for a, b in
                          ((root, series), (root, spool.parent.parent), (series, spool.parent.parent))),
                  'Download, Serie und Transit überlappen.')
         groups = _groups(events, root, series)
-        extras = _extras(api, root, spool / 'extras')
+        records = _extras(api, root, spool / 'extras', episode_groups=groups if episode_captures else None)
+        extras = sum(p.suffix.lower() != '.nfo' or api.usable_nfo(snapshot.read_bytes())
+                     for p, snapshot, _ in records)
         episodes = _episodes(config, sid, api)
         rows = _select(groups, episodes, season, sid)
         event = _aggregate(rows, root, grab)
@@ -275,10 +300,17 @@ def reconstruct(config, spool, api):
                  and len({v.st_ino for v in videos}) == len(rows),
                  'Videodateien leer, mehrfach verknüpft oder auf anderem Dateisystem.')
         event.update(sonarr_destinationpath=str(dest), sonarr_destinationfolder=str(series))
-        return event, dict(title=first.get('sonarr_series_title') or series.name, release=root.name,
-                           season=season, expected=len(groups),
-                           scene=sum(e.get('sceneSeasonNumber') == season for e in episodes),
-                           videos=len(rows), duplicates=len(events) - len(rows), extras=extras)
+        info = dict(title=first.get('sonarr_series_title') or series.name, release=root.name,
+                    season=season, expected=len(groups),
+                    scene=sum(e.get('sceneSeasonNumber') == season for e in episodes),
+                    videos=len(rows), duplicates=len(events) - len(rows), extras=extras)
+        if episode_captures:
+            # Bind a manual test to the exact Sonarr associations, current media
+            # files, and validated extras (including any filtered out later).
+            proof = [event, [(v.st_dev, v.st_ino, v.st_size, v.st_mtime_ns) for v in videos],
+                     sorted((str(p), digest) for p, _, digest in records)]
+            info['episodeProof'] = hashlib.sha256(json.dumps(proof, sort_keys=True).encode()).hexdigest()
+        return event, info
     except _Rejected:
         raise
     except (OSError, ValueError, TypeError, KeyError, AttributeError, HTTPException, RuntimeError) as error:

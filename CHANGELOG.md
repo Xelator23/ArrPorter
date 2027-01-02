@@ -2,6 +2,12 @@
 
 [Zur Projektübersicht](README.md) · [Bestehende Installation aktualisieren](docs/ANLEITUNG.md#7-updates-und-bestehende-installationen) · [Alle Commits](https://github.com/Xelator23/ArrPorter/commits/main/)
 
+## v1.3.7
+
+- Sonarr erkennt beim ersten Liveimport über Usenet Blackhole eindeutig zueinander passende Staffel- und Folgenordner auch ohne eindeutigen Eintrag in der Warteschlange. So kann ArrPorter die Extras des ganzen Packs frühzeitig sichern.
+- Bei älteren Aufträgen ohne Abschlussmeldung und ohne Hauptordnersicherung gibt es eine [manuelle Prüfung der Folgenordner](docs/PACK-RECOVERY.md#gesicherte-folgenordner-verwenden). Die Oberfläche zeigt beim betreffenden Auftrag **Pack prüfen**. Auch mit aktivierter Automatik braucht die Übergabe einen eigenen erfolgreichen Test und eine ausdrückliche Freigabe.
+- Die Kommandozeile unterstützt dafür `--recovery test-episodes` und `--recovery apply-episodes`. Änderungen an Folgen, gesicherten Extras oder dem getesteten Plan erfordern einen neuen Test.
+
 ## v1.3.6
 
 - Die [Seitenleiste](docs/WEBUI.md#dienste-in-der-seitenleiste) zeigt eingerichtete Dienste mit Originalsymbolen. Fehlen Adresse oder Zugangsdaten, bleibt der Eintrag ausgeblendet. Ein Klick öffnet die Verbindungseinstellungen.

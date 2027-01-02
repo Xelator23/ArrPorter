@@ -42,7 +42,7 @@ for kind in scripts unraid compose uv; do
 done
 # Never run code from the old version. Use its tracked files as upgrade input.
 mkdir "$testroot/old"
-git archive --format=tar 8d6163835782cb229bd32cc42c056029d7ee596a | tar -xf - -C "$testroot/old"
+git archive --format=tar 1429820717b93a64075f458f04ae3ed3fac52f17 | tar -xf - -C "$testroot/old"
 cd "$testroot/compose/arrporter"
 export COMPOSE_PROJECT_NAME="arrporter-test-$$"
 printf 'services:\n  ui:\n    image: %s:ci\n    build: .\n    pull_policy: build\n' "$COMPOSE_PROJECT_NAME" > compose.override.yaml
@@ -52,7 +52,7 @@ export ARRPORTER_DATA="$testroot/data" ARRPORTER_HOST=127.0.0.1 ARRPORTER_PORT=1
 export ARRPORTER_UID="$(id -u)" ARRPORTER_GID="$(id -g)"
 mkdir -p "$ARRPORTER_DATA"/arrporter-transit/{radarr,sonarr}/{_state,_events,_logs}
 bash scripts/prepare-ui.sh "$ARRPORTER_UID:$ARRPORTER_GID"
-# Install the actual 1.3.5 hook contents on the disposable bind mount.
+# Install the actual 1.3.6 hook contents on the disposable bind mount.
 # Build the old layout independently of the publisher's upgrade logic.
 python3 -B - "$testroot/old" <<'PY'
 import os, sys
@@ -75,7 +75,7 @@ for name, target in hooks.LINKS.items():
 (config / 'live').symlink_to(old.relative_to(config))
 PY
 previous=$(readlink config/live)
-[[ $previous == versions/1.3.5-910004d3621234c0 && -f config/live/scripts/nfo_repair.py ]]
+[[ $previous == versions/1.3.6-32c2aa025effe9c1 && -f config/live/scripts/nfo_repair.py ]]
 [[ -f config/live/scripts/srrdb_lookup.py && -f config/live/radarr/radarr_release.py ]]
 cp -a -- "config/$previous" "$testroot/previous-hooks"
 docker compose -f compose.yaml config --images | grep -Fx ghcr.io/xelator23/arrporter:latest

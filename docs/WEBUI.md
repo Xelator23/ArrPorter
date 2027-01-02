@@ -1,4 +1,4 @@
-# ArrPorter v1.3.6 · Optionale Weboberfläche
+# ArrPorter v1.3.7 · Optionale Weboberfläche
 
 Die [Skriptinstallation](ANLEITUNG.md) genügt für Importe, Extras, Cleanup und die [Wiederherstellung von Staffeln](PACK-RECOVERY.md). Radarr startet weiter `radarr/radarr-import-chain.sh`, Sonarr `sonarr/sonarr-uppollo.sh`. Ergänze bei Bedarf **eine** der drei Varianten unten. Die Oberfläche arbeitet mit deinen echten Aufträgen und Einstellungen.
 
@@ -76,7 +76,7 @@ Wenn ein Bereich nur lesbar ist, prüfe Eigentümer, Schreibrechte der Datei und
 
 ## Dienste in der Seitenleiste
 
-Jede Radarr- und Sonarr-Instanz, upPollo und qBittorrent erscheinen erst, wenn die Adresse und alle erforderlichen Zugangsdaten gespeichert sind. Ist keine Verbindung eingerichtet, entfällt der gesamte Bereich. Unter **Einstellungen** kannst du die Dienste jederzeit einrichten. Ein Klick auf einen sichtbaren Dienst öffnet seine Verbindungseinstellungen. Die [Originalsymbole der Dienste](https://github.com/Xelator23/ArrPorter/blob/v1.3.6/sonarr/web/service-icons/README.md) lädt der Browser direkt von ArrPorter.
+Jede Radarr- und Sonarr-Instanz, upPollo und qBittorrent erscheinen erst, wenn die Adresse und alle erforderlichen Zugangsdaten gespeichert sind. Ist keine Verbindung eingerichtet, entfällt der gesamte Bereich. Unter **Einstellungen** kannst du die Dienste jederzeit einrichten. Ein Klick auf einen sichtbaren Dienst öffnet seine Verbindungseinstellungen. Die [Originalsymbole der Dienste](https://github.com/Xelator23/ArrPorter/blob/v1.3.7/sonarr/web/service-icons/README.md) lädt der Browser direkt von ArrPorter.
 
 Der UI-Server prüft die gespeicherten Verbindungen beim Start, nach Änderungen der Zugangsdaten und alle fünf Minuten. Die Prüfung läuft auch bei geschlossenem Browser. Alle geöffneten Ansichten lesen dasselbe Ergebnis. Die reine Skriptinstallation führt diese Hintergrundprüfung nicht aus.
 
@@ -98,6 +98,8 @@ ArrPorter ordnet Medien über die Kennungen der jeweiligen Instanz zu. Die Liste
 Unter **Einstellungen → Allgemein** kannst du die Bibliotheksvorgabe, Deutsch, Englisch oder den Originaltitel wählen. Gibt es keine eindeutige Übersetzung, bleibt der Bibliothekstitel erhalten. Die UI ruft Bilder über die eigene Instanz ab und folgt keinen fremden Bildadressen. Die Zuordnung läuft im Hintergrund. Das erste Laden kann deshalb zunächst die bisherigen Titel und Symbole zeigen.
 
 Bei Sonarr zeigen **Letzte Aufträge**, **Aufträge** und die Auftragsdetails zum Beispiel **Staffel 3 Pack**, **Staffel 3 Folge 11** oder **Staffel 3 Folgen 11–12**. Das funktioniert auch bei übersprungenen Importen, sofern die Sonarr-Meldung die Zuordnung enthält. Ist nur die Staffel bekannt, steht dort weiterhin **Staffel 3**. Nach diesen Angaben kannst du in der Auftragsliste suchen.
+
+Zeigt ein Sonarr-Auftrag **Pack prüfen**, kannst du bei Usenet Blackhole die [gesicherten Folgenordner prüfen](PACK-RECOVERY.md#gesicherte-folgenordner-verwenden). Die Übergabe erfordert einen erfolgreichen Test und deine gesonderte Freigabe.
 
 Fehlt die Abschlussmeldung einer Staffel, kannst du den Auftrag **ignorieren**. ArrPorter verlinkt passende NFOs direkt neben den Folgen und zeigt die Anzahl an. Bei bereits ignorierten Staffeln wähle **NFOs verlinken** oder im Testmodus **NFOs prüfen**. Der Auftrag bleibt ignoriert. Für eine spätere Übergabe wähle **Wieder aufnehmen → Testlauf** und prüfe den Plan vor der Freigabe. [NFOs bei ignorierten Staffeln](PACK-RECOVERY.md#nfos-bei-ignorierten-staffeln)
 
@@ -145,13 +147,13 @@ Diese Prüfung liest nur Metadaten. Sie entfernt weder Dateien noch Aufträge un
 
 Die UI liest beim Öffnen ausschließlich `_logs/<Auftrags-ID>.log` aus dem Transit des gewählten Dienstes. Du siehst bekannte Meldungen, etwa Filterentscheidungen, Extras und den HTTP-Status. Private Pfade, vertrauliche Felder und unbekannte Diagnoseausgaben werden ausgeblendet. Lange Logs zeigen bis zu 200 Zeilen aus dem Anfang und dem neuesten Abschnitt. Das vollständige Original bleibt auf dem Server. Fehlt das Protokoll, prüfe den Transitpfad und die Leserechte der UI. Das allgemeine Cleanup-Log und die Logs von upPollo gehören nicht zur Auftragsansicht.
 
-![Auftragsprotokoll mit Beispieldaten](https://raw.githubusercontent.com/Xelator23/ArrPorter/v1.3.6/assets/job-log.png)
+![Auftragsprotokoll mit Beispieldaten](https://raw.githubusercontent.com/Xelator23/ArrPorter/v1.3.7/assets/job-log.png)
 
 ## Quellen verwalten
 
 Unter **Quellen** siehst du die zuletzt erkannten Clients. Klicke einen davon an oder wähle **Quelle hinzufügen**. Das Stiftsymbol ändert Anzeigename und Zuordnung. Der Papierkorb entfernt den Eintrag nach Bestätigung. Dabei bleiben Aufträge, Dateien, Importfilter und die Download-Clients selbst unverändert. **Standard wiederherstellen** setzt die Liste auf Torrent, Usenet, Blackhole und Sonstige zurück.
 
-![Quellenverwaltung mit Beispielaufträgen](https://raw.githubusercontent.com/Xelator23/ArrPorter/v1.3.6/assets/sources.png)
+![Quellenverwaltung mit Beispielaufträgen](https://raw.githubusercontent.com/Xelator23/ArrPorter/v1.3.7/assets/sources.png)
 
 ### Mehrere Blackholes unterscheiden
 
@@ -220,7 +222,7 @@ ArrPorter legt vollständige Skriptversionen in `config/versions/` ab und schalt
 
 Beim Prüfen älterer Skripte erwartete v1.2.4 bereits die neue Datei `scripts/subtitle_check.py`. So konnte die Oberfläche v1.2.4 anzeigen, während Radarr und Sonarr noch die vorige Version verwendeten. Aktualisiere den Container direkt auf v1.2.5 oder neuer und prüfe die beiden Versionsausgaben wie oben beschrieben. Lass `config/live` und `config/versions/` unverändert. Bleibt die Warnung bestehen, prüfe die genaue Meldung im Containerlog. Fehlende, zusätzliche oder veränderte Dateien können den Wechsel weiterhin verhindern.
 
-**Feste Version** – Wähle ab v1.2.0 beispielsweise `ghcr.io/xelator23/arrporter:1.3.6` als Repository oder als `ARRPORTER_IMAGE` in der Compose-Datei `.env`. Erstelle den Container neu. Die bisherigen Versionen v1.0 und v1.1 kennen den Pfad `config/live` noch nicht.
+**Feste Version** – Wähle ab v1.2.0 beispielsweise `ghcr.io/xelator23/arrporter:1.3.7` als Repository oder als `ARRPORTER_IMAGE` in der Compose-Datei `.env`. Erstelle den Container neu. Die bisherigen Versionen v1.0 und v1.1 kennen den Pfad `config/live` noch nicht.
 
 ### Lokal bauen
 

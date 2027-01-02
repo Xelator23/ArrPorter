@@ -13,6 +13,7 @@ import time
 MODES = ('off', 'manual', 'auto')
 JOB = re.compile(r'[0-9a-f]{64}')
 REPORT = 'recovery.json'
+EPISODE_ACTIONS = ('test-episodes', 'apply-episodes')
 
 
 def settings(config):
@@ -159,6 +160,7 @@ def process(config, base, spool, action, api):
     from pack_verify import reconstruct
     mode, delay = settings(config)
     explicit = action not in ('scan', 'refresh')
+    episodes = action in EPISODE_ACTIONS
     job = spool.name
     with api.lock(base / '_state' / (job + '.lock')):
         if not candidate(spool, base):
@@ -181,12 +183,23 @@ def process(config, base, spool, action, api):
             if explicit:
                 raise ValueError('Auftrag zuerst wieder aktivieren.')
             return None
-        if action == 'apply' and config.get('DRY_RUN', 'true') != 'false':
+        if action in ('apply', 'apply-episodes') and config.get('DRY_RUN', 'true') != 'false':
             raise ValueError('SONARR_DRY_RUN ist aktiv. Keine Übergabe möglich.')
         if mode != 'auto' or config.get('DRY_RUN', 'true') != 'false':
             report['autoEligible'] = False
         stamp = (spool / 'latest-event.json').stat().st_mtime_ns
         report['eventVersion'] = str(stamp)
+        tested = (previous == 'tested' and old.get('episodeRecovery') is True
+                  and old.get('eventVersion') == str(stamp) and bool(old.get('episodeProof')))
+        if action == 'apply-episodes' and not tested:
+            raise ValueError('Zuerst die Folgenordner für diesen Auftrag erneut testen.')
+        if episodes:
+            if read(spool / 'latest-event.json').get('sonarr_download_client_type', '').lower() != 'usenet blackhole':
+                raise ValueError('Folgenordner sind nur für Usenet Blackhole zulässig.')
+            report.update(episodeRecovery=True, manualOnly=True, autoEligible=False)
+        if not explicit and tested:
+            # A general refresh must neither revoke a manual preview nor submit it.
+            return None
         age = time.time() - stamp / 1e9
         if age < delay:
             if explicit:
@@ -203,21 +216,25 @@ def process(config, base, spool, action, api):
             api.LOG_PATH = base / '_logs' / (job + '.log')
             if api.LOG_PATH.is_symlink():
                 raise ValueError('Auftragslog wird umgeleitet.')
-            event, info = reconstruct(config, spool, api)
+            event, info = reconstruct(config, spool, api, episode_captures=episodes)
             report.update(info)
+            if action == 'apply-episodes' and info['episodeProof'] != old['episodeProof']:
+                raise ValueError('Folgen oder Extras haben sich geändert. Folgenordner erneut testen.')
             if automatic and still_importing(config, event, api):
                 report['message'] = 'Sonarr bearbeitet den Download noch.'
                 api.write_json(path, report)
                 return report
             report.update(status='ready', message='Abschluss fehlt. Staffel, Historie und Sicherung geprüft.')
-            if automatic or action in ('dry-run', 'apply'):
-                # Reuse the import pipeline. No extras overrides, no fabricated latest-event.json.
-                args = Namespace(dry_run=action == 'dry-run', no_extras_confirmed=False,
-                                 saved_extras_confirmed=False)
+            if automatic or episodes or action in ('dry-run', 'apply'):
+                args = Namespace(dry_run=action in ('dry-run', 'test-episodes'), no_extras_confirmed=False,
+                                 saved_extras_confirmed=False, episode_proof=info.get('episodeProof'))
                 api.log('Staffel-Wiederherstellung: ' + ('Automatik' if automatic else action))
-                api.process_pack(config, event, args, base, spool, job, recovered=True)
+                plan = api.process_pack(config, event, args, base, spool, job, recovered=True)
                 if args.dry_run:
                     report.update(status='tested', message='Probelauf erfolgreich. Kein Upload.')
+                    if episodes:
+                        report['extras'] = len(plan['extras'])
+                        report['message'] = 'Folgenordner geprüft. Hauptordner ungeprüft. Kein Upload.'
                 else:
                     state = read(base / '_state' / (job + '.json'))
                     if state.get('status') != 'accepted_unverified':
@@ -234,6 +251,7 @@ def process(config, base, spool, action, api):
 
 
 def listing(config, base, api):
+    from pack_verify import MISSING_ROOT
     from recovery_mode import editable
     mode, _ = settings(config)
     jobs = []
@@ -257,6 +275,13 @@ def listing(config, base, api):
                         row['message'] = 'upPollo hat das Paket als Duplikat übersprungen.'
             elif not candidate(spool, base):
                 continue
+            elif (row.get('status') == 'blocked' and row.get('message') == MISSING_ROOT
+                  and read(spool / 'latest-event.json').get('sonarr_download_client_type', '').lower()
+                  == 'usenet blackhole'):
+                # Also offer the check for reports written before this option existed.
+                # Only reconstruct() under the job lock can verify the actual manifests.
+                row['episodeRecovery'] = True
+            row.pop('episodeProof', None)
             jobs.append(row)
         except (OSError, ValueError):
             continue
@@ -286,7 +311,7 @@ def execute(config, action, target, api):
         return {'message': 'Hintergrundprüfung deaktiviert.'}
     if disabled:
         raise ValueError('Wiederherstellung ist deaktiviert oder SONARR_EXTRAS_ONLY ist aktiv.')
-    if action in ('refresh', 'scan', 'dry-run', 'apply'):
+    if action in ('refresh', 'scan', 'dry-run', 'apply', *EPISODE_ACTIONS):
         api.validate_config(config)
     for folder in ('_state', '_events', '_logs'):
         directory = base / folder
@@ -306,7 +331,7 @@ def execute(config, action, target, api):
                 blocked += 1
                 api.log('Prüfung nicht möglich: ' + spool.name + ' ' + safe_error(exc))
         return {'message': f'Staffeln geprüft: {checked}. Angehalten: {blocked}.'}
-    if action not in ('dry-run', 'apply', 'ignore', 'nfos', 'restore') or not target or not JOB.fullmatch(target):
+    if action not in ('dry-run', 'apply', 'ignore', 'nfos', 'restore', *EPISODE_ACTIONS) or not target or not JOB.fullmatch(target):
         raise ValueError('Gültige Auftrags-ID erforderlich.')
     result = process(config, base, base / '_events' / target, action, api)
     if result['status'] == 'blocked':

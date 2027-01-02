@@ -1,6 +1,6 @@
 ![ArrPorter · P2 Datenfluss](assets/arrporter-banner.png)
 
-# ArrPorter v1.3.6
+# ArrPorter v1.3.7
 
 **Originalname bleibt. Release kommt an.** Radarr und Sonarr dürfen deine Videos beim Import umbenennen. ArrPorter stellt das Release unter den geprüften Originalnamen für upPollo bereit. Die Videos im Transit sind Hardlinks auf die Bibliotheksdateien. Dafür müssen Bibliothek und Transit auf demselben Dateisystem liegen.
 
@@ -8,9 +8,9 @@
 
 ## Was ist neu?
 
-**v1.3.6** zeigt in der [Seitenleiste](docs/WEBUI.md#dienste-in-der-seitenleiste) nur eingerichtete Dienste mit ihren Originalsymbolen. Die Weboberfläche prüft alle fünf Minuten die Verbindung zu jeder Radarr- und Sonarr-Instanz sowie zu upPollo und qBittorrent.
+**v1.3.7** sichert bei manuellen Sonarr-Importen über Usenet Blackhole die Extras eines eindeutig erkannten Staffelpacks schon bei der ersten Folgenmeldung. Die Jahreszahl im Release darf dabei von der Bibliothek abweichen.
 
-Ein grüner Punkt bedeutet, dass die API bei der letzten Prüfung erfolgreich geantwortet hat. Halte den Mauszeiger über den Dienst, um den Status und den Prüfzeitpunkt zu sehen. Ein Klick öffnet die passenden Einstellungen.
+Bei älteren Aufträgen mit fehlender Sicherung des Hauptordners kannst du die [Folgenordner prüfen](docs/PACK-RECOVERY.md#gesicherte-folgenordner-verwenden) und das Pack ohne erneuten Import manuell freigeben. Dafür muss jede Folge eine eigene, vollständige Sicherung haben.
 
 ## Linux-Pakete
 
@@ -18,12 +18,12 @@ Wähle ein Paket. Alle vier enthalten dieselben Importskripte für Radarr und So
 
 | Download | Einrichtung |
 |---|---|
-| [Nur Skripte](https://github.com/Xelator23/ArrPorter/releases/download/v1.3.6/ArrPorter-v1.3.6-scripts.tar.gz) | [Importskripte unter Linux](docs/ANLEITUNG.md) |
-| [Skripte und Unraid-Vorlage](https://github.com/Xelator23/ArrPorter/releases/download/v1.3.6/ArrPorter-v1.3.6-unraid.tar.gz) | [Unraid mit :latest und P2-Icon](docs/WEBUI.md#1-unraid-mit-vorlage) |
-| [Skripte und Docker Compose](https://github.com/Xelator23/ArrPorter/releases/download/v1.3.6/ArrPorter-v1.3.6-compose.tar.gz) | [Compose mit eigener .env](docs/WEBUI.md#2-docker-compose-unter-linux) |
-| [Skripte und uv](https://github.com/Xelator23/ArrPorter/releases/download/v1.3.6/ArrPorter-v1.3.6-uv.tar.gz) | [Nativ starten, optional mit systemd](docs/WEBUI.md#3-nativ-unter-linux-mit-uv) |
+| [Nur Skripte](https://github.com/Xelator23/ArrPorter/releases/download/v1.3.7/ArrPorter-v1.3.7-scripts.tar.gz) | [Importskripte unter Linux](docs/ANLEITUNG.md) |
+| [Skripte und Unraid-Vorlage](https://github.com/Xelator23/ArrPorter/releases/download/v1.3.7/ArrPorter-v1.3.7-unraid.tar.gz) | [Unraid mit :latest und P2-Icon](docs/WEBUI.md#1-unraid-mit-vorlage) |
+| [Skripte und Docker Compose](https://github.com/Xelator23/ArrPorter/releases/download/v1.3.7/ArrPorter-v1.3.7-compose.tar.gz) | [Compose mit eigener .env](docs/WEBUI.md#2-docker-compose-unter-linux) |
+| [Skripte und uv](https://github.com/Xelator23/ArrPorter/releases/download/v1.3.7/ArrPorter-v1.3.7-uv.tar.gz) | [Nativ starten, optional mit systemd](docs/WEBUI.md#3-nativ-unter-linux-mit-uv) |
 
-[Release und SHA256SUMS](https://github.com/Xelator23/ArrPorter/releases/tag/v1.3.6) · Installierte Version mit `bash sonarr/sonarr-uppollo.sh --version` oder `bash radarr/radarr-import-chain.sh --version` prüfen.
+[Release und SHA256SUMS](https://github.com/Xelator23/ArrPorter/releases/tag/v1.3.7) · Installierte Version mit `bash sonarr/sonarr-uppollo.sh --version` oder `bash radarr/radarr-import-chain.sh --version` prüfen.
 
 ## Erste Schritte
 
@@ -38,7 +38,7 @@ Die [Weboberfläche](docs/WEBUI.md) verwendet dieselben Einstellungen wie die Sk
 
 > **HTTP ohne Anmeldung auf Port 8781.** Jeder mit Zugriff kann Einstellungen ändern und Übergaben auslösen. Verwende die UI nur lokal oder im vertrauenswürdigen Heimnetz.
 
-![ArrPorter mit P2-Logo, Energiering und Aufträgen aus Beispieldaten](https://raw.githubusercontent.com/Xelator23/ArrPorter/v1.3.6/assets/dashboard.png)
+![ArrPorter mit P2-Logo, Energiering und Aufträgen aus Beispieldaten](https://raw.githubusercontent.com/Xelator23/ArrPorter/v1.3.7/assets/dashboard.png)
 
 ## Weitere Funktionen
 

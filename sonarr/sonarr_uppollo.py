@@ -299,35 +299,88 @@ def check_indexer(event, config, filters):
         if row[0] == 'indexer':
             require(row[1].lower() not in inspection.lower(), 'FILTER: Gesperrte Quelle: ' + row[1])
 
-def pack_capture_root(config, event, grab):
-    """Use the queue's download identity, not an inferred parent directory."""
-    if grab.get('sonarr_release_releasetype') != 'SeasonPack':
+def blackhole_episode_root(config, event, grab, other_paths):
+    """Only a live, release-specific Sxx/SxxEyy pair can replace a missing queue path."""
+    from pack_verify import _pack_root
+    src = Path(event.get('sonarr_episodefile_sourcepath', ''))
+    folder = Path(event['sonarr_episodefile_sourcefolder'])
+    base = Path(config.get('BLACKHOLE_BASE') or '/data/downloads/complete/tv')
+    if (folder.parent.parent != base or not folder.is_dir() or src.parent != folder
+            or src.suffix.lower() not in {'.mkv', '.mp4'}):
+        return None
+    season = event.get('sonarr_episodefile_seasonnumber', '')
+    episode = event.get('sonarr_episodefile_episodenumbers', '')
+    if not all(re.fullmatch(r'[1-9][0-9]*', n) for n in (season, episode)):
+        return None
+    root = _pack_root(config, event, grab, int(season), True)
+    if (event.get('sonarr_release_releasetype', '') not in ('', 'SeasonPack')
+            or event.get('sonarr_release_title', '') not in ('', root.name)):
+        return None
+    # Avoid generic series folders, other release groups and mixed collections.
+    pack = re.fullmatch(r'(.+[._ -]S[0-9]{1,3})([._ ].+-[\w.-]+)', root.name, re.I)
+    if not pack:
+        return None
+    pattern = re.compile(re.escape(pack[1]) + r'E([0-9]{1,4})' + re.escape(pack[2]), re.I)
+    part = pattern.fullmatch(folder.name)
+    if not part or int(part[1]) != int(episode):
+        return None
+    for path in (Path(config['TRANSIT_BASE']), Path(event['sonarr_series_path']), *other_paths):
+        require(path.is_absolute() and not (root.is_relative_to(path) or path.is_relative_to(root)),
+                'Pack-Quellordner überschneidet sich mit einem anderen Pfad')
+    for sibling in root.iterdir():
+        if sibling.is_dir() and sibling.name.casefold() not in {'subs', 'sample', 'samples'}:
+            require(pattern.fullmatch(sibling.name), 'Fremder Unterordner im Staffelpack')
+        elif sibling.suffix.lower() in VIDEO_EXTS:
+            raise ValueError('Zusätzliches Video direkt im Pack-Hauptordner')
+    return root
+
+
+def pack_capture_root(config, event, grab, *, first_live=False):
+    """Prefer the queue's download identity, even for a manual Blackhole import."""
+    blackhole = event.get('sonarr_download_client_type', '').lower() == 'usenet blackhole'
+    if grab is None and not blackhole:
+        return None
+    if grab is not None and grab.get('sonarr_release_releasetype') != 'SeasonPack':
         return None
     download = event['sonarr_download_id']
-    require(grab.get('sonarr_download_id') == download and
-            grab.get('sonarr_series_id') == event.get('sonarr_series_id'), 'Pack-Zuordnung widerspricht Grab')
+    if grab is not None:
+        require(grab.get('sonarr_download_id') == download and
+                grab.get('sonarr_series_id') == event.get('sonarr_series_id'), 'Pack-Zuordnung widerspricht Grab')
     roots = set()
+    fallback = blackhole and first_live
+    other_paths = set()
     for page in range(1, 101):
         query = urllib.parse.urlencode({'page': page, 'pageSize': 250})
         obj = http_json(config['SONARR_URL'].rstrip('/') + '/api/v3/queue?' + query,
                         headers={'X-Api-Key': config['SONARR_API_KEY']})
         for row in obj['records']:
-            if row.get('downloadId') == download and str(row.get('seriesId')) == event['sonarr_series_id']:
-                if row.get('outputPath'):
-                    roots.add(row['outputPath'])
+            output = row.get('outputPath')
+            if row.get('downloadId') != download:
+                if fallback and output:
+                    other_paths.add(Path(output))
+            elif str(row.get('seriesId')) == event['sonarr_series_id']:
+                if output:
+                    roots.add(output)
+            elif blackhole:
+                # Unmatched imports may still be in the queue without a series.
+                # A known conflicting series or folder always vetoes inference.
+                if row.get('seriesId') not in (None, '', 0, '0'):
+                    return None
+                if output and Path(output) != Path(event['sonarr_episodefile_sourcefolder']).parent:
+                    fallback = False
         if page * 250 >= obj['totalRecords']:
             break
     else:
         raise ValueError('Queue zu groß für eindeutige Pack-Zuordnung')
     if not roots:
-        return None
+        return blackhole_episode_root(config, event, grab, other_paths) if fallback else None
     require(len(roots) == 1, 'Mehrdeutiger Pack-Quellordner')
     root = Path(roots.pop())
     folder = Path(event.get('sonarr_episodefile_sourcefolder', ''))
     require(root.is_absolute() and folder.is_absolute() and
             (folder == root or root in folder.parents), 'Queue-Pfad enthält Episodenordner nicht')
     # Conservative boundary: an unexpected queue layout needs explicit inspection.
-    if event.get('sonarr_download_client_type', '').lower() == 'usenet blackhole':
+    if blackhole:
         base = Path(config.get('BLACKHOLE_BASE') or '/data/downloads/complete/tv')
         require(base.is_absolute() and root.parent == base, 'Blackhole: Queue-Ordner liegt nicht direkt unter BLACKHOLE_BASE')
     else:
@@ -669,6 +722,8 @@ def run(config, event, args):
                     'SKIP: Wiederaufgenommene Staffel wartet auf manuelle Freigabe.')
                 return
             note_event(config, spool, event, args, sys.modules[__name__])
+        first_live = (not getattr(args, 'replay', None) and not (spool / 'latest-event.json').exists()
+                      and not any(spool.glob('import-*.json')))
         write_json(spool / ('grab.json' if event['sonarr_eventtype'] == 'Grab' else 'latest-event.json'), event)
         if event['sonarr_eventtype'] == 'Grab':
             log('GRAB gespeichert: ' + job)
@@ -684,11 +739,9 @@ def run(config, event, args):
             grab_path = spool / 'grab.json'
             is_blackhole = event.get('sonarr_download_client_type', '').lower() == 'usenet blackhole'
             if folder and (grab_path.is_file() or is_blackhole):
-                grab = json.loads(grab_path.read_text(encoding='utf-8')) if grab_path.is_file() else {
-                    'sonarr_download_id': download, 'sonarr_series_id': series_id,
-                    'sonarr_release_releasetype': 'SeasonPack'}
+                grab = json.loads(grab_path.read_text(encoding='utf-8')) if grab_path.is_file() else None
                 try:
-                    root = pack_capture_root(config, event, grab)
+                    root = pack_capture_root(config, event, grab, first_live=first_live)
                     if root is not None:
                         if capture_available(root, extras_spool) or capture_extras(root, extras_spool):
                             log('Extras: Pack-Hauptordner vollständig gesichert: ' + str(root))
@@ -742,12 +795,17 @@ def process_pack(config, event, args, base, spool, job, *, recovered=False):
                 'Gemeinsamer Blackhole-Ordner ist kein Release')
     # A later download might already be using the same directory.
     captured = not recovered and capture_extras(plan['root'], extras_spool, single_video=single)
-    secured = captured or capture_available(single or root, extras_spool) or (
+    # Only the manual recovery path can supply this proof after checking all
+    # episode manifests, file IDs and import history under the job lock.
+    episode_proof = getattr(args, 'episode_proof', None) if recovered else None
+    secured = episode_proof or captured or capture_available(single or root, extras_spool) or (
         single is not None and capture_available(root, extras_spool))
     confirmed_snapshot = bool(getattr(args, 'saved_extras_confirmed', False))
     require(secured or args.no_extras_confirmed or confirmed_snapshot,
             'Originalordner nicht mehr verfügbar: Vollständigkeit der Extras unbekannt. Kein Upload. Für bestätigte extrasfreie Replay-Aufträge --no-extras-confirmed nutzen.')
-    if recovered:
+    if episode_proof:
+        log('Wiederherstellung: Geprüfte Folgenordner verwendet. Hauptordner nicht gesichert.')
+    elif recovered:
         log('Wiederherstellung: Verifizierte Sicherung des Staffelpacks verwendet.')
     elif secured and not captured:
         log('Extras: Verifizierte Sicherung aus der Einzelmeldung verwendet; Originalordner inzwischen entfernt.')
@@ -811,6 +869,13 @@ def process_pack(config, event, args, base, spool, job, *, recovered=False):
     require_empty_upload_target(config, plan, aliases)
     payload = payload_for(plan, event, dest, config)
     dry_run = config.get('DRY_RUN', 'true') == 'true' or args.dry_run
+    plan['extras'] = extras
+    if episode_proof:
+        plan['episodeProof'] = episode_proof
+        if not dry_run:
+            from pack_recovery import read
+            require(read(spool / 'recovery-plan.json') == plan,
+                    'Der Plan hat sich geändert. Folgenordner erneut testen.')
     for rel, data in replacements.items():
         snapshot = Path(by_name[rel]['snapshot'])
         if snapshot.exists() or snapshot.is_symlink():
@@ -818,7 +883,6 @@ def process_pack(config, event, args, base, spool, job, *, recovered=False):
                     and checksum(snapshot) == by_name[rel]['sha256'], 'srrDB-NFO-Sicherung wurde verändert')
         elif not (dry_run and rel in duplicates):
             store_nfo(snapshot, data)
-    plan['extras'] = extras
     if not recovered:
         write_json(spool / 'plan.json', plan)
     with transit_locks(base, plan, aliases), contextlib.ExitStack() as repairs:
@@ -857,7 +921,7 @@ def process_pack(config, event, args, base, spool, job, *, recovered=False):
         log(f"PLAN OK: {plan['releaseType']}; {len(plan['videos'])} Videos; {len(extras)} Extras; Job={job}; Path={dest}")
         if dry_run:
             log('DRY RUN OK: Kein Video-Transit und kein Upload; Plan/Extras-Sicherung gespeichert.')
-            return
+            return plan
         state = {'application': 'sonarr', 'release': plan['release'], 'transitFolder': plan['transitFolder'],
                  'transitKind': kind, 'transitName': transit_name,
                  'downloadId': download, 'path': str(dest), 'submittedAt': '', 'source': plan['root']}
@@ -909,7 +973,7 @@ def main():
     parser.add_argument('--no-extras-confirmed', action='store_true')
     parser.add_argument('--saved-extras-confirmed', action='store_true')
     parser.add_argument('--recovery', choices=['scan', 'refresh', 'list', 'dry-run', 'apply',
-                                              'ignore', 'nfos', 'restore', 'mode'])
+                                              'test-episodes', 'apply-episodes', 'ignore', 'nfos', 'restore', 'mode'])
     parser.add_argument('target', nargs='?', help='Auftrags-ID oder Wiederherstellungsmodus')
     parser.add_argument('--json', action='store_true', help='Maschinenlesbare Antwort für --recovery')
     args = parser.parse_args()

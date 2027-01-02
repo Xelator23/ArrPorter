@@ -59,7 +59,7 @@ class RecoveryTests(unittest.TestCase):
         os.utime(self.latest, (stamp, stamp))
 
     def action(self, name):
-        target = self.job if name in ('dry-run', 'apply', 'ignore', 'nfos', 'restore') else None
+        target = self.job if name in ('dry-run', 'apply', 'ignore', 'nfos', 'restore', *recovery.EPISODE_ACTIONS) else None
         return recovery.execute(self.config, name, target, api)
 
     def enroll(self):
@@ -339,6 +339,158 @@ class RecoveryTests(unittest.TestCase):
         (self.fx.root / 'foreign.nfo').write_text('unrelated')
         self.action('apply')
         self.assertFalse(list(self.dest.rglob('*.nfo')))
+
+    def episode_pack(self):
+        """A missing completion, a year mismatch and just one season NFO in E01."""
+        fx = self.fx
+        api.capture_marker(fx.root, fx.extras).unlink()
+        for path in self.spool.glob('import-*.json'):
+            path.unlink()
+        fx.root = fx.root.parent / 'Example.2024.S01.1080p-G'
+        self.dest = self.base / fx.root.name
+        fx.series = fx.series.parent / 'Example (2025)'
+        fx.dest = fx.series / 'Season 01'
+        fx.dest.mkdir(parents=True)
+        fx.events, fx.episodes, fx.history = fx.events[:6], fx.episodes[:6], fx.history[:6]
+        for index, row in enumerate(fx.events, 1):
+            folder = fx.root / f'Example.2024.S01E{index:02}.1080p-G'
+            folder.mkdir(parents=True)
+            source = folder / (folder.name + '.mkv')
+            target = fx.dest / f'Example (2025) - S01E{index:02}.mkv'
+            target.write_bytes(b'current movie')
+            row.update(sonarr_series_path=str(fx.series), sonarr_episodefile_sourcepath=str(source),
+                       sonarr_episodefile_sourcefolder=str(folder), sonarr_episodefile_path=str(target))
+            fx.history[index-1]['data'].update(droppedPath=str(source), importedPath=str(target))
+            if index == 1:
+                self.nfo(0, 'G-Example.2024.S01.1080p.nfo')
+            api.capture_extras(folder, fx.extras)
+        fx.save()
+        self.old()
+        self.config['FILTERS_JSON'] = '[["resolution","1080p","true"],["nfo","G"]]'
+
+    def test_confirmed_episode_pack_preserves_release_and_nfo_only_after_manual_test(self):
+        self.episode_pack()
+        fx = self.fx
+        self.enroll()
+        shutil.rmtree(fx.root)
+        self.action('scan')
+        # A previous version wrote only the error text. Listing it enables a test without editing it.
+        original = self.report.read_bytes()
+        self.assertIn('Pack-Hauptordners fehlt', recovery.read(self.report)['message'])
+        self.assertTrue(self.action('list')['jobs'][0]['episodeRecovery'])
+        self.assertEqual(self.report.read_bytes(), original)
+        with self.assertRaisesRegex(ValueError, 'testen'):
+            self.action('apply-episodes')
+        with self.assertRaisesRegex(ValueError, 'Hauptordner'):
+            self.action('apply')
+        preview = self.action('test-episodes')
+        self.assertEqual((preview['status'], preview['expected'], preview['videos'], preview['extras']),
+                         ('tested', 6, 6, 1))
+        self.assertFalse(preview['autoEligible'])
+        self.assertTrue(preview['manualOnly'])
+        self.assertNotIn('episodeProof', self.action('list')['jobs'][0])
+        self.action('scan')
+        self.action('refresh')
+        with patch.dict(self.config, DRY_RUN='true'), self.assertRaisesRegex(ValueError, 'DRY_RUN'):
+            self.action('apply-episodes')
+        self.assertFalse(self.posts or self.dest.exists() or self.state.exists() or list(fx.dest.glob('*.nfo')))
+        self.assertFalse(api.capture_marker(fx.root, fx.extras).exists())
+        self.assertEqual(self.action('apply-episodes')['status'], 'queued')
+        self.assertEqual(self.posts[0]['Path'], str(self.dest))
+        self.assertEqual(len(list(self.dest.rglob('*.mkv'))), 6)
+        nfo, = self.dest.rglob('*.nfo')
+        self.assertIn('S01E01', nfo.parent.name)
+        self.assertTrue((fx.dest / nfo.name).samefile(nfo))
+        self.assertTrue(nfo.samefile(next(fx.extras.glob('*.extra'))))
+        with self.assertRaises(ValueError):
+            self.action('apply-episodes')
+        self.assertEqual(len(self.posts), 1)
+
+    def test_new_blackhole_import_can_recover_from_first_full_scan(self):
+        self.episode_pack()
+        fx = self.fx
+        # Start with a new spool. A delayed or missing queue entry must not
+        # prevent the first live episode from securing the root subtitle.
+        shutil.rmtree(self.spool)
+        (fx.root / 'pack.srt').write_bytes(b'subtitle')
+        for event in reversed(fx.events):
+            api.run(self.config, event, Namespace(check=False, dry_run=False))
+            shutil.rmtree(Path(event['sonarr_episodefile_sourcefolder']))
+        shutil.rmtree(fx.root)
+        self.old()
+        self.action('scan')
+        row, = self.action('list')['jobs']
+        self.assertEqual((row['status'], row['videos'], row['extras']), ('ready', 6, 2))
+        self.assertFalse(row.get('episodeRecovery'))
+        self.assertEqual(self.action('dry-run')['status'], 'tested')
+        self.assertFalse(self.posts or self.dest.exists() or self.state.exists())
+
+    def test_episode_recovery_requires_all_scopes_and_unaltered_records(self):
+        self.episode_pack()
+        fx = self.fx
+        scope = Path(fx.events[-1]['sonarr_episodefile_sourcefolder'])
+        marker = api.capture_marker(scope, fx.extras)
+        saved = recovery.read(marker)
+        marker.unlink()
+        with self.assertRaisesRegex(ValueError, 'Folgenordners fehlt'):
+            self.action('test-episodes')
+        api.write_json(marker, dict(saved, complete=False))
+        with self.assertRaisesRegex(ValueError, 'Unvollständige'):
+            self.action('test-episodes')
+        api.write_json(marker, saved)
+        other = fx.root / 'unrelated'
+        other.mkdir()
+        api.capture_extras(other, fx.extras)
+        with self.assertRaisesRegex(ValueError, 'weitere'):
+            self.action('test-episodes')
+        api.capture_marker(other, fx.extras).unlink()
+        orphan = fx.extras / 'orphan.json'
+        api.write_json(orphan, {})
+        with self.assertRaisesRegex(ValueError, 'Extras'):
+            self.action('test-episodes')
+        orphan.unlink()
+        api.capture_extras(fx.root, fx.extras)
+        with self.assertRaisesRegex(ValueError, 'normalen Testlauf'):
+            self.action('test-episodes')
+        api.capture_marker(fx.root, fx.extras).unlink()
+        next(fx.extras.glob('*.extra')).write_bytes(b'changed')
+        with self.assertRaisesRegex(ValueError, 'Prüfsummen'):
+            self.action('test-episodes')
+        self.assertFalse(self.posts or self.dest.exists() or self.state.exists())
+
+    def test_episode_test_binds_plan_event_and_media_before_submission(self):
+        self.episode_pack()
+        self.action('test-episodes')
+        self.latest.touch()
+        with self.assertRaisesRegex(ValueError, 'testen'):
+            self.action('apply-episodes')
+        self.old()
+        self.action('test-episodes')
+        next(self.fx.dest.glob('*.mkv')).write_bytes(b'updated file')
+        with self.assertRaisesRegex(ValueError, 'geändert'):
+            self.action('apply-episodes')
+        self.action('test-episodes')
+        api.write_json(self.spool / 'recovery-plan.json', {})
+        with self.assertRaisesRegex(ValueError, 'Plan'):
+            self.action('apply-episodes')
+        self.assertFalse(self.posts or self.dest.exists() or self.state.exists() or list(self.fx.dest.glob('*.nfo')))
+
+    def test_episode_recovery_does_not_skip_history_filters_or_client(self):
+        self.episode_pack()
+        fx = self.fx
+        with patch.dict(fx.history[0]['data'], droppedPath='incorrect'), self.assertRaisesRegex(ValueError, 'historie'):
+            self.action('test-episodes')
+        with patch.dict(self.config, FILTERS_JSON='[["group","G"]]'), self.assertRaisesRegex(ValueError, 'FILTER'):
+            self.action('test-episodes')
+        with patch.dict(fx.episodes[0], episodeFileId=555), self.assertRaisesRegex(ValueError, 'Datei-ID'):
+            self.action('test-episodes')
+        for row in fx.events:
+            row['sonarr_download_client_type'] = 'SABnzbd'
+        fx.save()
+        self.old()
+        with self.assertRaisesRegex(ValueError, 'Blackhole'):
+            self.action('test-episodes')
+        self.assertFalse(self.posts or self.dest.exists() or self.state.exists())
 
     def test_mismatch_and_wrong_job(self):
         self.enroll()

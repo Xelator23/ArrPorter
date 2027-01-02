@@ -41,6 +41,7 @@ PREVIOUS_MANIFESTS = {
                      '1.3.3-5d078636262e306a'), FILES_1_3_1),
     '1.3.4-83927998aa9c65f0': FILES_1_3_4,
     '1.3.5-910004d3621234c0': FILES_1_3_4,
+    '1.3.6-32c2aa025effe9c1': FILES_1_3_4,
 }
 LINKS = {'arrporter.conf': '../../arrporter.conf',
          'radarr/filters.conf': '../../../radarr/filters.conf',

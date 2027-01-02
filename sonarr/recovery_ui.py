@@ -37,11 +37,11 @@ WEB = HERE / 'web'
 FILES = {p.name: p for p in WEB.iterdir() if p.suffix in TYPES and p.is_file() and p.resolve() == p}
 FILES['icon.png'] = ROOT / 'assets' / 'arrporter-icon.png'
 FILES['arrporter-logo.png'] = ROOT / 'assets' / 'arrporter-logo.png'
-ACTIONS = {'dry-run', 'apply', 'ignore', 'nfos', 'restore'}
+ACTIONS = {'dry-run', 'apply', 'test-episodes', 'apply-episodes', 'ignore', 'nfos', 'restore'}
 NETWORKS = tuple(ipaddress.ip_network(n) for n in ('127.0.0.0/8', '10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16'))
 MAX_BODY = 128 * 1024
 JOB_FIELDS = {'job', 'title', 'release', 'season', 'status', 'message', 'expected', 'scene',
-              'videos', 'duplicates', 'extras', 'autoEligible', 'locked', 'updatedAt'}
+              'videos', 'duplicates', 'extras', 'autoEligible', 'locked', 'updatedAt', 'episodeRecovery'}
 
 
 def local_ip(value):
@@ -161,11 +161,15 @@ def overview(watch, media):
                         result[key] = data[key]
             for row in data['jobs']:
                 if isinstance(row, dict) and re.fullmatch('[a-f0-9]{64}', str(row.get('job', ''))):
-                    job = {k: public_message(v, ignored=k == 'message' and row.get('status') == 'ignored')
-                           if isinstance(v, str) else v
-                           for k, v in row.items() if k in JOB_FIELDS and
-                           isinstance(v, (str, bool, int, type(None)))}
-                    job['instance'] = identifier
+                    job = {'instance': identifier}
+                    for key, value in row.items():
+                        if key not in JOB_FIELDS or (key == 'episodeRecovery' and not isinstance(value, bool)):
+                            continue
+                        # A missing pack name must not fall back to the last episode's release.
+                        if isinstance(value, str) and not (key == 'release' and value == ''):
+                            value = public_message(value, ignored=key == 'message' and row.get('status') == 'ignored')
+                        if isinstance(value, (str, bool, int, type(None))):
+                            job[key] = value
                     result['jobs'].append(job)
         except (ValueError, RuntimeError, OSError, subprocess.SubprocessError):
             warnings.append(f'Wiederherstellung für {identifier} nicht verfügbar. Filter, Rechte und jq prüfen.')

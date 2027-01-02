@@ -91,6 +91,29 @@ Mit der [Weboberfläche für Unraid, Docker Compose oder uv](WEBUI.md) kannst du
 3. Klicke **Testlauf**. Erst wenn die Prüfung erfolgreich war und die Staffel wirklich hochgeladen werden soll, wähle **An upPollo übergeben** und bestätige mit **Jetzt übergeben**.
 4. Soll die Staffel lokal bleiben, wähle **Ignorieren**. Für eine spätere Übergabe wähle **Wieder aufnehmen** und dann **Testlauf**. Ein erneuter Import ist bei vollständigen Einzelmeldungen und Sicherungen unnötig.
 
+### Gesicherte Folgenordner verwenden
+
+Bei manuellen Importen über **Usenet Blackhole** kann der Sonarr-Eintrag in der Warteschlange fehlen. Ab v1.3.7 prüft ArrPorter beim ersten Liveimport auch ein eindeutiges Ordnerpaar wie `Serie.2024.S01.1080p-GROUP/Serie.2024.S01E01.1080p-GROUP/`. Stimmen Staffel, Folge und Release überein, kann es die Extras aus dem gesamten Staffelordner sichern. Der Serienordner in der Bibliothek darf `Serie (2025)` heißen. Der gemeinsame Downloadordner bleibt ausgeschlossen.
+
+Bei einem alten Auftrag mit **„Vollständige Sicherung des Pack-Hauptordners fehlt“** lässt sich die Staffel häufig ohne erneuten Import wiederherstellen. Die Prüfung umfasst in diesem Fall nur die gespeicherten Folgenordner. **Bestätige nur, wenn du weißt, dass außerhalb dieser Ordner keine weiteren NFOs oder Untertitel lagen.** Auch ein separater Ordner `Subs` direkt unter dem Staffelordner wäre nicht erfasst.
+
+1. Öffne **Aufträge** und wähle die Staffel. Steht dort noch **Warten**, lass nach der Wartezeit **Aufträge suchen** oder den normalen **Testlauf** laufen.
+2. Wähle **Folgenordner prüfen → Bestätigen und testen**. ArrPorter verlangt für jede reguläre Folge einen eigenen, vollständig geprüften Ordner direkt unter dem Packordner. Auch ein leerer Extras-Bestand braucht diesen Nachweis. Die Sicherungen müssen alle gespeicherten Extras abdecken. Widersprüche, beschädigte Sicherungen und nicht zugeordnete Ordner stoppen die Prüfung.
+3. Vergleiche **Release, Staffel, Videos und Extras** mit deinem Download. Der Test legt keine Medien-Hardlinks an und sendet nichts an upPollo.
+4. Passt alles, wähle **An upPollo übergeben → Jetzt übergeben**. ArrPorter prüft alle Zuordnungen und den Plan erneut. Änderungen erfordern einen neuen Test. Die Automatik nutzt diese Ausnahme auch im Modus `auto` nie.
+
+Ohne Weboberfläche verwendest du nach dem [Wechsel in den Skriptordner](#einen-auftrag-prüfen-und-freigeben) dieselbe Auftrags-ID in beiden Schritten. Der erste Befehl bestätigt den eingeschränkten Prüfumfang und startet nur den Test.
+
+```bash
+bash sonarr/sonarr-uppollo.sh --recovery test-episodes "$JOB"
+```
+
+Nur nach erfolgreichem Test und eigener Kontrolle folgt die **echte Übergabe**.
+
+```bash
+bash sonarr/sonarr-uppollo.sh --recovery apply-episodes "$JOB"
+```
+
 ### NFOs bei ignorierten Staffeln
 
 **Ignorieren** sperrt die Übergabe auch bei einer verspäteten Abschlussmeldung. ArrPorter gleicht die gespeicherten Einzelmeldungen mit den aktuellen Datei-IDs in Sonarr ab. Es legt passende NFOs aus der Sicherung als Hardlinks direkt neben die Folgen, auch wenn der Download schon entfernt wurde. Der ursprüngliche NFO-Dateiname bleibt erhalten. Die NFO muss zum Dateistamm des Quellvideos oder zum Namen des zugehörigen Release-Ordners passen. Eine Teilstaffel genügt für diese lokale Aktion.
@@ -106,7 +129,7 @@ Eine Anime-Serie kann in Staffel 1 regulär 13 Folgen haben, während Sonarr der
 - Mindestens zwei verschiedene reguläre Folgen derselben Serie, Staffel und Download-ID mit je einer eigenen Videodatei. Alle regulären Episoden-IDs der Staffel müssen exakt abgedeckt sein. Specials, Mehrfachfolgen in einer Datei, Teilstaffeln und gemischte Zielordner scheiden aus.
 - Jede Zuordnung muss mit Sonarr, der Importhistorie und einer vorhandenen, nicht leeren Bibliotheksdatei übereinstimmen. Unterschiedliche Original- oder Zielpfade für dieselbe Folge stoppen die Prüfung.
 - Beim Usenet-Blackhole muss ein eindeutiger Staffelordner wie `Serie.S01.1080p-GROUP` direkt unter `BLACKHOLE_BASE` liegen. Unterordner für einzelne Folgen sind möglich. Für SABnzbd, NZBGet und qBittorrent braucht ArrPorter einen passenden `SeasonPack`-Grab, den gleichnamigen Hauptordner und die vollständige Grab-Historie.
-- Der ursprüngliche Download darf bereits entfernt sein. Eine erfolgreich geprüfte Extras-Sicherung des ganzen Staffelordners bleibt erforderlich, selbst wenn sie null Dateien enthält.
+- Der ursprüngliche Download darf bereits entfernt sein. Die reguläre Wiederherstellung benötigt eine erfolgreiche Prüfung des ganzen Staffelordners, auch bei null Extras. Nur bei Usenet Blackhole gibt es zusätzlich die [manuell bestätigte Prüfung der Folgenordner](#gesicherte-folgenordner-verwenden).
 - Im Automatikmodus kontrolliert ArrPorter vor der Übergabe zusätzlich die Sonarr-Warteschlange. Es wartet bei aktiven oder pausierten Downloads. Ein als abgeschlossen und `importBlocked` markierter Download darf bei passender Serie und identischem Quellpfad weiter geprüft werden.
 - Die regulären Quellen- und Releasefilter, die konfigurierten xREL- und srrDB-Prüfungen sowie die Prüfungen von Hardlinks und Zielpfaden bleiben beim Probelauf und der Übergabe aktiv.
 

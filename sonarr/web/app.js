@@ -371,6 +371,10 @@ function title(job) {
 function season(job) {
   if (job.service !== 'sonarr') return '';
   const label = Number.isInteger(job.season) ? 'Staffel ' + job.season : '';
+  // The last individual import is not representative of a pending pack.
+  if (job.recovery && job.episodeRecovery === true && job.status === 'blocked') {
+    return label ? label + ' · Pack prüfen' : 'Staffelpack prüfen';
+  }
   const prefix = label ? label + ' ' : '';
   if (job.releaseType === 'SeasonPack') return label ? prefix + 'Pack' : 'Staffelpack';
   const numbers = job.episodeNumbers;
@@ -760,6 +764,9 @@ function detail() {
   add('Videodateien', job.videos);
   add('Mehrfachmeldungen', job.duplicates);
   add('Extras', job.extras);
+  if (job.recovery && job.episodeRecovery === true && job.status === 'tested') {
+    add('Extras geprüft', 'Nur in den gesicherten Folgenordnern');
+  }
   add('Dateien', job.files);
   if (Number.isFinite(job.sizeBytes)) add('Größe', bytes(job.sizeBytes).join(' '));
   if (job.recovery && profile(id)?.mode === 'auto' && typeof job.autoEligible === 'boolean' && !job.locked && !['queued', 'ignored'].includes(job.status)) {
@@ -769,16 +776,28 @@ function detail() {
   if (job.recovery && !job.locked) {
     const ready = ['ready', 'tested'].includes(job.status);
     const preview = profile(id)?.dryRun !== false;
+    const episodes = job.episodeRecovery === true;
     function control(action, text, primary = false) {
       const payload = {action, instance: id, job: job.job};
+      const upload = action === 'apply' || action === 'apply-episodes';
       const item = button(text, () => {
-        if (action !== 'apply') return update(payload);
-        const info = [instanceName(id), title(job), season(job), Number.isFinite(job.videos) ? count(job.videos, 'Video', 'Videos') : '']
-          .filter(Boolean).join(' · ');
-        confirmAction('An upPollo übergeben?', info + '\n' + (job.release || '') +
+        if (!upload && action !== 'test-episodes') return update(payload);
+        const info = [instanceName(id), title(job), season(job),
+          Number.isFinite(job.videos) && count(job.videos, 'Video', 'Videos'),
+          Number.isFinite(job.extras) && count(job.extras, 'Extra', 'Extras')]
+          .filter(Boolean).join(' · ') + (job.release ? '\n' + job.release : '');
+        const scope = 'ArrPorter konnte den Staffel-Hauptordner nicht prüfen. ' +
+          'Du bestätigst, dass außerhalb der Folgenordner keine weiteren NFOs oder Untertitel lagen.';
+        if (action === 'test-episodes') {
+          return confirmAction('Folgenordner prüfen?', info + '\n\n' + scope +
+            '\n\nDer Testlauf prüft die gesicherten Folgenordner und die Zuordnung in Sonarr. Kein Upload.',
+            'Bestätigen und testen', payload);
+        }
+        confirmAction('An upPollo übergeben?', info + (episodes ? '\n\n' + scope : '') +
           '\n\nNach erfolgreicher Prüfung sendet ArrPorter dieses Paket an upPollo.', 'Jetzt übergeben', payload);
       }, primary ? 'action' : 'action outline');
-      item.disabled = inactive(id) || (action === 'apply' && preview);
+      item.disabled = inactive(id) || (upload && preview);
+      if (upload || action === 'test-episodes') item.setAttribute('aria-haspopup', 'dialog');
       actions.append(item);
     }
     if (job.status === 'ignored') {
@@ -792,8 +811,14 @@ function detail() {
         ? '„Ignorieren“ setzt den Auftrag auf ignoriert. Im Testmodus werden NFO-Hardlinks nur geplant. Kein Upload.'
         : 'Nach „Ignorieren“ legt ArrPorter gesicherte NFOs als Hardlinks direkt neben den MKVs im Medienordner ab. Kein Upload.'));
       control('ignore', 'Ignorieren');
-      control('dry-run', 'Testlauf');
-      if (ready) control('apply', 'An upPollo übergeben', true);
+      if (episodes && job.status === 'tested') {
+        control('test-episodes', 'Folgenordner erneut prüfen');
+        control('apply-episodes', 'An upPollo übergeben', true);
+      } else {
+        control('dry-run', 'Testlauf');
+        if (episodes && job.status === 'blocked') control('test-episodes', 'Folgenordner prüfen', true);
+        if (ready && !episodes) control('apply', 'An upPollo übergeben', true);
+      }
     }
   }
   const showLog = button('Protokoll anzeigen', () => openLog(job), 'action outline', 'log');
