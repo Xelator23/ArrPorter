@@ -251,7 +251,7 @@ class RecoveryHTTPTests(unittest.TestCase):
         self.invoke.return_value = {'message': 'OK', 'private': 'server-only'}
         cases = [({'action': 'refresh'}, None)]
         cases.extend(({'action': action, 'job': JOB}, JOB)
-                     for action in ('dry-run', 'apply', 'ignore', 'restore'))
+                     for action in ('dry-run', 'apply', 'restore'))
         cases.extend(({'action': 'mode', 'mode': mode}, mode) for mode in ('manual', 'auto', 'off'))
         for fields, target in cases:
             with self.subTest(fields=fields):
@@ -260,6 +260,47 @@ class RecoveryHTTPTests(unittest.TestCase):
                 self.assertEqual(json.loads(body), {'message': 'OK'})
                 self.invoke.assert_called_once_with(fields['action'], target)
                 self.invoke.reset_mock()
+
+    def test_ignore_and_nfos_forward_only_the_job_and_public_result(self):
+        private = 'Ignoriert. NFOs: private.nfo'
+        for action, message in (
+                ('ignore', 'Manuell ignoriert.'),
+                ('ignore', 'Ignoriert. NFOs: 24 verlinkt, 0 bereits vorhanden.'),
+                ('nfos', 'Ignoriert. NFOs: 0 verlinkt, 24 bereits vorhanden.'),
+                ('nfos', 'Ignoriert. NFOs: 24 geplant, 0 bereits vorhanden. Probelauf.'),
+                ('nfos', private)):
+            with self.subTest(message=message):
+                self.invoke.return_value = {'message': message, 'private': 'server-only'}
+                code, _, body = self.request('/api/action', {'action': action, 'job': JOB})
+                self.assertEqual(code, 200)
+                expected = 'Details im lokalen Auftragsprotokoll prüfen.' if message == private else message
+                self.assertEqual(json.loads(body), {'message': expected})
+                self.invoke.assert_called_once_with(action, JOB)
+                self.invoke.reset_mock()
+
+    def test_nfos_with_an_instance_never_falls_back_to_default_sonarr(self):
+        payload = {'action': 'nfos', 'job': JOB, 'instance': 'sonarr-anime'}
+        self.invoke.return_value = {'message': 'Ignoriert. NFOs: Keine passenden Sicherungen gefunden.'}
+        with patch.object(ui.ui_profiles.Profiles, 'connections', return_value={'sonarr-anime': {}}):
+            for bad in (dict(payload, instance='radarr'), dict(payload, instance='sonarr-unknown'),
+                        dict(payload, job='short'), dict(payload, path='/custom'), dict(payload, dryRun=False)):
+                self.assertEqual(self.request('/api/action', bad)[0], 409)
+            self.invoke.assert_not_called()
+            self.assertEqual(self.request('/api/action', payload)[0], 200)
+        self.invoke.assert_called_once_with('nfos', JOB, instance='sonarr-anime')
+
+    def test_ignored_job_messages_use_the_same_allowlist_as_the_log(self):
+        message = 'Ignoriert. NFOs: Verknüpfung fehlgeschlagen. Auftragsprotokoll prüfen.'
+        self.invoke.return_value = {'jobs': [
+            {'job': JOB, 'status': 'ignored', 'message': message},
+            {'job': 'b' * 64, 'status': 'ignored', 'message': 'private.nfo'}]}
+        with patch.object(ui, 'transit_bases', return_value={'sonarr': Path('/example')}), \
+                patch.object(ui.ui_activity, 'snapshot', return_value={'jobs': []}), \
+                patch.object(ui.ui_settings, 'read_settings', return_value={}):
+            code, _, body = self.request('/api/jobs')
+        self.assertEqual(code, 200)
+        self.assertNotIn(b'private.nfo', body)
+        self.assertEqual(json.loads(body)['jobs'][0]['message'], message)
 
     def test_invalid_targets_and_busy_writer_never_run_a_command(self):
         for fields in ({'action': 'apply'}, {'action': 'ignore', 'job': 'short'},

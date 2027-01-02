@@ -30,7 +30,8 @@ FILES_1_2_0 = (
 )
 FILES_1_2_4 = (*FILES_1_2_0, 'scripts/subtitle_check.py')
 FILES_1_3_1 = (*FILES_1_2_4, 'scripts/nfo_repair.py')
-FILES = (*FILES_1_3_1, 'scripts/srrdb_lookup.py', 'radarr/radarr_release.py')
+FILES_1_3_4 = (*FILES_1_3_1, 'scripts/srrdb_lookup.py', 'radarr/radarr_release.py')
+FILES = FILES_1_3_4
 # Only installed snapshots use historical manifests. For 1.3.x pin the actual
 # releases so builds with other contents must still include all current files.
 PREVIOUS_MANIFESTS = {
@@ -38,6 +39,7 @@ PREVIOUS_MANIFESTS = {
     **dict.fromkeys(('1.2.4', '1.2.5', '1.3.0-c2e5350a4cf666a8'), FILES_1_2_4),
     **dict.fromkeys(('1.3.1-1d02f80f4a5f460f', '1.3.2-68ac5aa06b49299c',
                      '1.3.3-5d078636262e306a'), FILES_1_3_1),
+    '1.3.4-83927998aa9c65f0': FILES_1_3_4,
 }
 LINKS = {'arrporter.conf': '../../arrporter.conf',
          'radarr/filters.conf': '../../../radarr/filters.conf',

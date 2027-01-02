@@ -36,7 +36,7 @@ WEB = HERE / 'web'
 FILES = {p.name: p for p in WEB.iterdir() if p.suffix in TYPES and p.is_file() and p.resolve() == p}
 FILES['icon.png'] = ROOT / 'assets' / 'arrporter-icon.png'
 FILES['arrporter-logo.png'] = ROOT / 'assets' / 'arrporter-logo.png'
-ACTIONS = {'dry-run', 'apply', 'ignore', 'restore'}
+ACTIONS = {'dry-run', 'apply', 'ignore', 'nfos', 'restore'}
 NETWORKS = tuple(ipaddress.ip_network(n) for n in ('127.0.0.0/8', '10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16'))
 MAX_BODY = 128 * 1024
 JOB_FIELDS = {'job', 'title', 'release', 'season', 'status', 'message', 'expected', 'scene',
@@ -88,9 +88,13 @@ def transit_bases(profiles=None):
     return bases
 
 
-def public_message(value):
+def public_message(value, *, ignored=False):
     # CLI validation errors can include local paths or server diagnostics.
-    return ui_activity._text(value) or 'Details im lokalen Auftragsprotokoll prüfen.'
+    text = ui_activity._text(value)
+    if ignored or text.startswith('Ignoriert. NFOs:'):
+        if text != 'Manuell ignoriert.' and not ui_logs.IGNORED_NFOS.fullmatch(text):
+            return 'Details im lokalen Auftragsprotokoll prüfen.'
+    return text or 'Details im lokalen Auftragsprotokoll prüfen.'
 
 
 class ActivityWatch:
@@ -156,7 +160,8 @@ def overview(watch, media):
                         result[key] = data[key]
             for row in data['jobs']:
                 if isinstance(row, dict) and re.fullmatch('[a-f0-9]{64}', str(row.get('job', ''))):
-                    job = {k: public_message(v) if isinstance(v, str) else v
+                    job = {k: public_message(v, ignored=k == 'message' and row.get('status') == 'ignored')
+                           if isinstance(v, str) else v
                            for k, v in row.items() if k in JOB_FIELDS and
                            isinstance(v, (str, bool, int, type(None)))}
                     job['instance'] = identifier
@@ -339,17 +344,18 @@ class Handler(BaseHTTPRequestHandler):
             if action == 'profile':
                 return self.reply(200, {'message': ui_profiles.action(target)})
             if action == 'instance-action':
-                instance, verb, value = target
+                instance, action, target = target
                 if instance not in ui_profiles.Profiles().connections():
                     raise ValueError('Sonarr-Instanz fehlt oder ist deaktiviert.')
-                result = invoke(verb, value, instance=instance)
+                result = invoke(action, target, instance=instance)
             elif action == 'sources':
                 result = ui_sources.save_sources(ROOT, *target)
             elif action == 'settings':
                 result = ui_settings.save_settings(*target)
             else:
                 result = invoke(action, target)
-            return self.reply(200, {'message': public_message(result['message'])})
+            ignored = action in ('ignore', 'nfos')
+            return self.reply(200, {'message': public_message(result['message'], ignored=ignored)})
         finally:
             self.server.writer.release()
 

@@ -24,6 +24,28 @@ def transcript(data):
 
 
 class TranscriptTests(unittest.TestCase):
+    def test_nfo_failure_shows_reason_without_paths(self):
+        prefix = NOW + 'NFO-Prüfung angehalten: '
+        stale = prefix + 'Folge 4: keine Meldung zur aktuellen Sonarr-Datei-ID.'
+        lines = [stale, prefix + 'Namenskonflikt im Serienordner: private.nfo',
+                 prefix + 'Hardlink nicht möglich: /private/path', prefix + 'private details']
+        output = transcript('\n'.join(lines).encode())['lines']
+        self.assertEqual(output[0], stale)
+        self.assertIn('anderem Inhalt', output[1])
+        self.assertIn('Dateisystem', output[2])
+        self.assertNotIn('private', str(output))
+
+    def test_ignored_nfo_counts_hide_unexpected_text(self):
+        lines = [
+            NOW + 'Ignoriert. NFOs: 24 verlinkt, 0 bereits vorhanden.',
+            NOW + 'Ignoriert. NFOs: 0 geplant, 24 bereits vorhanden. Probelauf.',
+            NOW + 'Ignoriert. NFOs: Keine passenden Sicherungen gefunden.',
+            NOW + 'Ignoriert. NFOs: Verknüpfung fehlgeschlagen. Auftragsprotokoll prüfen.',
+        ]
+        result = transcript('\n'.join(lines + [line + ' private.nfo' for line in lines]).encode())
+        self.assertEqual(result['lines'], lines + [NOW + logs.HIDDEN] * len(lines))
+        self.assertTrue(result['redacted'])
+
     def test_release_lookup_and_previous_submission_diagnostics(self):
         for line in ('Blackhole: Release ermittelt über srrDB-CRC32.',
                      'Blackhole: Release ermittelt über Downloadordner.',

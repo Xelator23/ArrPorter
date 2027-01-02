@@ -75,23 +75,23 @@ def _pack_root(config, first, grab, season, blackhole):
     return root
 
 
-def _groups(events, root, series):
+def _groups(events, root, series, *, local_only=False):
     groups, file_owners = {}, {}
     for row in events:
         _require(row.get('sonarr_eventtype') == 'Download' and not row.get(F + 'paths')
                  and all(row.get(key) == events[0].get(key) for key in (*COMMON, F + 'seasonnumber'))
-                 and row.get('sonarr_release_releasetype', '') in ('', 'SeasonPack')
-                 and row.get('sonarr_release_title', '') in ('', root.name),
+                 and (local_only or (row.get('sonarr_release_releasetype', '') in ('', 'SeasonPack')
+                                     and row.get('sonarr_release_title', '') in ('', root.name))),
                  'Einzelmeldungen für unterschiedliche Aufträge, Serien oder Staffeln.')
         number, episode, file_id = (row[F + field] for field in ('episodenumbers', 'episodeids', 'id'))
         _require(all(_positive(v) for v in (number, episode, file_id))
                  and file_owners.setdefault(file_id, episode) == episode,
                  'Mehrfachfolge oder uneindeutige Datei-ID.')
         src, dst = _absolute(row[F + 'sourcepath']), _absolute(row[F + 'path'])
-        _require(root in src.parents and series in dst.parents
+        _require((root is None or root in src.parents) and series in dst.parents
                  and (not row.get(F + 'sourcefolder') or Path(row[F + 'sourcefolder']) == src.parent)
                  and (not row.get(F + 'relativepath') or str(dst.relative_to(series)) == row[F + 'relativepath'])
-                 and row.get(F + 'quality') and all('|' not in row.get(F + key, '') for _, key in FIELDS),
+                 and (local_only or row.get(F + 'quality')) and all('|' not in row.get(F + key, '') for _, key in FIELDS),
                  'Einzelmeldung mit widersprüchlichem Pfad oder fehlender Qualität.')
         groups.setdefault(episode, []).append(row)
     _require(len(groups) >= 2, 'Mindestens zwei verschiedene Folgen erforderlich.')
@@ -162,35 +162,96 @@ def _extras(api, root, directory):
                for p, snapshot, _ in records)
 
 
+def _saved_imports(config, spool):
+    spool = _absolute(spool)
+    _require(spool.parent.name == '_events' and spool.parent.parent == Path(config['TRANSIT_BASE']),
+             'Auftragsverzeichnis gehört nicht zum Transit.')
+    first = _read(spool / 'latest-event.json')
+    _require(not first.get(F + 'paths'), 'Abschlussmeldung bereits vorhanden.')
+    sid, download = first['sonarr_series_id'], first['sonarr_download_id']
+    identity = hashlib.sha256(f'sonarr\n{sid}\n{download}'.encode()).hexdigest()
+    _require(download and _positive(sid) and spool.name == identity
+             and _positive(first[F + 'seasonnumber']), 'Ungültige Auftrags- oder Staffelzuordnung.')
+    events = [_read(path) for path in sorted(spool.glob('import-*.json'))]
+    _require(first in events, 'Letzte Einzelmeldung nicht im Auftragsarchiv gefunden.')
+    grab_path = spool / 'grab.json'
+    grab = _read(grab_path) if os.path.lexists(grab_path) else None
+    return first, events, grab, _absolute(first['sonarr_series_path'])
+
+
+def _episodes(config, sid, api):
+    url = config['SONARR_URL'].rstrip('/') + '/api/v3/episode?' + urlencode({'seriesId': sid})
+    return api.http_json(url, headers={'X-Api-Key': config['SONARR_API_KEY']})
+
+
+def ignored_nfo_plan(config, spool, api):
+    """Bind snapshots to current episodes without requiring a complete season or import history."""
+    first, events, grab, series = _saved_imports(config, spool)
+    sid, season = first['sonarr_series_id'], int(first[F + 'seasonnumber'])
+    blackhole = first.get('sonarr_download_client_type', '').lower() == 'usenet blackhole'
+    root = _pack_root(config, first, grab, season, blackhole) if blackhole or grab else None
+    base, directory = spool.parent.parent, spool / 'extras'
+    _require(directory.is_dir() and directory.resolve() == directory and
+             not (base.is_relative_to(series) or series.is_relative_to(base)), 'Unsicherer Sicherungs- oder Serienordner.')
+    groups = _groups(events, root, series, local_only=True)
+    # A previous import at the same library path may since have been upgraded.
+    episodes = _episodes(config, sid, api)
+    _require(isinstance(episodes, list), 'Ungültige Episodenliste von Sonarr.')
+    rows = _select(groups, [e for e in episodes if str(e['id']) in groups], season, sid)
+    dest = api.destination(series, {F + 'paths': '|'.join(r[F + 'path'] for r in rows)})
+    folders = {}
+    for row in rows:
+        src, dst = Path(row[F + 'sourcepath']), Path(row[F + 'path'])
+        parent = root or src.parent
+        _require(src.suffix.lower() == dst.suffix.lower() and dst.stat().st_size > 0
+                 and all(not (parent.is_relative_to(other) or other.is_relative_to(parent))
+                         for other in (series, base)),
+                 'Ungültige Episode oder überlappende Ordner.')
+        stems = folders.setdefault(src.parent, set())
+        _require(src.stem.casefold() not in stems, 'Doppelte Episodenquelle.')
+        stems.add(src.stem.casefold())
+
+    # Only use manifests for the pack and its imported episode folders. Never rescan a download.
+    scopes = set(folders) | ({root} if root else set())
+    files = {}
+    seen = set()
+    for scope in sorted(scopes):
+        for original, snapshot, digest in api.capture_records(scope, directory, nfos_only=True) or ():
+            if original.parent not in scopes or original in seen:
+                continue
+            _require(scope in original.parents and '..' not in original.parts, 'NFO außerhalb der Sicherung.')
+            if any(part.casefold() in ('sample', 'samples') for part in original.parent.parts):
+                continue
+            # A lone file in a shared folder is not proof of ownership.
+            stem = original.stem.casefold()
+            if stem not in folders.get(original.parent, ()) and not (
+                    root and stem == original.parent.name.casefold()):
+                continue
+            if not api.usable_nfo(snapshot.read_bytes()):
+                continue
+            name = api.safe_part(original.name)
+            _require(name.casefold() not in files, 'Mehrere NFOs mit demselben Zielnamen.')
+            files[name.casefold()] = Path(name), snapshot, digest
+            seen.add(original)
+    return dest, list(files.values())
+
+
 def reconstruct(config, spool, api):
     """Validate a saved pack using only local snapshots and Sonarr GETs. Never submit."""
     try:
-        spool = _absolute(spool)
-        _require(spool.parent.name == '_events' and spool.parent.parent == Path(config['TRANSIT_BASE']),
-                 'Auftragsverzeichnis gehört nicht zum Transit.')
-        first = _read(spool / 'latest-event.json')
-        _require(not first.get(F + 'paths'), 'Abschlussmeldung bereits vorhanden.')
+        first, events, grab, series = _saved_imports(config, spool)
         sid, download = first['sonarr_series_id'], first['sonarr_download_id']
-        identity = hashlib.sha256(f'sonarr\n{sid}\n{download}'.encode()).hexdigest()
-        _require(download and _positive(sid) and spool.name == identity
-                 and _positive(first[F + 'seasonnumber']), 'Ungültige Auftrags- oder Staffelzuordnung.')
         season = int(first[F + 'seasonnumber'])
         client = first['sonarr_download_client_type'].lower()
         blackhole = client == 'usenet blackhole'
         _require(blackhole or client in ('sabnzbd', 'nzbget', 'qbittorrent'), 'Unbekannter Download-Client.')
-        events = [_read(path) for path in sorted(spool.glob('import-*.json'))]
-        _require(first in events, 'Letzte Einzelmeldung nicht im Auftragsarchiv gefunden.')
-        grab_path = spool / 'grab.json'
-        grab = _read(grab_path) if os.path.lexists(grab_path) else None
         root = _pack_root(config, first, grab, season, blackhole)
-        series = _absolute(first['sonarr_series_path'])
         _require(not any(a == b or a in b.parents or b in a.parents for a, b in
                          ((root, series), (root, spool.parent.parent), (series, spool.parent.parent))),
                  'Download, Serie und Transit überlappen.')
         groups = _groups(events, root, series)
         extras = _extras(api, root, spool / 'extras')
-        url = config['SONARR_URL'].rstrip('/') + '/api/v3/episode?' + urlencode({'seriesId': sid})
-        episodes = api.http_json(url, headers={'X-Api-Key': config['SONARR_API_KEY']})
+        episodes = _episodes(config, sid, api)
         rows = _select(groups, episodes, season, sid)
         event = _aggregate(rows, root, grab)
         history = [r for r in api.history(config, download) if r.get('downloadId') == download]

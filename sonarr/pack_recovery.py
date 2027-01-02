@@ -78,20 +78,26 @@ def candidate(spool, base):
     return next(imports, None) is not None and next(imports, None) is not None
 
 
-def report_for(spool, api):
+def previous_report(spool):
     path = spool / REPORT
     old = read(path) if os.path.lexists(path) else {}
     if old and old.get('job') != spool.name:
         raise ValueError('Falsche Auftrags-ID im Wiederherstellungsstatus.')
+    return old
+
+
+def report_for(spool, api):
+    old = previous_report(spool)
     event = read(spool / 'latest-event.json')
     marker = spool / 'recovery-intake.json'
-    auto = (marker.is_file() and read(marker) == {'job': spool.name, 'auto': True}
+    manual = old.get('manualOnly') is True
+    auto = (not manual and marker.is_file() and read(marker) == {'job': spool.name, 'auto': True}
             and old.get('autoEligible', True) is True)
     season = event.get('sonarr_episodefile_seasonnumber') or ''
     return dict(job=spool.name, title=event.get('sonarr_series_title') or 'Serie',
                 release=event.get('sonarr_release_title') or '',
                 season=int(season) if str(season).isdigit() else None,
-                autoEligible=auto, status='waiting', updatedAt=api.now(),
+                autoEligible=auto, manualOnly=manual, status='waiting', updatedAt=api.now(),
                 message='Warte auf On Import Complete.'), old
 
 
@@ -116,6 +122,39 @@ def still_importing(config, event, api):
     raise ValueError('Sonarr-Warteschlange unvollständig. Keine automatische Übergabe.')
 
 
+def link_ignored_nfos(config, spool, report, api, *, dry_run=False):
+    """Caller holds the job lock. Persist the opt-out even if a snapshot or Sonarr is unavailable."""
+    from pack_verify import ignored_nfo_plan
+    path = spool / REPORT
+    report.update(autoEligible=False, status='ignored', updatedAt=api.now(), message='Manuell ignoriert.')
+    api.write_json(path, report)
+    dry_run = dry_run or config.get('DRY_RUN', 'true') != 'false'
+    original_log = api.LOG_PATH
+    try:
+        api.LOG_PATH = spool.parent.parent / '_logs' / (spool.name + '.log')
+        if api.LOG_PATH.is_symlink():
+            raise ValueError('Auftragslog wird umgeleitet.')
+        try:
+            dest, files = ignored_nfo_plan(config, spool, api)
+            if files:
+                count = api.publish(dest, files, dry_run=dry_run)
+                action = 'geplant' if dry_run else 'verlinkt'
+                detail = f'{count} {action}, {len(files) - count} bereits vorhanden.'
+                if dry_run:
+                    detail += ' Probelauf.'
+            else:
+                detail = 'Keine passenden Sicherungen gefunden.'
+        except (ValueError, KeyError, TypeError, OSError, RuntimeError, HTTPException, AttributeError) as exc:
+            api.log('NFO-Prüfung angehalten: ' + safe_error(exc))
+            detail = 'Verknüpfung fehlgeschlagen. Auftragsprotokoll prüfen.'
+        report['message'] = 'Ignoriert. NFOs: ' + detail
+        api.write_json(path, report)
+        api.log(report['message'])
+    finally:
+        api.LOG_PATH = original_log
+    return report
+
+
 def process(config, base, spool, action, api):
     from pack_verify import reconstruct
     mode, delay = settings(config)
@@ -129,11 +168,13 @@ def process(config, base, spool, action, api):
         report, old = report_for(spool, api)
         previous = old.get('status')
         path = spool / REPORT
-        if action in ('ignore', 'restore'):
-            if action == 'restore' and previous != 'ignored':
-                raise ValueError('Dieser Auftrag ist nicht ignoriert.')
-            report.update(autoEligible=False, status='ignored' if action == 'ignore' else 'waiting',
-                          message='Manuell ignoriert.' if action == 'ignore' else 'Erneut zur manuellen Prüfung vorgemerkt.')
+        if action in ('restore', 'nfos') and previous != 'ignored':
+            raise ValueError('Dieser Auftrag ist nicht ignoriert.')
+        if action in ('ignore', 'nfos'):
+            return link_ignored_nfos(config, spool, report, api)
+        if action == 'restore':
+            report.update(autoEligible=False, manualOnly=True, status='waiting',
+                          message='Erneut zur manuellen Prüfung vorgemerkt.')
             api.write_json(path, report)
             return report
         if previous == 'ignored':
@@ -265,7 +306,7 @@ def execute(config, action, target, api):
                 blocked += 1
                 api.log('Prüfung nicht möglich: ' + spool.name + ' ' + safe_error(exc))
         return {'message': f'Staffeln geprüft: {checked}. Angehalten: {blocked}.'}
-    if action not in ('dry-run', 'apply', 'ignore', 'restore') or not target or not JOB.fullmatch(target):
+    if action not in ('dry-run', 'apply', 'ignore', 'nfos', 'restore') or not target or not JOB.fullmatch(target):
         raise ValueError('Gültige Auftrags-ID erforderlich.')
     result = process(config, base, base / '_events' / target, action, api)
     if result['status'] == 'blocked':

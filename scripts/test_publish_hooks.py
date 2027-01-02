@@ -22,8 +22,9 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual(set(hooks.installed_files('1.3.0-c2e5350a4cf666a8')), pre_nfo)
         for snapshot in ('1.3.1-1d02f80f4a5f460f', '1.3.2-68ac5aa06b49299c', '1.3.3-5d078636262e306a'):
             self.assertEqual(set(hooks.installed_files(snapshot)), pre_lookup)
+        self.assertEqual(set(hooks.installed_files('1.3.4-83927998aa9c65f0')), pre_lookup | LOOKUP_FILES)
         for snapshot in ('1.3.0-0123456789abcdef', '1.3.1-c2e5350a4cf666a8',
-                         '1.3.3-5d078636262e306b', '2.0.0-0123456789abcdef'):
+                         '1.3.3-5d078636262e306b', '1.3.4-83927998aa9c65f1', '2.0.0-0123456789abcdef'):
             self.assertEqual(hooks.installed_files(snapshot), hooks.FILES)
 
     def test_runtime_allowlist_and_deterministic_names(self):
@@ -131,10 +132,13 @@ class PublishTests(unittest.TestCase):
                 self.assertEqual(self.live.resolve(), old)
                 self.live.unlink()
 
-    def test_unknown_133_build_cannot_claim_the_old_file_list(self):
-        old = self.install_snapshot('1.3.3', with_subtitles=True, with_nfo=True)
-        self.skipped()
-        self.assertEqual(self.live.resolve(), old)
+    def test_unknown_build_cannot_claim_the_pre_lookup_file_list(self):
+        for version in ('1.3.3', '1.3.4'):
+            with self.subTest(version=version):
+                old = self.install_snapshot(version, with_subtitles=True, with_nfo=True)
+                self.skipped()
+                self.assertEqual(self.live.resolve(), old)
+                self.live.unlink()
 
     def test_legacy_snapshot_still_requires_matching_digest_and_version(self):
         old = self.install_snapshot('1.2.3')

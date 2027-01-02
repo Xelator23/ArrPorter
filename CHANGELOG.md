@@ -2,6 +2,12 @@
 
 [Zur Projektübersicht](README.md) · [Bestehende Installation aktualisieren](docs/ANLEITUNG.md#7-updates-und-bestehende-installationen) · [Alle Commits](https://github.com/Xelator23/ArrPorter/commits/main/)
 
+## v1.3.5
+
+- Bei Sonarr-Staffelpacks verlinkt ArrPorter die NFOs aus den Folgenordnern direkt neben den Videos. Das gilt auch im Modus „Nur Extras“. Die Ordnerstruktur der Untertitel und des Transits bleibt erhalten.
+- **Ignorieren** verlinkt die passenden NFOs aus der Sicherung nach Abgleich der aktuellen Sonarr-Datei-IDs. Bei [bereits ignorierten Staffeln](docs/PACK-RECOVERY.md#nfos-bei-ignorierten-staffeln) holst du das mit **NFOs verlinken** oder `--recovery nfos` nach. Der Testmodus zeigt die geplante Anzahl.
+- Eine verspätete Abschlussmeldung löst bei ignorierten Staffeln keinen Upload aus. Nach **Wieder aufnehmen** bleibt die Freigabe manuell. Bei einem NFO-Konflikt bleiben die vorhandenen Dateien erhalten und der wiederaufgenommene Auftrag lässt sich erneut prüfen.
+
 ## v1.3.4
 
 - Bei manuellen Radarr-Importen über Usenet Blackhole prüft ArrPorter den Release-Namen vor den Gruppenfiltern. Als Quellen dienen Importdaten, Downloadordner, Originaldateiname sowie Radarr-Historie und Warteschlange mit passender Download-ID.

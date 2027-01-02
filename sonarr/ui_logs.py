@@ -85,8 +85,22 @@ def _read(base, name):
 # A private log can contain arbitrary curl output, tracebacks, paths or server replies.
 # Emit only recognized hook messages. Free text must never pass through by default.
 _STAMP = re.compile('^' + STAMP + ' ')
+IGNORED_NFOS = re.compile(
+    r'Ignoriert\. NFOs: (?:'
+    r'[0-9]{1,6} verlinkt, [0-9]{1,6} bereits vorhanden\.'
+    r'|[0-9]{1,6} geplant, [0-9]{1,6} bereits vorhanden\. Probelauf\.'
+    r'|Keine passenden Sicherungen gefunden\.'
+    r'|Verknüpfung fehlgeschlagen\. Auftragsprotokoll prüfen\.)'
+)
 _PUBLIC = re.compile(
     r'Quelle: (?:blackhole|torrent|usenet); Client-Typ: (?:usenet ?blackhole|qbittorrent|sabnzbd|nzbget)'
+    r'|SKIP: Staffel manuell ignoriert\. Keine Übergabe an upPollo\.'
+    r'|SKIP: Wiederaufgenommene Staffel wartet auf manuelle Freigabe\.'
+    r'|NFO-Prüfung angehalten: (?:Mehrere NFOs mit demselben Zielnamen\.|Extras-Sicherung wurde verändert'
+    r'|Extras-Sicherung fehlt oder wird umgeleitet|Falsche Extras-Zuordnung|Doppelte Episodenquelle\.'
+    r'|Folge [0-9]+: keine Meldung zur aktuellen Sonarr-Datei-ID\.'
+    r'|Ungültige Episode oder überlappende Ordner\.|Importierte Folge fehlt oder liegt außerhalb der Serie'
+    r'|Mehrere Zielordner für denselben Download\. Keine Extras verlinkt\.)'
     r'|(?:Sonarr-Hintergrundprozess|Automatischer Cleanup) (?:läuft bereits|deaktiviert oder Probelauf aktiv)\.'
     r'|Extras: \d+ aktuelle Dateien übernommen\.'
     r'|Blackhole: Release ermittelt über (?:Radarr|Downloadordner|Dateiname|Radarr-API|srrDB-CRC32|Lokaler Name)\.'
@@ -160,8 +174,15 @@ _KIND = re.compile(r'(?:ERROR|WARNING|SKIP|CHECK OK|PLAN OK|QUEUED|DRY RUN OK|Tr
 def _public(body, job):
     if body.startswith('ERROR: Blackhole: ') and body.removeprefix('ERROR: Blackhole: ') in BLACKHOLE_ERRORS:
         return body
-    if _PUBLIC.fullmatch(body):
+    if _PUBLIC.fullmatch(body) or IGNORED_NFOS.fullmatch(body):
         return body
+    if body.startswith('NFO-Prüfung angehalten: '):
+        reason = body.removeprefix('NFO-Prüfung angehalten: ')
+        if reason.startswith('Namenskonflikt im Serienordner:'):
+            return 'NFO-Prüfung angehalten: Gleichnamige Datei mit anderem Inhalt im Serienordner.'
+        if reason.startswith('Hardlink nicht möglich'):
+            return 'NFO-Prüfung angehalten: Hardlink nicht möglich. Dateisystem und Rechte prüfen.'
+        return 'NFO-Prüfung angehalten. Sonarr-Zuordnung und lokales Auftragslog prüfen.'
     match = _LABEL.match(body)
     if match and client_text(body[match.end():]):
         return body

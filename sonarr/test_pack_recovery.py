@@ -3,6 +3,7 @@ import contextlib
 import json
 import os
 from pathlib import Path
+import shutil
 import tempfile
 import time
 import unittest
@@ -58,7 +59,7 @@ class RecoveryTests(unittest.TestCase):
         os.utime(self.latest, (stamp, stamp))
 
     def action(self, name):
-        target = self.job if name in ('dry-run', 'apply', 'ignore', 'restore') else None
+        target = self.job if name in ('dry-run', 'apply', 'ignore', 'nfos', 'restore') else None
         return recovery.execute(self.config, name, target, api)
 
     def enroll(self):
@@ -133,7 +134,169 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(self.action('restore')['status'], 'waiting')
         self.action('scan')
         self.assertEqual(recovery.read(self.report)['status'], 'ready')
+        event, _ = self.fx.verify()
+        with patch.dict(self.config, SONARR_PACK_RECOVERY='manual'), patch('auto_cleanup.start', return_value='test'):
+            api.run(self.config, event, Namespace(dry_run=False, check=False))
+            self.assertEqual(self.action('dry-run')['status'], 'tested')
+            api.run(self.config, event, Namespace(dry_run=False, check=False))
         self.assertFalse(self.posts)
+        self.assertEqual(self.action('apply')['status'], 'queued')
+        self.assertEqual(len(self.posts), 1)
+
+    def test_flat_name_conflict_leaves_pack_available_for_manual_review(self):
+        self.nfo(0, 'episode.nfo')
+        self.nfo(1, 'Episode.NFO')
+        api.capture_extras(self.fx.root, self.fx.extras)
+        with self.assertRaisesRegex(ValueError, 'demselben Zielnamen'):
+            self.action('apply')
+        self.assertEqual(self.action('list')['jobs'][0]['status'], 'blocked')
+        self.assertFalse(self.posts or self.state.exists() or self.dest.exists())
+        self.assertFalse(list(self.fx.dest.rglob('*.nfo')))
+
+    def nfo(self, index, name=None):
+        src = Path(self.fx.events[index]['sonarr_episodefile_sourcepath'])
+        path = src.with_name(name) if name else src.with_suffix('.nfo')
+        path.write_text(f'Original NFO {index}')
+        return path
+
+    def test_ignore_links_flat_nfos_after_download_disappears_then_restore_submits_once(self):
+        fx = self.fx
+        for i in range(13, 24):
+            folder = fx.root / f'Example.S01E{i+1:02}'
+            folder.mkdir()
+            src = folder / (folder.name.lower() + '.mkv')
+            dst = fx.dest / f'Episode {i+1}.mkv'
+            dst.write_bytes(b'video')
+            fx.events.append(dict(fx.events[0], sonarr_episodefile_sourcefolder=str(folder),
+                                  sonarr_episodefile_sourcepath=str(src), sonarr_episodefile_path=str(dst),
+                                  sonarr_episodefile_episodeids=str(301+i), sonarr_episodefile_id=str(101+i),
+                                  sonarr_episodefile_episodenumbers=str(1+i)))
+            fx.episodes.append(dict(fx.episodes[0], id=301+i, episodeNumber=i+1, episodeFileId=101+i))
+            fx.history.append(dict(fx.history[0], episodeId=301+i,
+                                   data=dict(droppedPath=str(src), importedPath=str(dst))))
+        fx.save()
+        self.old()
+        for index in range(24):
+            self.nfo(index)
+        api.capture_extras(fx.root, fx.extras)
+        files = api.capture_records(fx.root, fx.extras)
+        shutil.rmtree(fx.root)
+        event, _ = fx.verify()
+        latest = self.latest.read_bytes()
+        report = self.action('ignore')
+        self.assertEqual(report['message'], 'Ignoriert. NFOs: 24 verlinkt, 0 bereits vorhanden.')
+        self.assertFalse(report['autoEligible'])
+        self.assertEqual(len(list(fx.dest.glob('*.nfo'))), 24)
+        for original, snapshot, _ in files:
+            self.assertTrue((fx.dest / original.name).samefile(snapshot))
+        api.run(self.config, event, Namespace(dry_run=False, check=False))
+        self.assertEqual(self.latest.read_bytes(), latest)
+        self.assertFalse((self.spool / 'completion-seen.json').exists())
+        self.assertEqual(self.action('list')['jobs'][0]['status'], 'ignored')
+        self.assertIn('0 verlinkt, 24 bereits vorhanden', self.action('nfos')['message'])
+        self.assertFalse(self.posts or self.dest.exists() or self.state.exists())
+        self.srr.assert_not_called()
+        self.xrel.assert_not_called()
+        self.action('restore')
+        self.assertEqual(self.action('dry-run')['status'], 'tested')
+        self.assertFalse(self.posts)
+        self.assertEqual(self.action('apply')['status'], 'queued')
+        self.assertEqual(len(self.posts), 1)
+        self.assertEqual(len(list(fx.dest.rglob('*.nfo'))), 24)
+        for original, snapshot, _ in files:
+            self.assertTrue((self.dest / original.relative_to(fx.root)).samefile(snapshot))
+
+    def test_old_ignored_partial_pack_can_retry_from_episode_captures_only(self):
+        fx = self.fx
+        fx.history.clear()
+        fx.episodes.append(dict(fx.episodes[0], id=314, episodeNumber=14, hasFile=False))
+        src = self.nfo(0, 'example.e001.NFO')
+        src.with_suffix('.sub').write_bytes(b'Subs')
+        self.nfo(1).write_bytes(b'')
+        api.capture_marker(fx.root, fx.extras).unlink()
+        api.capture_extras(src.parent, fx.extras)
+        src.with_suffix('.sub').write_bytes(b'changed after capture')
+        with self.assertRaisesRegex(ValueError, 'nicht ignoriert'):
+            self.action('nfos')
+        api.write_json(self.report, dict(job=self.job, status='ignored', autoEligible=False))
+        self.action('scan')
+        with patch.dict(self.config, DRY_RUN='true'):
+            self.assertEqual(self.action('nfos')['message'],
+                             'Ignoriert. NFOs: 1 geplant, 0 bereits vorhanden. Probelauf.')
+        self.assertFalse((fx.dest / src.name).exists())
+        self.assertEqual(self.action('nfos')['status'], 'ignored')
+        self.assertTrue((fx.dest / src.name).samefile(src))
+        self.assertFalse(list(fx.dest.rglob('*.sub')) or self.posts or self.state.exists())
+
+    def test_ignore_is_final_even_with_conflict_and_no_partial_links(self):
+        self.enroll()
+        fx = self.fx
+        self.nfo(0)
+        bad = self.nfo(1)
+        api.capture_extras(fx.root, fx.extras)
+        target = fx.dest / bad.name
+        target.write_text('Existing file')
+        report = self.action('ignore')
+        self.assertIn('fehlgeschlagen', report['message'])
+        self.action('scan')
+        self.assertEqual(self.action('list')['jobs'][0]['status'], 'ignored')
+        self.assertEqual(target.read_text(), 'Existing file')
+        self.assertFalse((fx.dest / 'video-1.nfo').exists())
+        self.assertFalse(self.posts or self.dest.exists() or self.state.exists())
+        target.unlink()
+        self.assertIn('2 verlinkt', self.action('nfos')['message'])
+
+    def test_ignore_blocks_ambiguous_names_stale_id_and_corrupt_snapshot(self):
+        fx = self.fx
+        a = self.nfo(0, 'same.nfo')
+        b = self.nfo(1, 'Same.NFO')
+        for event, path in zip(fx.events, (a, b)):
+            event['sonarr_episodefile_sourcepath'] = str(path.with_suffix('.mkv'))
+        fx.save()
+        api.capture_extras(fx.root, fx.extras)
+        self.assertIn('fehlgeschlagen', self.action('ignore')['message'])
+        b.unlink()
+        api.capture_extras(fx.root, fx.extras)
+        with patch.dict(fx.episodes[0], episodeFileId=555):
+            self.assertIn('fehlgeschlagen', self.action('nfos')['message'])
+        a.write_bytes(b'corrupt')
+        self.assertIn('fehlgeschlagen', self.action('nfos')['message'])
+        self.assertFalse(list(fx.dest.rglob('*.nfo')) or self.posts)
+
+    def test_ignore_skips_unrelated_folders_and_unusable_nfos(self):
+        fx = self.fx
+        other = fx.root / 'not-an-episode'
+        other.mkdir()
+        (other / 'foreign.nfo').write_text('Unrelated')
+        (fx.root / 'Foreign.Series.S01E14.nfo').write_text('Unrelated')
+        self.nfo(1, 'Other.Show.nfo')
+        self.nfo(0).write_bytes(b' ')
+        api.capture_extras(fx.root, fx.extras)
+        self.assertIn('Keine passenden', self.action('ignore')['message'])
+        self.assertFalse(list(fx.dest.rglob('*.nfo')) or self.posts)
+
+    def test_ignored_job_accepts_late_single_but_does_not_post(self):
+        fx = self.fx
+        last = fx.events.pop()
+        (self.spool / 'import-12.json').unlink()
+        fx.save()
+        self.assertIn('Keine passenden', self.action('ignore')['message'])
+        src = Path(last['sonarr_episodefile_sourcepath']).with_suffix('.nfo')
+        src.write_text('Late episode')
+        last['sonarr_episodefile_sourcefolder'] = str(src.parent)
+        with patch.object(api, 'pack_capture_root', return_value=fx.root):
+            api.run(self.config, last, Namespace(dry_run=False, check=False))
+        self.assertTrue((fx.dest / src.name).samefile(src))
+        self.assertFalse(self.posts or self.dest.exists() or self.state.exists())
+        self.assertEqual(self.action('list')['jobs'][0]['status'], 'ignored')
+
+    def test_regular_recovery_also_links_flat_without_changing_transit(self):
+        src = self.nfo(0)
+        api.capture_extras(self.fx.root, self.fx.extras)
+        self.assertEqual(self.action('apply')['status'], 'queued')
+        self.assertTrue((self.fx.dest / src.name).samefile(src))
+        self.assertTrue((self.dest / src.relative_to(self.fx.root)).samefile(src))
+        self.assertEqual(len(list(self.fx.dest.rglob('*.nfo'))), 1)
 
     def test_completion_even_after_later_single_never_recovered(self):
         self.enroll()

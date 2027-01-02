@@ -1,6 +1,6 @@
 ![ArrPorter · P2 Datenfluss](assets/arrporter-banner.png)
 
-# ArrPorter v1.3.4
+# ArrPorter v1.3.5
 
 **Originalname bleibt. Release kommt an.** Radarr und Sonarr dürfen deine Videos beim Import umbenennen. ArrPorter stellt das Release unter den geprüften Originalnamen für upPollo bereit. Die Videos im Transit sind Hardlinks auf die Bibliotheksdateien. Dafür müssen Bibliothek und Transit auf demselben Dateisystem liegen.
 
@@ -8,9 +8,9 @@
 
 ## Was ist neu?
 
-**v1.3.4** verbessert [manuelle Radarr-Importe aus dem Blackhole](docs/RADARR.md#manueller-import-aus-dem-blackhole). Bei kurzen MKV-Namen sucht ArrPorter den vollständigen Release-Namen in den Importdaten, im ursprünglichen Pfad und über die Radarr-API. Bei Bedarf kann srrDB die MKV anhand von Dateigröße und CRC32 eindeutig zuordnen. Auch deutsche Untertitelpaare mit `_ger` und `_ger_forced` werden erkannt.
+**v1.3.5** legt bei Sonarr-Staffelpacks die NFOs der einzelnen Folgen als Hardlinks direkt neben den Videos ab. Die Folgenordner im Transit bleiben erhalten. Auch **Ignorieren** verlinkt passende gesicherte NFOs, ohne einen Upload zu starten.
 
-**Ein früherer Auftrag ist noch offen?** [Prüfe zuerst die alte Übergabe](docs/RADARR.md#frühere-übergabe-prüfen). Ein Update lässt vorhandene Transitordner bestehen und löst keinen erneuten Upload aus.
+**Die Staffel ist schon ignoriert?** Öffne den Auftrag und wähle **NFOs verlinken**. Das funktioniert auch nach dem Entfernen des Downloads, wenn die Sicherungen und die importierten Folgen noch vorhanden sind. [Anleitung für Weboberfläche und Kommandozeile](docs/PACK-RECOVERY.md#nfos-bei-ignorierten-staffeln)
 
 ## Linux-Pakete
 
@@ -18,12 +18,12 @@ Wähle ein Paket. Alle vier enthalten dieselben Importskripte für Radarr und So
 
 | Download | Einrichtung |
 |---|---|
-| [Nur Skripte](https://github.com/Xelator23/ArrPorter/releases/download/v1.3.4/ArrPorter-v1.3.4-scripts.tar.gz) | [Importskripte unter Linux](docs/ANLEITUNG.md) |
-| [Skripte und Unraid-Vorlage](https://github.com/Xelator23/ArrPorter/releases/download/v1.3.4/ArrPorter-v1.3.4-unraid.tar.gz) | [Unraid mit :latest und P2-Icon](docs/WEBUI.md#1-unraid-mit-vorlage) |
-| [Skripte und Docker Compose](https://github.com/Xelator23/ArrPorter/releases/download/v1.3.4/ArrPorter-v1.3.4-compose.tar.gz) | [Compose mit eigener .env](docs/WEBUI.md#2-docker-compose-unter-linux) |
-| [Skripte und uv](https://github.com/Xelator23/ArrPorter/releases/download/v1.3.4/ArrPorter-v1.3.4-uv.tar.gz) | [Nativ starten, optional mit systemd](docs/WEBUI.md#3-nativ-unter-linux-mit-uv) |
+| [Nur Skripte](https://github.com/Xelator23/ArrPorter/releases/download/v1.3.5/ArrPorter-v1.3.5-scripts.tar.gz) | [Importskripte unter Linux](docs/ANLEITUNG.md) |
+| [Skripte und Unraid-Vorlage](https://github.com/Xelator23/ArrPorter/releases/download/v1.3.5/ArrPorter-v1.3.5-unraid.tar.gz) | [Unraid mit :latest und P2-Icon](docs/WEBUI.md#1-unraid-mit-vorlage) |
+| [Skripte und Docker Compose](https://github.com/Xelator23/ArrPorter/releases/download/v1.3.5/ArrPorter-v1.3.5-compose.tar.gz) | [Compose mit eigener .env](docs/WEBUI.md#2-docker-compose-unter-linux) |
+| [Skripte und uv](https://github.com/Xelator23/ArrPorter/releases/download/v1.3.5/ArrPorter-v1.3.5-uv.tar.gz) | [Nativ starten, optional mit systemd](docs/WEBUI.md#3-nativ-unter-linux-mit-uv) |
 
-[Release und SHA256SUMS](https://github.com/Xelator23/ArrPorter/releases/tag/v1.3.4) · Installierte Version mit `bash sonarr/sonarr-uppollo.sh --version` oder `bash radarr/radarr-import-chain.sh --version` prüfen.
+[Release und SHA256SUMS](https://github.com/Xelator23/ArrPorter/releases/tag/v1.3.5) · Installierte Version mit `bash sonarr/sonarr-uppollo.sh --version` oder `bash radarr/radarr-import-chain.sh --version` prüfen.
 
 ## Erste Schritte
 
@@ -38,7 +38,7 @@ Die [Weboberfläche](docs/WEBUI.md) verwendet dieselben Einstellungen wie die Sk
 
 > **HTTP ohne Anmeldung auf Port 8781.** Jeder mit Zugriff kann Einstellungen ändern und Übergaben auslösen. Verwende die UI nur lokal oder im vertrauenswürdigen Heimnetz.
 
-![ArrPorter mit P2-Logo, Energiering und Aufträgen aus Beispieldaten](https://raw.githubusercontent.com/Xelator23/ArrPorter/v1.3.4/assets/dashboard.png)
+![ArrPorter mit P2-Logo, Energiering und Aufträgen aus Beispieldaten](https://raw.githubusercontent.com/Xelator23/ArrPorter/v1.3.5/assets/dashboard.png)
 
 ## Weitere Funktionen
 
@@ -59,7 +59,7 @@ Die [Weboberfläche](docs/WEBUI.md) verwendet dieselben Einstellungen wie die Sk
 | Filmimport oder Upgrade | Aktuelle Extras übernehmen, Release prüfen und einen Auftrag übergeben. Untertitel und Begleitdateien wie IDX, SUB, IFO und SUP liegen im Transit unter `Subs/`. SFV bleibt außen vor. |
 | Einzelne Folge | Ursprünglichen Namen über die Sonarr-Historie rekonstruieren. Für [bestimmte Gruppen](docs/ANLEITUNG.md#wann-entsteht-ein-release-ordner) kann genau eine MKV ohne Extras direkt übergeben werden. |
 | [Sonarr nur für Extras](docs/SONARR.md#nur-extras-ohne-upload) | Mit `SONARR_EXTRAS_ONLY=true` lokale NFOs, Untertitel und IFOs im Ordner der importierten Folgen per Hardlink verknüpfen. Der Hook arbeitet dann ohne Netzwerkzugriff und ohne Upload. |
-| Staffelpack | Einzelmeldungen sammeln, Vollständigkeit prüfen und das Pack einmal übergeben. Echte Episoden-Unterordner bleiben erhalten. Zwei gleichnamige äußere Ordner werden zu einem zusammengefasst. |
+| Staffelpack | Einzelmeldungen sammeln, Vollständigkeit prüfen und das Pack einmal übergeben. Im Transit bleiben Episodenordner erhalten. In der Bibliothek liegen die NFOs neben den Videos. |
 | Integrierter automatischer Cleanup | Startet bei aktivierter Automatik mit dem Liveimport und prüft regelmäßig Tageslogs, Jobstatus und qBittorrent vor der Bereinigung. Läuft unter Linux und in Linux-Containern. |
 
 ## MKV-Schreibweise mit xREL abgleichen

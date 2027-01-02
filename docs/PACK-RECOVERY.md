@@ -75,7 +75,8 @@ bash sonarr/sonarr-uppollo.sh --recovery apply "$JOB"
 
 | Weitere Aktionen | Wirkung |
 |---|---|
-| `--recovery ignore "$JOB"` | Auftrag aus der Prüfung nehmen. Die Dateien bleiben erhalten. |
+| `--recovery ignore "$JOB"` | Auftrag ignorieren und passende gesicherte NFOs im Medienordner verlinken. |
+| `--recovery nfos "$JOB"` | NFOs bei einem bereits ignorierten Auftrag nachholen oder erneut prüfen. |
 | `--recovery restore "$JOB"` | Ignorierten Auftrag wieder zur manuellen Prüfung vormerken. |
 | `--recovery mode manual` | Modus in der gemeinsamen Konfiguration speichern, sofern diese bearbeitbar ist. |
 
@@ -88,7 +89,13 @@ Mit der [Weboberfläche für Unraid, Docker Compose oder uv](WEBUI.md) kannst du
 1. Wähle bei **Staffeln wiederherstellen** zunächst **Manuell**. Öffne **Aufträge** und klicke **Aufträge suchen**. Die Suche aktualisiert die Prüfberichte.
 2. Vergleiche bei der gewünschten Staffel die regulären Folgen, die Scene-Nummerierung, die Videodateien, Mehrfachmeldungen und Extras.
 3. Klicke **Testlauf**. Erst wenn die Prüfung erfolgreich war und die Staffel wirklich hochgeladen werden soll, wähle **An upPollo übergeben** und bestätige mit **Jetzt übergeben**.
-4. Mit **Ignorieren** und **Wieder aufnehmen** steuerst du einzelne Aufträge. Vorhandene Dateien bleiben dabei erhalten.
+4. Soll die Staffel lokal bleiben, wähle **Ignorieren**. Für eine spätere Übergabe wähle **Wieder aufnehmen** und dann **Testlauf**. Ein erneuter Import ist bei vollständigen Einzelmeldungen und Sicherungen unnötig.
+
+### NFOs bei ignorierten Staffeln
+
+**Ignorieren** sperrt die Übergabe auch bei einer verspäteten Abschlussmeldung. ArrPorter gleicht die gespeicherten Einzelmeldungen mit den aktuellen Datei-IDs in Sonarr ab. Es legt passende NFOs aus der Sicherung als Hardlinks direkt neben die Folgen, auch wenn der Download schon entfernt wurde. Der ursprüngliche NFO-Dateiname bleibt erhalten. Die NFO muss zum Dateistamm des Quellvideos oder zum Namen des zugehörigen Release-Ordners passen. Eine Teilstaffel genügt für diese lokale Aktion.
+
+Für ältere ignorierte Aufträge kannst du **NFOs verlinken** wählen. Im Testmodus heißt der Knopf **NFOs prüfen** und zeigt die geplante Anzahl. Beide Aktionen lassen den Auftrag ignoriert und starten weder einen Video-Transit noch eine Übergabe. Die Sicherung und vorhandene Dateien bleiben erhalten. Bei einem Namenskonflikt oder einer fehlgeschlagenen Prüfung bleibt die Übergabe gesperrt. Prüfe das Auftragsprotokoll und nutze nach der Korrektur erneut **NFOs verlinken**.
 
 Der Wiederherstellungsmodus ändert nur `SONARR_PACK_RECOVERY`. Falls die Konfiguration in der Oberfläche schreibgeschützt ist, prüfe die [Dateirechte](WEBUI.md#bedienung-und-erster-test).
 

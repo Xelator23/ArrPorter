@@ -337,20 +337,22 @@ def pack_capture_root(config, event, grab):
 def capture_marker(root, spool):
     return spool / (hashlib.sha256(str(Path(root)).encode()).hexdigest() + '.capture')
 
-def saved_extra(spool, key):
+def saved_extra(spool, key, *, nfos_only=False):
     """Derive the trusted path from the job, including for old/replayed captures."""
     require(re.fullmatch(r'[a-f0-9]{64}', key), 'Ungültige Extras-Sicherungsreferenz')
     record = spool / (key + '.json')
     snapshot = spool / (key + '.extra')
-    require(record.is_file() and record.resolve() == record and snapshot.is_file() and snapshot.resolve() == snapshot,
-            'Extras-Sicherung fehlt oder wird umgeleitet')
+    require(record.is_file() and record.resolve() == record, 'Extras-Sicherung fehlt oder wird umgeleitet')
     item = json.loads(record.read_text(encoding='utf-8'))
     require(hashlib.sha256(item['original'].encode()).hexdigest() == key and item['snapshot'] == str(snapshot),
             'Falsche Extras-Zuordnung')
+    if nfos_only and Path(item['original']).suffix.lower() != '.nfo':
+        return None
+    require(snapshot.is_file() and snapshot.resolve() == snapshot, 'Extras-Sicherung fehlt oder wird umgeleitet')
     require(checksum(snapshot) == item['sha256'], 'Extras-Sicherung wurde verändert')
     return {field: item[field] for field in ('original', 'snapshot', 'sha256')}
 
-def capture_records(root, spool):
+def capture_records(root, spool, *, nfos_only=False):
     """Only records referenced by the successful scan of this exact source are valid."""
     marker = capture_marker(root, spool)
     require(not marker.is_symlink(), 'Umgeleitete Extras-Sicherung')
@@ -361,7 +363,9 @@ def capture_records(root, spool):
         return None
     records = []
     for key in saved['files']:
-        item = saved_extra(spool, key)
+        item = saved_extra(spool, key, nfos_only=nfos_only)
+        if item is None:
+            continue
         records.append((Path(item['original']), Path(item['snapshot']), item['sha256']))
     return records
 
@@ -539,10 +543,16 @@ def library_import(config, event, spool, dry_run):
         if rel.suffix.lower() == '.nfo' and not usable_nfo(snapshot.read_bytes()):
             continue
         files.append((rel, snapshot, digest))
-    publish_extras(dest, files, dry_run, extras_only=True)
+    publish_extras(dest, files, dry_run, extras_only=True, pack='|' in event['sonarr_episodefile_paths'])
 
 
-def publish_extras(dest, files, dry_run, *, extras_only=False):
+def publish_extras(dest, files, dry_run, *, extras_only=False, pack=False):
+    if pack:
+        # Flatten only library NFOs. The transit plan keeps the original episode directories.
+        nfos = [rel.name.casefold() for rel, _, _ in files if rel.suffix.lower() == '.nfo']
+        require(len(set(nfos)) == len(nfos), 'Mehrere NFOs mit demselben Zielnamen.')
+        files = [(Path(rel.name) if rel.suffix.lower() == '.nfo' else rel, snapshot, digest)
+                 for rel, snapshot, digest in files]
     count = publish(dest, files, dry_run)
     links = '1 Hardlink' if count == 1 else f'{count} Hardlinks'
     action = f'DRY RUN OK: {links} geplant' if dry_run else f'EXTRAS OK: {links} angelegt'
@@ -648,8 +658,16 @@ def run(config, event, args):
     extras_spool.mkdir(exist_ok=True)
     require(not extras_spool.is_symlink(), 'Umgeleitete Extras-Sicherung')
     with lock(base / '_state' / (job + '.lock')):
+        ignored = None
         if event['sonarr_eventtype'] == 'Download' and not extras_only:
-            from pack_recovery import note_event
+            from pack_recovery import note_event, previous_report
+            prior = previous_report(spool)
+            ignored = prior if prior.get('status') == 'ignored' else None
+            if event.get('sonarr_episodefile_paths') and (ignored or prior.get('manualOnly')):
+                # Preserve the single-file callbacks until the user explicitly submits the pack.
+                log('SKIP: Staffel manuell ignoriert. Keine Übergabe an upPollo.' if ignored else
+                    'SKIP: Wiederaufgenommene Staffel wartet auf manuelle Freigabe.')
+                return
             note_event(config, spool, event, args, sys.modules[__name__])
         write_json(spool / ('grab.json' if event['sonarr_eventtype'] == 'Grab' else 'latest-event.json'), event)
         if event['sonarr_eventtype'] == 'Grab':
@@ -688,7 +706,11 @@ def run(config, event, args):
                     log('Extras: Sicherung bestätigt für ' + str(original or folder))
                 else:
                     log('WARNING: Extras-Quellordner bereits bei Einzelmeldung nicht verfügbar: ' + folder)
-            log('Einzelmeldung gespeichert; warte auf On Import Complete: ' + job)
+            if ignored:
+                from pack_recovery import link_ignored_nfos
+                link_ignored_nfos(config, spool, ignored, sys.modules[__name__], dry_run=args.dry_run)
+            else:
+                log('Einzelmeldung gespeichert; warte auf On Import Complete: ' + job)
             return
         return process_pack(config, event, args, base, spool, job)
 
@@ -797,7 +819,8 @@ def process_pack(config, event, args, base, spool, job, *, recovered=False):
         elif not (dry_run and rel in duplicates):
             store_nfo(snapshot, data)
     plan['extras'] = extras
-    write_json(spool / ('recovery-plan.json' if recovered and args.dry_run else 'plan.json'), plan)
+    if not recovered:
+        write_json(spool / 'plan.json', plan)
     with transit_locks(base, plan, aliases), contextlib.ExitStack() as repairs:
         require(not dest.exists() and not dest.is_symlink(), 'Transitpfad existiert bereits; wird nicht verändert')
         for alias in aliases:
@@ -826,7 +849,11 @@ def process_pack(config, event, args, base, spool, job, *, recovered=False):
                                       canonical, replacements[canonical], Path(by_name[canonical]['snapshot']),
                                       dry_run, update_source)
             if sidecars:
-                publish_extras(library, sidecars, dry_run)
+                publish_extras(library, sidecars, dry_run,
+                               pack=plan['releaseType'] == 'SeasonPack' or len(plan['videos']) > 1)
+        if recovered:
+            # A local NFO conflict must not lock a recovery out of the next manual check.
+            write_json(spool / ('recovery-plan.json' if dry_run else 'plan.json'), plan)
         log(f"PLAN OK: {plan['releaseType']}; {len(plan['videos'])} Videos; {len(extras)} Extras; Job={job}; Path={dest}")
         if dry_run:
             log('DRY RUN OK: Kein Video-Transit und kein Upload; Plan/Extras-Sicherung gespeichert.')
@@ -882,7 +909,7 @@ def main():
     parser.add_argument('--no-extras-confirmed', action='store_true')
     parser.add_argument('--saved-extras-confirmed', action='store_true')
     parser.add_argument('--recovery', choices=['scan', 'refresh', 'list', 'dry-run', 'apply',
-                                              'ignore', 'restore', 'mode'])
+                                              'ignore', 'nfos', 'restore', 'mode'])
     parser.add_argument('target', nargs='?', help='Auftrags-ID oder Wiederherstellungsmodus')
     parser.add_argument('--json', action='store_true', help='Maschinenlesbare Antwort für --recovery')
     args = parser.parse_args()

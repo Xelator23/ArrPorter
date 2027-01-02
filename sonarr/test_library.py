@@ -91,6 +91,7 @@ class LibraryTests(unittest.TestCase):
         episode = self.src / 'Episode01'
         episode.mkdir()
         (episode / 'original.srt').write_bytes(b'episode')
+        (episode / 'video.nfo').write_bytes(b'episode nfo')
         (self.src / 'release.nfo').write_bytes(b'pack')
         second = self.dest / 'second.mkv'
         second.write_bytes(b'video')
@@ -99,10 +100,12 @@ class LibraryTests(unittest.TestCase):
                     sonarr_episodefile_sourcepath=str(episode / 'video.mkv'))
         self.assertFalse((self.dest / 'release.nfo').exists())
         snapshots = list(self.base.rglob('*.extra'))
-        self.assertEqual(len(snapshots), 2)
+        self.assertEqual(len(snapshots), 3)
         shutil.rmtree(self.src)
         self.invoke(sonarr_episodefile_paths=f'{self.video}|{second}', sonarr_episodefile_count='2')
         self.assertEqual((self.dest / 'release.nfo').read_bytes(), b'pack')
+        self.assertEqual((self.dest / 'video.nfo').read_bytes(), b'episode nfo')
+        self.assertFalse((self.dest / 'Episode01' / 'video.nfo').exists())
         self.assertEqual((self.dest / 'Episode01' / 'original.srt').read_bytes(), b'episode')
         for snapshot in snapshots:
             self.assertTrue(any(snapshot.samefile(p) for p in self.dest.rglob('*') if p.is_file()))

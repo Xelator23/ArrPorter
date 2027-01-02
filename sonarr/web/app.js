@@ -51,6 +51,7 @@ const instanceOf = job => job.instance || job.service;
 const instanceName = id => profile(id)?.name || services[id] || id;
 const instanceOptions = items => Object.fromEntries(items.map(item => [item.id, item.name]));
 const jobKey = job => instanceOf(job) + '/' + job.job;
+const nfoFailed = message => message === 'Ignoriert. NFOs: Verknüpfung fehlgeschlagen. Auftragsprotokoll prüfen.';
 const recoveryProfiles = () => profiles().filter(item => item.service === 'sonarr' && item.enabled);
 
 try {
@@ -253,6 +254,7 @@ function mergedJobs() {
     const row = {...existing, ...report, service: 'sonarr', recovery: !resolved};
     if (existing?.title) row.title = existing.title;
     if (resolved) Object.assign(row, existing, {message: existing.message});
+    if (row.status === 'ignored') row.issue = nfoFailed(row.message) ? 'NFO-Verknüpfung fehlgeschlagen' : '';
     row.season ??= existing?.season ?? report.season;
     // Only verified recovery reports have an expected episode count.
     if (Number.isInteger(report.expected) && report.expected > 0) row.releaseType = 'SeasonPack';
@@ -699,12 +701,13 @@ function detail() {
   add('Extras', job.extras);
   add('Dateien', job.files);
   if (Number.isFinite(job.sizeBytes)) add('Größe', bytes(job.sizeBytes).join(' '));
-  if (job.recovery && profile(id)?.mode === 'auto' && typeof job.autoEligible === 'boolean' && !job.locked && job.status !== 'queued') {
+  if (job.recovery && profile(id)?.mode === 'auto' && typeof job.autoEligible === 'boolean' && !job.locked && !['queued', 'ignored'].includes(job.status)) {
     add('Übergabe', job.autoEligible ? 'Automatisch' : 'Manuell');
   }
   const actions = div('choice recovery-actions');
-  if (job.recovery) {
+  if (job.recovery && !job.locked) {
     const ready = ['ready', 'tested'].includes(job.status);
+    const preview = profile(id)?.dryRun !== false;
     function control(action, text, primary = false) {
       const payload = {action, instance: id, job: job.job};
       const item = button(text, () => {
@@ -714,11 +717,19 @@ function detail() {
         confirmAction('An upPollo übergeben?', info + '\n' + (job.release || '') +
           '\n\nNach erfolgreicher Prüfung sendet ArrPorter dieses Paket an upPollo.', 'Jetzt übergeben', payload);
       }, primary ? 'action' : 'action outline');
-      item.disabled = inactive(id) || (action === 'apply' && profile(id)?.dryRun);
+      item.disabled = inactive(id) || (action === 'apply' && preview);
       actions.append(item);
     }
-    if (job.status === 'ignored') control('restore', 'Wieder aufnehmen');
-    if (!job.locked && (ready || ['waiting', 'blocked'].includes(job.status))) {
+    if (job.status === 'ignored') {
+      actions.append(note(preview
+        ? '„NFOs prüfen“ zeigt nur die geplanten Hardlinks. Der Auftrag bleibt ignoriert.'
+        : '„NFOs verlinken“ legt gesicherte NFOs als Hardlinks neben die MKVs. Der Auftrag bleibt ignoriert. Kein Upload.'));
+      control('nfos', preview ? 'NFOs prüfen' : 'NFOs verlinken');
+      control('restore', 'Wieder aufnehmen');
+    } else if (ready || ['waiting', 'blocked'].includes(job.status)) {
+      actions.append(note(preview
+        ? '„Ignorieren“ setzt den Auftrag auf ignoriert. Im Testmodus werden NFO-Hardlinks nur geplant. Kein Upload.'
+        : 'Nach „Ignorieren“ legt ArrPorter gesicherte NFOs als Hardlinks direkt neben den MKVs im Medienordner ab. Kein Upload.'));
       control('ignore', 'Ignorieren');
       control('dry-run', 'Testlauf');
       if (ready) control('apply', 'An upPollo übergeben', true);
@@ -739,7 +750,7 @@ function detail() {
     div('ap-flex detail-art', poster(job), div('ap-gap ap-grow',
       div('spread detail-heading', node('h2', '', [title(job), season(job)].filter(Boolean).join(' · ')), badge(job)),
       job.release ? node('code', 'release', job.release) : null)),
-    description ? notice(description, ['blocked', 'error', 'unverified'].includes(job.status) ? 'block' : 'info') : null, facts,
+    description ? notice(description, ['blocked', 'error', 'unverified'].includes(job.status) || nfoFailed(message) ? 'block' : 'info') : null, facts,
     div('identity-bar', jobId(job.job), showLog),
     actions.childElementCount ? actions : null), job.recovery ? div('spaced', recovery(id)) : null);
 }
@@ -1710,7 +1721,7 @@ async function update(payload) {
   render();
   if (error) {
     feedback(error instanceof TypeError ? 'Verbindung zu ArrPorter unterbrochen. Bitte aktualisiere die Anzeige.' : error.message, true);
-  } else feedback(success);
+  } else feedback(success, nfoFailed(success));
   scheduleRefresh();
 }
 
